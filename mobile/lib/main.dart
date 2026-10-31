@@ -1,0 +1,66 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+
+import 'controller.dart';
+import 'connection_diagnostics.dart';
+import 'data.dart';
+import 'screens.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final cache = await SqliteCache.open();
+  final diagnostics = ConnectionDiagnostics(
+    file: File(
+      '${File(cache.database.path).parent.path}/connection-diagnostics.json',
+    ),
+    networkReader: () async => Map<String, dynamic>.from(
+      await const MethodChannel('xon/device')
+              .invokeMapMethod<String, dynamic>('networkSnapshot') ??
+          {},
+    ),
+  );
+  await diagnostics.restore();
+  diagnostics.record('app_start');
+  final controller = ChatController(
+    cache: cache,
+    identities: SecureIdentityStore(),
+    diagnostics: diagnostics,
+  );
+  runApp(XonApp(controller: controller));
+  await controller.restore();
+}
+
+class XonApp extends StatelessWidget {
+  final ChatController controller;
+  const XonApp({super.key, required this.controller});
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'Xon',
+    locale: const Locale('zh', 'CN'),
+    supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData(
+      useMaterial3: true,
+      scaffoldBackgroundColor: Colors.white,
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: const Color(0xff202123),
+        primary: const Color(0xff202123),
+        surface: Colors.white,
+      ),
+      appBarTheme: const AppBarTheme(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        centerTitle: false,
+      ),
+      inputDecorationTheme: const InputDecorationTheme(
+        border: InputBorder.none,
+      ),
+      dividerColor: const Color(0xffeeeeef),
+    ),
+    home: ChatScreen(controller: controller),
+  );
+}

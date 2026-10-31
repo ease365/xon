@@ -1,0 +1,379 @@
+import 'dart:async';
+
+import 'package:xon/main.dart';
+import 'package:xon/features/voice/presentation/voice_page.dart';
+import 'package:xon/features/voice/presentation/voice_transcript_view.dart';
+import 'package:xon/features/voice/voice_transcript.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
+import 'package:xon/features/chat/presentation/user_message_bubble.dart';
+
+import 'support/voice_page.dart';
+import 'support/voice_conversation.dart' show flush;
+
+void main() {
+  testWidgets(
+    'fullscreen opens before connecting; minimizing and expanding preserve one room and text mode',
+    (tester) async {
+      final api = VoicePageApi(),
+          room = VoicePageRoom()..startGate = Completer<void>();
+      final c = voicePageChat(api, room);
+      addTearDown(c.dispose);
+      await tester.runAsync(c.restore);
+      await tester.pumpWidget(XonApp(controller: c));
+      late Future<void> starting;
+      await tester.runAsync(() async {
+        starting = c.startVoiceConversation();
+        await flush();
+      });
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('voice-fullscreen')), findsOneWidget);
+      expect(find.text('正在连接语音…'), findsOneWidget);
+      expect(
+        tester.getCenter(find.byType(VoiceAvatar)).dx,
+        closeTo(
+          tester.getCenter(find.byKey(const ValueKey('voice-fullscreen'))).dx,
+          1,
+        ),
+      );
+      expect(find.text('说完了'), findsNothing);
+      expect(find.text('发送这句话'), findsNothing);
+      expect(find.textContaining('我检查了，一共 42'), findsNothing);
+      await tester.tap(find.byTooltip('最小化语音'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('voice-mini-bar')), findsOneWidget);
+      expect(find.text('项目'), findsOneWidget);
+      expect(room.starts, 1);
+      room.startGate!.complete();
+      await tester.runAsync(() => starting);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('展开语音'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('voice-transcript-toggle')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('我检查了，一共 42'), findsOneWidget);
+      expect(find.text('项目'), findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(c.dialogueActive, true);
+      await tester.tap(find.byTooltip('展开语音'));
+      await tester.pumpAndSettle();
+      expect(find.text('收起文字'), findsOneWidget);
+      expect(room.starts, 1);
+      expect(room.recordings.length, 1);
+      expect(api.submissions, isEmpty);
+      await tester.tap(find.byKey(const ValueKey('voice-end')));
+      await tester.runAsync(flush);
+      await tester.pumpAndSettle();
+      expect(c.dialogueActive, false);
+      expect(find.byKey(const ValueKey('voice-fullscreen')), findsNothing);
+      expect(find.byType(TextField), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'failed connection stays fullscreen with retry and rejects a late cancelled startup',
+    (tester) async {
+      final api = VoicePageApi(), room = VoicePageRoom()..failStart = true;
+      final c = voicePageChat(api, room);
+      addTearDown(c.dispose);
+      await tester.runAsync(c.restore);
+      await tester.pumpWidget(XonApp(controller: c));
+      await tester.runAsync(c.startVoiceConversation);
+      await tester.pumpAndSettle();
+      expect(find.text('语音已暂停'), findsOneWidget);
+      expect(find.text('重试连接'), findsOneWidget);
+      room.failStart = false;
+      await tester.runAsync(() async {
+        await tester.tap(find.text('重试连接'));
+        await flush();
+      });
+      await tester.pumpAndSettle();
+      expect(c.dialogueActive, true);
+      expect(room.starts, 2);
+      await tester.runAsync(c.endVoiceConversation);
+      await tester.pumpAndSettle();
+      room.startGate = Completer<void>();
+      room.failStart = true;
+      late Future<void> pending;
+      await tester.runAsync(() async {
+        pending = c.startVoiceConversation();
+        await flush();
+      });
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('voice-end')));
+      await tester.runAsync(flush);
+      room.startGate!.complete();
+      await tester.runAsync(() => pending);
+      await tester.pumpAndSettle();
+      expect(c.voiceConversation.pageVisible, false);
+      expect(c.dialogueActive, false);
+    },
+  );
+
+  testWidgets(
+    'selecting a conversation while connecting closes presentation and rejects late results',
+    (tester) async {
+      final api = VoicePageApi(),
+          room = VoicePageRoom()..startGate = Completer<void>();
+      final c = voicePageChat(api, room);
+      addTearDown(c.dispose);
+      await tester.runAsync(c.restore);
+      await tester.pumpWidget(XonApp(controller: c));
+      late Future<void> pending;
+      await tester.runAsync(() async {
+        pending = c.startVoiceConversation();
+        await flush();
+      });
+      await tester.pumpAndSettle();
+      await tester.runAsync(() => c.select('c1'));
+      room.startGate!.complete();
+      await tester.runAsync(() => pending);
+      await tester.pumpAndSettle();
+      expect(c.voiceConversation.pageVisible, false);
+      expect(c.dialogueActive, false);
+      expect(api.submissions, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'voice history is read only, separates executor originals and labels interrupted narration',
+    (tester) async {
+      final api = VoicePageApi(), room = VoicePageRoom();
+      api.narrations.single['status'] = 'cancelled';
+      final c = voicePageChat(api, room);
+      addTearDown(c.dispose);
+      await tester.runAsync(c.restore);
+      await tester.pumpWidget(XonApp(controller: c));
+      await tester.pumpAndSettle();
+      expect(find.text('项目'), findsOneWidget);
+      expect(find.textContaining('我检查了，一共 42'), findsNothing);
+      await tester.tap(find.byTooltip('对话操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('语音记录'));
+      await tester.pumpAndSettle();
+      expect(find.text('检查结果怎么样？'), findsOneWidget);
+      expect(find.byType(UserMessageBubble), findsOneWidget);
+      expect(find.text('你'), findsNothing);
+      expect(find.byTooltip('复制你的文字'), findsNothing);
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      await tester.longPress(find.text('检查结果怎么样？'));
+      await tester.pumpAndSettle();
+      if (find.text('全选').evaluate().isNotEmpty) {
+        await tester.tap(find.text('全选'));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.text('复制'));
+      await tester.pumpAndSettle();
+      expect(copied, '检查结果怎么样？');
+      expect(find.textContaining('我检查了，一共 42'), findsOneWidget);
+      expect(find.text('讲解已中断，文字可能未全部播出。'), findsOneWidget);
+      expect(find.text('项目'), findsNothing);
+      expect(room.starts, 0);
+      expect(room.spoken, isEmpty);
+      expect(c.dialogueActive, false);
+    },
+  );
+
+  testWidgets(
+    'transcript retains scroll when minimized and streaming does not steal reading position',
+    (tester) async {
+      final api = VoicePageApi(), room = VoicePageRoom();
+      for (var i = 0; i < 15; i++) {
+        api.runs.add({
+          'id': 'history$i',
+          'voiceSessionId': 'old',
+          'status': 'completed',
+        });
+        api.messages.add({
+          'id': 'u$i',
+          'runId': 'history$i',
+          'role': 'user',
+          'text': '第 $i 个问题',
+        });
+        api.narrations.add({
+          'id': 'n$i',
+          'runId': 'history$i',
+          'text': '这是第 $i 段口语讲解。' * 8,
+          'status': 'completed',
+        });
+      }
+      final c = voicePageChat(api, room);
+      addTearDown(c.dispose);
+      await tester.runAsync(c.restore);
+      await tester.pumpWidget(XonApp(controller: c));
+      await tester.runAsync(c.startVoiceConversation);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('voice-transcript-toggle')));
+      await tester.pumpAndSettle();
+      final list = find.descendant(
+        of: find.byType(VoiceTranscriptView),
+        matching: find.byType(ListView),
+      );
+      // Start in the list padding, not a selectable text's own scrollable.
+      final bounds = tester.getRect(list);
+      final dragStart = Offset(bounds.left + 4, bounds.center.dy);
+      await tester.dragFrom(dragStart, const Offset(0, 450));
+      await tester.pumpAndSettle();
+      final position = tester
+          .state<ScrollableState>(
+            find.descendant(of: list, matching: find.byType(Scrollable)).first,
+          )
+          .position;
+      final before = position.pixels;
+      expect(find.text('回到最新'), findsOneWidget);
+      await tester.tap(find.byTooltip('最小化语音'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('展开语音'));
+      await tester.pumpAndSettle();
+      expect(position.pixels, closeTo(before, 1));
+      api.event('narration.delta', {
+        'narrationId': 'new',
+        'text': '新的讲解。' * 30,
+      });
+      await tester.runAsync(flush);
+      await tester.pumpAndSettle();
+      expect(position.pixels, closeTo(before, 1));
+      await tester.tap(find.text('回到最新'));
+      await tester.pumpAndSettle();
+      expect(position.extentAfter, lessThan(1));
+      // Returning to the bottom by hand also resumes following new text.
+      await tester.dragFrom(dragStart, const Offset(0, 160));
+      await tester.pumpAndSettle();
+      await tester.dragFrom(dragStart, const Offset(0, -900));
+      await tester.pumpAndSettle();
+      api.event('narration.delta', {
+        'narrationId': 'new',
+        'text': '继续补充。' * 30,
+      });
+      await tester.runAsync(flush);
+      await tester.pumpAndSettle();
+      expect(position.extentAfter, lessThan(1));
+    },
+  );
+
+  testWidgets(
+    'fullscreen approval requires explicit action; supplement editing preserves a manual draft',
+    (tester) async {
+      final api = VoicePageApi()..runs.add({'id': 'r1', 'status': 'running'}),
+          room = VoicePageRoom();
+      final c = voicePageChat(api, room);
+      addTearDown(c.dispose);
+      await tester.runAsync(c.restore);
+      await tester.pumpWidget(XonApp(controller: c));
+      await tester.runAsync(c.startVoiceConversation);
+      // The running task now has an intentionally continuous processing pulse.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 700));
+      api.event('approval.requested', {
+        'interaction': {
+          'id': 'approval',
+          'runId': 'r1',
+          'kind': 'approval',
+          'digest': 'test',
+          'status': 'pending',
+          'toolName': 'Bash',
+          'input': {'command': 'pwd'},
+        },
+      });
+      await tester.runAsync(flush);
+      await tester.pumpAndSettle();
+      expect(find.text('允许本次'), findsOneWidget);
+      expect(api.responses, isEmpty);
+      await tester.ensureVisible(find.text('允许本次'));
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        await tester.tap(find.text('允许本次'));
+        await flush();
+      });
+      if (room.speeches.isNotEmpty && !room.speeches.last.isCompleted) {
+        room.speeches.last.complete(true);
+      }
+      await tester.runAsync(flush);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 700));
+      expect(api.responses.single['allow'], true);
+      room.onUtterance?.call('这条补充先保留');
+      await tester.pumpAndSettle();
+      expect(find.text('待发送补充'), findsOneWidget);
+      await tester.tap(find.text('编辑补充'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '改为手动发送的内容');
+      await tester.tap(find.text('转为手动发送'));
+      await tester.runAsync(flush);
+      await tester.pumpAndSettle();
+      expect(c.dialogueActive, false);
+      expect(c.draft, '改为手动发送的内容');
+      expect(api.submissions, isEmpty);
+      expect(c.activeRun?['status'], 'running');
+    },
+  );
+
+  testWidgets(
+    'voice controls fit a narrow screen with large text and reduced motion',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 720);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final api = VoicePageApi(),
+          room = VoicePageRoom(),
+          c = voicePageChat(api, room);
+      addTearDown(c.dispose);
+      await tester.runAsync(c.restore);
+      await tester.runAsync(c.startVoiceConversation);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(320, 720),
+              textScaler: TextScaler.linear(1.7),
+              disableAnimations: true,
+            ),
+            child: VoicePage(controller: c),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('结束语音'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('voice-transcript-toggle')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  test('voice projection omits text-only turns and never substitutes Markdown for missing narration', () {
+    final turns = voiceTranscript(
+      [
+        {'id': 'q', 'runId': 'voice', 'role': 'user', 'text': '原始语音问题'},
+        {'id': 'a', 'runId': 'voice', 'role': 'assistant', 'text': '|执行原文|'},
+        {'id': 't', 'runId': 'text', 'role': 'user', 'text': '文字问题'},
+      ],
+      [
+        {'id': 'voice', 'inputSource': 'voice_conversation'},
+        {'id': 'text', 'inputSource': 'text'},
+      ],
+      [],
+    );
+    expect(turns.length, 1);
+    expect(turns.single.userText, '原始语音问题');
+    expect(turns.single.narrations, isEmpty);
+  });
+}

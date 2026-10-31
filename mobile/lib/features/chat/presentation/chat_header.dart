@@ -1,0 +1,305 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../../../controller.dart';
+import '../../../data.dart';
+import 'chat_palette.dart';
+import 'chat_region.dart';
+import '../../../action_menu.dart';
+import 'chat_icons.dart';
+import 'chat_reading_state.dart';
+import 'chat_selections.dart';
+import '../../voice/presentation/voice_transcript_view.dart';
+
+class ChatHeader extends StatefulWidget {
+  final ChatController controller;
+  final ChatReadingState reading;
+  final Future<void> Function() pair,
+      project,
+      connectionSettings,
+      claudeSessionInfo,
+      permissions;
+  final Future<void> Function(Json) renameConversation,
+      confirmDeleteConversation;
+  const ChatHeader({
+    super.key,
+    required this.controller,
+    required this.reading,
+    required this.pair,
+    required this.project,
+    required this.connectionSettings,
+    required this.claudeSessionInfo,
+    required this.permissions,
+    required this.renameConversation,
+    required this.confirmDeleteConversation,
+  });
+  @override
+  State<ChatHeader> createState() => _ChatHeaderState();
+}
+
+class _ChatHeaderState extends State<ChatHeader> {
+  ChatController get c => widget.controller;
+  bool get collapseAllAnswers => widget.reading.collapseAll;
+  void toggleAllAnswers() => widget.reading.toggleAll();
+  Future<void> pair() => widget.pair();
+  Future<void> project() => widget.project();
+  Future<void> connectionSettings() => widget.connectionSettings();
+  Future<void> claudeSessionInfo() => widget.claudeSessionInfo();
+  Future<void> permissions() => widget.permissions();
+  Future<void> renameConversation(Json value) =>
+      widget.renameConversation(value);
+  Future<void> confirmDeleteConversation(Json value) =>
+      widget.confirmDeleteConversation(value);
+  late Listenable updates;
+  @override
+  void initState() {
+    super.initState();
+    updates = Listenable.merge([c, widget.reading]);
+  }
+
+  @override
+  void didUpdateWidget(covariant ChatHeader oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != c || oldWidget.reading != widget.reading) {
+      updates = Listenable.merge([c, widget.reading]);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ChatRegion(
+    listenable: updates,
+    select: () => [headerSelection(c), collapseAllAnswers],
+    builder: (context) => AppBar(
+      leadingWidth: 48,
+      titleSpacing: 8,
+      toolbarHeight:
+          (MediaQuery.textScalerOf(context).scale(18) * 1.2 +
+                  MediaQuery.textScalerOf(context).scale(11) * 1.2 +
+                  8)
+              .clamp(56.0, double.infinity)
+              .toDouble(),
+      title: conversationHeading(),
+      actions: [
+        IconButton(
+          tooltip: '新对话',
+          onPressed: () => c.newConversation(),
+          icon: const NewConversationIcon(size: 22),
+        ),
+        conversationActions(),
+        const SizedBox(width: 6),
+      ],
+    ),
+  );
+  Widget conversationHeading() {
+    final title = c.title.trim().isEmpty ? '新对话' : c.title;
+    final connection = c.online
+        ? '已连接'
+        : c.connecting
+        ? '连接中'
+        : c.connectionFailed
+        ? '连接失败'
+        : '离线';
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Tooltip(
+          message: title,
+          child: Text(
+            title,
+            key: const ValueKey('conversation-heading'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 18,
+              height: 1.2,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+        const SizedBox(height: 2),
+        Row(
+          key: const ValueKey('conversation-context'),
+          children: [
+            Expanded(
+              flex: 3,
+              child: Tooltip(
+                message: '选择项目',
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(5),
+                  onTap: c.identity == null ? pair : project,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.folder_outlined,
+                        key: ValueKey('header-project-icon'),
+                        size: 13,
+                        color: muted,
+                      ),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          c.projectName,
+                          key: const ValueKey('header-project'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: muted,
+                            fontSize: 11,
+                            height: 1.2,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Flexible(
+              flex: 2,
+              child: Tooltip(
+                message: c.online
+                    ? '电脑已连接，点击查看连接设置'
+                    : '${c.connectionStatus}，点击查看连接设置',
+                child: InkWell(
+                  key: const ValueKey('header-connection'),
+                  borderRadius: BorderRadius.circular(5),
+                  onTap: connectionSettings,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 5,
+                        height: 5,
+                        decoration: BoxDecoration(
+                          color: c.online
+                              ? accent
+                              : c.connectionFailed
+                              ? const Color(0xffa34232)
+                              : muted,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          connection,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: muted,
+                            fontSize: 11,
+                            height: 1.2,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget conversationActions() {
+    final conversationId = c.conversationId;
+    final conversation = c.conversations
+        .where((value) => value['id'] == c.conversationId)
+        .firstOrNull;
+    final identity = c.identity;
+    return ActionMenuButton(
+      key: const ValueKey('conversation-actions'),
+      tooltip: '对话操作',
+      allowBackgroundInteraction: true,
+      onSelected: (action) {
+        if (c.conversationId != conversationId ||
+            !identical(c.identity, identity)) {
+          return;
+        }
+        switch (action) {
+          case 'voice-history':
+            unawaited(
+              Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) => VoiceHistoryScreen(controller: c),
+                ),
+              ),
+            );
+          case 'session':
+            unawaited(claudeSessionInfo());
+          case 'rename':
+            if (conversation != null) {
+              unawaited(renameConversation(conversation));
+            }
+          case 'collapse':
+            toggleAllAnswers();
+          case 'permissions':
+            unawaited(permissions());
+          case 'delete':
+            if (conversation != null) {
+              unawaited(confirmDeleteConversation(conversation));
+            }
+        }
+      },
+      items: () => [
+        actionMenuItem(
+          'rename',
+          '重命名对话',
+          Icons.drive_file_rename_outline,
+          enabled:
+              conversation != null &&
+              c.online &&
+              c.conversationTitles &&
+              c.renamingConversationId == null,
+        ),
+        actionMenuItem(
+          'collapse',
+          collapseAllAnswers ? '展开全部回答' : '收起全部回答',
+          collapseAllAnswers
+              ? Icons.unfold_more_rounded
+              : Icons.unfold_less_rounded,
+          enabled: c.messages.isNotEmpty,
+        ),
+        actionMenuItem(
+          'permissions',
+          '当前对话授权',
+          Icons.shield_outlined,
+          enabled: conversation != null && c.online && c.permissionRules,
+        ),
+        actionMenuItem(
+          'voice-history',
+          '语音记录',
+          Icons.voice_chat_outlined,
+          enabled: conversationId != null,
+        ),
+        actionMenuItem(
+          'session',
+          '${c.agentName} 会话 ID',
+          Icons.tag_rounded,
+          enabled: conversationId != null,
+        ),
+        const PopupMenuDivider(),
+        actionMenuItem(
+          'delete',
+          '删除对话',
+          Icons.delete_outline_rounded,
+          destructive: true,
+          enabled:
+              conversation != null &&
+              c.online &&
+              c.conversationDeletion &&
+              !c.sending &&
+              c.pending == null &&
+              c.activeRun == null &&
+              c.deletingConversationId == null,
+        ),
+      ],
+    );
+  }
+}

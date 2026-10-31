@@ -1,0 +1,24 @@
+# Xon mobile
+
+Android 优先的 Flutter 客户端。使用 Flutter 3.47.7 / Dart 3.13.5。
+
+从仓库根目录的 README 查看电脑端服务部署、配对和测试说明。iOS 工程已生成，尚未完成 iOS 构建及真机验证。
+
+```sh
+flutter pub get
+flutter analyze
+flutter test
+flutter build apk --debug --target-platform android-arm64
+```
+
+真实电脑端服务联调使用 `integration_test/server_test.dart`，通过仓库外的私密 JSON 文件传入一次性配对数据；不要将配对秘密或设备凭据写入源码。
+
+Android 11+ 支持同 Wi-Fi 下无线调试：开发者选项打开「无线调试」，在配对码页面执行 `adb pair IP:配对端口`，配对后必要时再执行 `adb connect IP:调试端口`。端口可能不同。参见 [Android 官方说明](https://developer.android.com/tools/adb#wireless-android11-commandline)。
+
+跨 Mac / Debian 更新同一台手机时需沿用原调试证书，否则 Android 会拒绝覆盖安装。可通过 `XON_DEBUG_KEYSTORE=/absolute/path/debug.keystore` 指定已有开发密钥，不覆盖 SDK 默认密钥，不提交密钥到 Git。只适用于调试包；正式发布签名另行配置。
+
+语音端到端测试 `integration_test/voice_test.dart` 需要仓库外的私密 JSON 文件，包含 `XON_TEST_PAIRING`（一次性配对 JSON 字符串）和 `XON_TEST_PCM`（16kHz/16bit/单声道 PCM 的 Base64）。固定音频建议为「不要使用工具，请只回复语音对话测试成功」。测试会使用真实云端服务、播放器和麦克风，完成后重新构建普通 `main.dart` APK 再交付，不能分发内嵌测试输入的集成测试 APK。
+
+```sh
+flutter test integration_test/voice_test.dart -d DEVICE_ID --dart-define-from-file=/private/path/voice-test.json
+```
