@@ -1,0 +1,112 @@
+import { mkdir, readFile, writeFile, realpath, stat, chmod } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { homedir } from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { LiveKitProcess } from './speech/livekit-process.js';
+import { liveKitConfig } from './speech/livekit-config.js';
+import { X509Certificate } from 'node:crypto';
+import { configPath, loadConfig } from './config.js';
+import type { Config } from './config.js';
+import { Store } from './storage/store.js';
+import { Coordinator } from './domain/coordinator.js';
+import { providers, workspaceProvider, type Provider } from './domain/types.js';
+import { configuredAgents } from './adapters/registry.js';
+import { buildServer } from './api/server.js';
+import { checkClaude } from './doctor.js';
+import qrcode from 'qrcode-terminal';
+import { WorkspaceRegistry, saveConfig } from './workspaces.js';
+
+async function main() {
+  const command = process.argv[2] ?? 'serve';
+  const path = configPath();
+  if (command === 'init') {
+    try { await stat(path); throw new Error('Configuration already exists'); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    const configDir = dirname(path);
+    const dataDir = join(process.env.XDG_STATE_HOME ?? join(homedir(), '.local/state'), 'xon');
+    await mkdir(configDir, { recursive: true, mode: 0o700 });
+    await mkdir(dataDir, { recursive: true, mode: 0o700 });
+    const tls = { key: join(configDir, 'host.key'), cert: join(configDir, 'host.crt') };
+    // Existing key material is never replaced by init.
+    for (const file of [tls.key, tls.cert]) {
+      try { await stat(file); throw new Error('TLS files already exist; inspect them before initialization'); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    }
+    const generated = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:3072', '-nodes', '-keyout', tls.key, '-out', tls.cert, '-days', '3650', '-subj', '/CN=Xon Server', '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1'], { stdio: 'ignore' });
+    if (generated.status !== 0) throw new Error('TLS generation failed; openssl is required');
+    await chmod(tls.key, 0o600);
+    const binary = process.env.XON_CLAUDE_BIN ?? join(homedir(), '.local/bin/claude');
+    const config: Config = { host: process.env.XON_BIND_ADDRESS ?? '127.0.0.1', port: 8765, claudeBinary: binary, dataDir, tls, workspaces: [] };
+    await writeFile(path, JSON.stringify(config, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+    console.log(`Initialized ${path}. Register a trusted workspace and set host to the desired LAN interface before starting.`);
+    return;
+  }
+  const config = await loadConfig(path);
+  if (command === 'workspace') {
+    const [operation, id, directory, agent] = process.argv.slice(3);
+    if (operation !== 'add' || !id || !/^[a-zA-Z0-9_-]{1,80}$/.test(id) || !directory) throw new Error('Usage: workspace add <id> <trusted-directory> [claude|codex|opencode]');
+    if (agent !== undefined && !providers.includes(agent as Provider)) throw new Error('Invalid agent');
+    const provider = (agent ?? 'claude') as Provider;
+    const canonicalPath = await realpath(directory);
+    if (!(await stat(canonicalPath)).isDirectory()) throw new Error('Workspace is not a directory');
+    if (config.workspaces.some(w => w.id === id || (w.path === canonicalPath && workspaceProvider(w) === provider))) throw new Error('Workspace is already registered');
+    if (config.deletedWorkspaceIds?.includes(id)) throw new Error('Workspace ID was deleted; use a new registration ID');
+    config.workspaces.push({ id, name: id, path: canonicalPath, provider });
+    await saveConfig(path, config);
+    console.log('Workspace registered. Restart Server to load the new configuration.'); return;
+  }
+  await mkdir(config.dataDir, { recursive: true, mode: 0o700 });
+  const store = new Store(join(config.dataDir, 'xon.sqlite'));
+  if (command === 'pair') {
+    try {
+      const endpoint = new URL(process.argv[3] ?? `https://127.0.0.1:${config.port}`);
+      if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.pathname !== '/' || endpoint.search || endpoint.hash) throw new Error('Pairing requires a plain HTTPS origin');
+      const fingerprint = new X509Certificate(await readFile(config.tls.cert)).fingerprint256;
+      const pairing = store.newPairing();
+      // Interactive command only: never run this command in the systemd service.
+      const payload = { type: 'xon-pair', protocolVersion: 1, url: endpoint.origin, fingerprint, ...pairing };
+      console.log(JSON.stringify(payload, null, 2));
+      if (!process.argv.includes('--json')) qrcode.generate(JSON.stringify(payload), { small: true });
+    } finally { store.close(); }
+    return;
+  }
+  if (command === 'revoke') {
+    try { if (!process.argv[3]) throw new Error('Usage: revoke <device-id>'); store.revokeDevice(process.argv[3]); console.log('Device revoked.'); }
+    finally { store.close(); }
+    return;
+  }
+  if (command !== 'serve') { store.close(); throw new Error('Unknown command'); }
+  const doctor = checkClaude(config.claudeBinary);
+  const agents = configuredAgents(config, doctor.ok);
+  if (!agents.agents().some(agent => agent.available)) { store.close(); throw new Error('No available agent CLI. Run doctor in the Server environment.'); }
+  const registry = new WorkspaceRegistry(path, config.workspaces);
+  await registry.finishPendingDeletions(id => store.deleteWorkspaceConversations(id));
+  await registry.isolateAgents(() => store.workspaceAgentUsage(), moves => store.moveWorkspaceAgents(moves));
+  const coordinator = new Coordinator(store, config.workspaces, agents);
+  const livekit = new LiveKitProcess();
+  const voiceConfig = liveKitConfig();
+  await livekit.start(voiceConfig);
+  const app = await buildServer(coordinator, { key: await readFile(config.tls.key), cert: await readFile(config.tls.cert) }, undefined, registry)
+    .catch(async error => { await livekit.stop(); store.close(); throw error; });
+  app.addHook('onClose', () => livekit.stop());
+  let shutdownTask: Promise<void> | undefined;
+  const shutdown = () => shutdownTask ??= (async () => {
+    await app.close();
+    store.close();
+    if (voiceConfig) {
+      const { dispose } = await import('@livekit/rtc-node');
+      await dispose();
+    }
+  })();
+  process.once('SIGTERM', () => { void shutdown(); });
+  process.once('SIGINT', () => { void shutdown(); });
+  await app.listen({ host: config.host, port: config.port });
+  console.log(`Xon Server ready on ${config.host}:${config.port}; Agents: ${agents.agents().filter(agent => agent.available).map(agent => agent.name).join(', ')}`);
+}
+
+try { await main(); }
+catch (error) {
+  // Configuration failures never print file contents, auth stderr, or environment.
+  console.error(error instanceof Error ? error.message : 'Xon failed to start');
+  process.exitCode = 1;
+}

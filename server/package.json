@@ -1,0 +1,33 @@
+{
+  "name": "@xon/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "node --import tsx src/main.ts",
+    "start": "node dist/src/main.js",
+    "test": "node --import tsx --test test/*.test.ts",
+    "doctor": "node --import tsx src/doctor.ts"
+  },
+  "engines": {
+    "node": ">=22.16.0"
+  },
+  "dependencies": {
+    "@fastify/websocket": "^11.3.4",
+    "@livekit/agents": "1.9.4",
+    "@livekit/agents-plugin-silero": "1.9.4",
+    "@livekit/rtc-node": "1.2.1",
+    "fastify": "^5.12.7",
+    "livekit-server-sdk": "2.19.2",
+    "qrcode-terminal": "^0.12.0",
+    "ws": "^8.22.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "@types/qrcode-terminal": "^0.12.2",
+    "@types/ws": "^8.18.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

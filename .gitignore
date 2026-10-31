@@ -1,0 +1,35 @@
+# Dependencies and generated output
+node_modules/
+dist/
+coverage/
+artifacts/
+local/
+# Local UI design references and device screenshots
+/ui-gallery/
+*.tsbuildinfo
+
+# Local configuration, credentials and runtime state
+.env
+.env.*
+!.env.example
+runtime.env
+speech.env
+.xon/
+# Keep historical private state excluded during the rename.
+.axon/
+*.sqlite*
+*.pid
+server.pid.json
+host.pid.json
+*.log
+*.key
+*.pem
+*.p12
+*.pfx
+*.keystore
+*.jks
+key.properties
+
+# Local editor and OS files
+.idea/
+.DS_Store

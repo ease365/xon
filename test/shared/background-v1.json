@@ -1,0 +1,10 @@
+{
+  "count": 4,
+  "state": "running",
+  "tasks": [
+    { "id": "background-a", "name": "LiveKit Server", "kind": "command" },
+    { "id": "background-b", "name": "Token Server", "kind": "command" },
+    { "id": "background-c", "name": "语音 Agent", "kind": "command" },
+    { "id": "background-d", "name": "Pipecat Bot", "kind": "command" }
+  ]
+}

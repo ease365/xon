@@ -1,0 +1,21 @@
+{
+  "conversation": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "workspaceId": "project",
+    "title": "检查项目",
+    "provider": "claude",
+    "providerSessionId": null,
+    "createdAt": "2026-10-24T00:00:00.000Z",
+    "model": "default",
+    "titleSource": "pending",
+    "titleRevision": 0
+  },
+  "seq": 5,
+  "serverTime": "2026-10-24T00:00:01.000Z",
+  "approval": {"mode": "assist", "revision": 0},
+  "messages": [{"id": "m1", "runId": "r1", "role": "assistant", "text": "检查完成", "complete": 1}],
+  "runs": [{"id": "r1", "requestId": "request-1", "status": "completed", "model": "default"}],
+  "interactions": [],
+  "reasoning": [],
+  "toolEvents": []
+}

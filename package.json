@@ -1,0 +1,20 @@
+{
+  "name": "xon",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "server"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace @xon/server",
+    "test": "npm run test --workspace @xon/server && npm run test:scripts",
+    "test:scripts": "node --test scripts/server-process.test.mjs",
+    "dev": "npm run dev --workspace @xon/server",
+    "check:server": "npm run build && npm test",
+    "check:mobile": "cd mobile && flutter pub get --enforce-lockfile && flutter analyze --no-pub && flutter test --no-pub",
+    "verify:claude-local": "node scripts/verify-execution-process.mjs && node scripts/verify-conversation-title.mjs"
+  },
+  "engines": {
+    "node": ">=22.16.0"
+  }
+}

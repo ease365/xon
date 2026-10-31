@@ -1,0 +1,46 @@
+{
+  "name": "Xon",
+  "protocolVersion": 1,
+  "provider": "claude",
+  "computer": {
+    "accountName": "test-user",
+    "systemName": "Debian"
+  },
+  "capabilities": {
+    "tracing": true,
+    "conversationDeletion": true,
+    "conversationTitles": true,
+    "titleSuggestions": true,
+    "permissionRules": true,
+    "approvalModes": true,
+    "modelSelection": true,
+    "attachments": true,
+    "workspaceManagement": false,
+    "workspacePathPlanning": false,
+    "workspaceDeletion": false,
+    "workspaceRenaming": false,
+    "agentSelection": true,
+    "agentWorkspaces": true
+  },
+  "speech": {
+    "provider": "volcengine",
+    "configured": false,
+    "livekit": {
+      "configured": false,
+      "available": false
+    }
+  },
+  "agents": [
+    {
+      "id": "claude",
+      "name": "Claude Code",
+      "available": true,
+      "capabilities": {
+        "conversationTitles": true,
+        "titleSuggestions": true,
+        "permissionRules": true,
+        "approvalModes": true
+      }
+    }
+  ]
+}

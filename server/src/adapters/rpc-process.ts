@@ -1,0 +1,88 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+
+type Message = { id?: string | number; method?: string; params?: any; result?: any; error?: unknown };
+/** Private stdio transport. Never expose native errors, stderr or account metadata. */
+export class RpcProcess {
+  readonly child: ChildProcessWithoutNullStreams;
+  readonly exited: Promise<void>;
+  private resolveExit!: () => void;
+  private nextId = 0;
+  private pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void; timer?: NodeJS.Timeout }>();
+  private buffer = '';
+  private closed = false;
+  private killTimer?: NodeJS.Timeout;
+  private termTimer?: NodeJS.Timeout;
+  onMessage: (message: Message) => void = message => {
+    if (message.id !== undefined && message.method) this.send({ id: message.id, error: { code: -32601, message: 'Unsupported interaction' } });
+  };
+  onFailure: (error: Error) => void = () => {};
+  constructor(binary: string, args: string[], cwd: string, private jsonrpc = false, signal?: AbortSignal, env: NodeJS.ProcessEnv = process.env) {
+    this.exited = new Promise(resolve => { this.resolveExit = resolve; });
+    this.child = spawn(binary, args, { cwd, detached: true, stdio: ['pipe', 'pipe', 'pipe'], env });
+    this.child.stderr.resume();
+    this.child.stdin.on('error', () => {});
+    this.child.stdout.setEncoding('utf8');
+    this.child.stdout.on('data', (chunk: string) => {
+      this.buffer += chunk;
+      if (this.buffer.length > 8_000_000) { this.fail(); return; }
+      let end: number;
+      while ((end = this.buffer.indexOf('\n')) >= 0) {
+        const line = this.buffer.slice(0, end); this.buffer = this.buffer.slice(end + 1);
+        if (!line.trim()) continue;
+        try {
+          const message = JSON.parse(line) as Message;
+          if (!message || typeof message !== 'object') throw new Error();
+          if (!message.method && typeof message.id === 'number') {
+            const waiter = this.pending.get(message.id);
+            if (waiter) {
+              this.pending.delete(message.id); clearTimeout(waiter.timer);
+              if (message.error) waiter.reject(new Error('agent_request_failed')); else waiter.resolve(message.result);
+            }
+          } else this.onMessage(message);
+        } catch { this.fail(); return; }
+      }
+    });
+    const abort = () => this.fail();
+    if (signal?.aborted) this.close();
+    else signal?.addEventListener('abort', abort, { once: true });
+    this.child.on('error', () => this.fail());
+    this.child.on('close', () => {
+      if (!this.closed) this.fail();
+      clearTimeout(this.termTimer); clearTimeout(this.killTimer);
+      signal?.removeEventListener('abort', abort);
+      this.resolveExit();
+    });
+  }
+  send(message: Message) {
+    if (this.closed) return;
+    this.child.stdin.write(JSON.stringify({ ...(this.jsonrpc ? { jsonrpc: '2.0' } : {}), ...message }) + '\n');
+  }
+  request(method: string, params: unknown, timeoutMs = 30000): Promise<any> {
+    if (this.closed) return Promise.reject(new Error('agent_process_closed'));
+    return new Promise((resolve, reject) => {
+      const id = ++this.nextId;
+      const timer = timeoutMs ? setTimeout(() => { this.pending.delete(id); reject(new Error('agent_request_timeout')); }, timeoutMs) : undefined;
+      this.pending.set(id, { resolve, reject, timer });
+      this.send({ id, method, params });
+    });
+  }
+  private fail() {
+    if (this.closed) return;
+    const error = new Error('agent_protocol_failed');
+    try { this.onFailure(error); } finally { this.close(); }
+  }
+  private signal(signal: NodeJS.Signals) {
+    if (!this.child.pid) return;
+    try { process.kill(-this.child.pid, signal); } catch { /* Already exited. */ }
+  }
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    for (const waiter of this.pending.values()) { clearTimeout(waiter.timer); waiter.reject(new Error('agent_process_closed')); }
+    this.pending.clear();
+    this.signal('SIGINT');
+    this.termTimer = setTimeout(() => this.signal('SIGTERM'), 4000);
+    this.killTimer = setTimeout(() => this.signal('SIGKILL'), 8000);
+    this.termTimer.unref(); this.killTimer.unref();
+  }
+}
