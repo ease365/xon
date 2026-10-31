@@ -1,0 +1,41 @@
+# 服务端约定
+
+先遵循根 AGENTS.md；当前服务端使用 Node.js >=22.16 / 原生 node:sqlite，保留现有包锁，不为重构引入 ORM 或依赖升级。
+
+## 状态和事务
+
+- Coordinator 仅装配及处理跨模块策略，services/ 内 TitleService、RunExecutor、InteractionService、RunEventWriter 各自拥有状态，不反向导入 Coordinator。业务/HTTP 层不直接 SQL，查询放 storage；详见 local/docs/server-service-boundaries.md。
+- 请求去重+全局执行槽+用户消息/queued 事件、状态+事件、消息/思考投影+事件、交互/授权+状态+事件、删除核对仍保留原子事务，不能按单表拆散。先提交后发布、再通知 CLI。
+- 80ms 合并相邻正文/可见思考，消息/块不能混合，完成块替换待写增量，其余事件/文件核对/终态前 flush。不能逐 token 同步 fsync 堵住 stdout。文件核对失败不能掩盖原任务错误。
+- migrations.ts 维护 schema 9，列检查兼容旧库，DDL/版本标记同事务；重启恢复过期交互/未完任务/标题及未完成讲解，不重跑模型、不伪造结束时间或文件基线。Store.trace 保留原只读导出兼容。
+
+## Agent 适配器
+
+- AgentRegistry 按对话固定 provider 路由 Claude/Codex/OpenCode；不在业务层解析原生输出，不跨 Agent 续聊。目录和能力按 Agent 隔离，默认/支持范围见 local/docs/multi-agent.md。新适配器未知交互拒绝；片段结束和子进程退出均不能冒充成功。
+
+### Claude 适配器
+
+- 适配器拥有 CLI 差异，App 不读取原生输出。normalizer/telemetry/models/title 继续独立；permission-bridge、control-channel、run-process 边界见 local/docs/claude-adapter-boundaries.md。
+- 用户要求普通 Claude 任务不传 --max-turns 或 --max-budget-usd，不额外限定轮次或添加默认 5 美元上限；标题生成保留 --max-turns 1 和独立 0.10 美元预算。不要重新给普通任务加入这些默认限制。
+- 保留明确工具集、--setting-sources ''、独立 hooks/MCP 和精确 --resume；不修改 user/project/local Claude 配置。CLAUDE.md、托管规则和原生 deny/ask 由 CLI 决定。
+- PreToolUse 只绑定调用并处理 AskUserQuestion；PermissionRequest 只提供建议；MCP 为实际权限决定的唯一入口。失去调用上下文、鉴权或桥失败必须拒绝，不能重复审批或通过 hook 抢先放行。
+- 权限模式 default/auto/bypassPermissions 对应请求/帮我/完全访问。旧客户端缺失模式仍 ask；运行中等待 request_id 对应确认才提交偏好，未知结果停止任务。会话/设备规则只写 CLI session，不写全局文件。
+- loopback 桥只监听 127.0.0.1，短期随机 token 每个存活 CLI 会话独立，轮次切换清理工具审批上下文；无当前轮拒绝新工具调用，带后台的原生会话不跨配对设备复用；原生 API 正文只到本机认证 OTel，保持正文截断/预算/配对重试。不记录认证头、原始错误/stderr、账户属性、完整内部推理/redacted_thinking/签名或原始音频。
+- Claude 本轮由匹配发送 UUID 的原生 result 确认结果；后台仍存活时复用同一原生 CLI 顺序接收下一轮，不等进程退出才释放前台执行槽。片段、无关/重复 result、后台通知不能结束另一轮。进程使用独立进程组，取消先 SIGINT，4 秒 SIGTERM，8 秒 SIGKILL；退出清理控制请求、计时器和桥。标题和模型目录有各自轻量生命周期，不为统一而改变其工具禁用/不保存原生会话语义。
+
+## 项目与持久化
+
+- 新建项目统一创建/登记。预览只读，已有目录只登记，缺失目录保存时创建；用户改显示名不改路径。缺失后缀高亮、检查失败不当不存在，服务端核对预览版本。稳定请求 ID 丢回应继续原请求，成功重放不因路径已创建而失败；同一 Agent 内实际目录不可重复登记；不同 Agent 可分别登记同一目录，项目 ID、改名和删除各自独立。旧共享项目按 local/docs/multi-agent.md 的恢复日志拆分，不改会话/原生会话/请求 ID。
+- 配置原子保存及 WorkspaceRegistry 删除日志/数据库事务恢复保留，项目 ID 删除后不复用。删除仅去登记及 Xon 对话/管理附件副本；会话/项目有活动任务或待确认操作时拒绝，不自动取消，不删源码/Git/原生 CLI 历史。
+- 文件变化只查元数据，不读内容、不跟随链接；最多 2 万项/约 2 秒/50 层，最多保存 200 条变化及完整计数。不完整仅比较双方均成功扫描路径，不推断新增/删除；旧基线缺失不补造。
+- 自动标题 System Prompt 与 question/answer JSON 分离，中文目标 6–10 字/提示最多 12 字，防御校验单行 32 字；首轮成功只生成一次，失败不重试旧对话。手工名优先，AI 候选明确保存才改；并发、版本、10 分钟进程内去重和取消保护保持。标题不读工具/思考/项目/附件正文，不 resume，不占执行槽。
+- 模型目录来自 CLI 初始化 models，缓存约 5 分钟，不发模型提问；实际模型名不猜测，default 保留跟随电脑，选择只影响下一次提问。computer 元数据只读 OS 账户/系统名称，无机器标识采集。
+- 上传最多 5 个/单个 10MB，私有副本放数据库旁 attachments，删除仅管理副本。火山 Key 仅在配置旁 speech.env 0600，和 runtime.env 分离，不读取/输出，不发手机。LiveKit 使用独立 0600 的 livekit.env/livekit.yaml，信令管理接口仅 loopback，手机房间绑定配对设备和对话；Xon 讲解使用同 provider/实际模型的独立受限辅助会话，不 resume 执行会话、不占执行槽。SDK 记录/原生事件日志禁用。边界见 local/docs/voice-conversation-v1.md。
+
+## 验证与启用
+
+- npm run check:server；普通回归使用临时数据库和假适配器。真实 CLI 本机假 API 用 npm run verify:claude-local，不调用真实模型。不能运行 paid probe 代替普通测试。
+- 配置和启动入口见根 README；本机路径等补充说明仅在可选 local/docs/development.md。已授权启用前检查没有活动任务，先构建与验证；仍在运行则不得自行重启。scripts/start.sh 会重启现有服务。
+- trace 导出含私人数据，不提交 Git；普通验证不读取生产聊天正文或凭据。端到端真实模型/语音另行按任务需要验证，不能把假服务测试说成真实服务成功。
+
+local/docs 仅为本地补充资料，存在时查阅；缺少该目录不阻碍公开仓库的构建和测试。
