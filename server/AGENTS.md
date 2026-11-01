@@ -11,7 +11,8 @@
 
 ## Agent 适配器
 
-- AgentRegistry 按对话固定 provider 路由 Claude/Codex/OpenCode；不在业务层解析原生输出，不跨 Agent 续聊。目录和能力按 Agent 隔离，默认/支持范围见 local/docs/multi-agent.md。新适配器未知交互拒绝；片段结束和子进程退出均不能冒充成功。
+- AgentRegistry 按对话固定 provider 路由 Claude/Codex/OpenCode/Pi；不在业务层解析原生输出，不跨 Agent 续聊。目录和能力按 Agent 隔离，默认/支持范围见 README.md 及可选 local/docs/multi-agent.md。新适配器未知交互拒绝；片段结束和子进程退出均不能冒充成功。
+- Pi 以 1.4.0 RPC 为基准，必须验证权限扩展握手、精确 sessionId 和实际模型后才 prompt；逐次人工确认工具，不把 assist/full 映射为放行。只在 agent_settled 且最后助手消息 stopReason=stop 时成功，不以 message_end/turn_end/agent_end 代替最终结果，不保存 native thinking。模型目录及讲解用无持久化、无工具的独立子进程；真实 CLI 普通验证用 npm run verify:pi-local -- /absolute/path/to/pi，不调用真实模型。
 
 ### Claude 适配器
 

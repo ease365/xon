@@ -94,7 +94,7 @@ export class RunExecutor {
       const status = this.store.run(run.id).status;
       const cancelled = status === 'cancelling';
       this.writer.transition(run, cancelled ? 'cancelled' : 'failed', cancelled ? 'run.cancelled' : 'run.failed', {
-        reason: error instanceof Error && ['workspace_path_changed', 'session_mismatch', 'invalid_cli_output', 'claude_run_failed', 'claude_budget_exceeded', 'claude_turn_limit_exceeded', 'codex_run_failed', 'opencode_run_failed', 'agent_protocol_failed', 'agent_interaction_unsupported', 'agent_resume_unavailable', 'agent_request_failed', 'agent_request_timeout', 'agent_session_busy'].includes(error.message) ? error.message : 'execution_failed',
+        reason: error instanceof Error && ['workspace_path_changed', 'session_mismatch', 'invalid_cli_output', 'claude_run_failed', 'claude_budget_exceeded', 'claude_turn_limit_exceeded', 'codex_run_failed', 'opencode_run_failed', 'pi_run_failed', 'pi_permission_bridge_unavailable', 'agent_protocol_failed', 'agent_interaction_unsupported', 'agent_resume_unavailable', 'agent_request_failed', 'agent_request_timeout', 'agent_session_busy'].includes(error.message) ? error.message : 'execution_failed',
       });
     } finally {
       output.close();

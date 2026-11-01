@@ -2,7 +2,7 @@ export const modelPattern = '^[a-zA-Z0-9][a-zA-Z0-9#._:/\\[\\]-]{0,199}$';
 export const validModel = (value: unknown): value is string => typeof value === 'string' && new RegExp(modelPattern).test(value);
 export type RunStatus = 'queued' | 'starting' | 'running' | 'waiting_approval' | 'waiting_input' | 'cancelling' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
 export const activeStatuses: RunStatus[] = ['queued', 'starting', 'running', 'waiting_approval', 'waiting_input', 'cancelling'];
-export const providers = ['claude', 'codex', 'opencode'] as const;
+export const providers = ['claude', 'codex', 'opencode', 'pi'] as const;
 export type Provider = typeof providers[number];
 export interface AgentInfo { id: Provider; name: string; available: boolean; capabilities: { titleSuggestions: boolean; conversationTitles: boolean; permissionRules: boolean; approvalModes?: boolean } }
 export interface Workspace { id: string; name: string; path: string; provider?: Provider }

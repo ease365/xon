@@ -190,6 +190,7 @@ class ChatController extends ChangeNotifier {
   String get agentName => switch (selectedAgent) {
     'codex' => 'Codex',
     'opencode' => 'OpenCode',
+    'pi' => 'Pi',
     _ => 'Claude Code',
   };
   Json? get selectedAgentInfo =>
@@ -720,7 +721,12 @@ class ChatController extends ChangeNotifier {
         () async => await cache.read('$_serverPrefix:agent') as String?,
         null,
       );
-      if (!const ['claude', 'codex', 'opencode'].contains(selectedAgent)) {
+      if (!const [
+        'claude',
+        'codex',
+        'opencode',
+        'pi',
+      ].contains(selectedAgent)) {
         selectedAgent = null;
       }
       computerAccountName = await _readLocal(

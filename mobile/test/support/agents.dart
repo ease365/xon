@@ -17,6 +17,7 @@ class AgentsBackend {
       'name': 'OpenCode project',
       'provider': 'opencode',
     },
+    {'id': 'pi-project', 'name': 'Pi project', 'provider': 'pi'},
   ];
   Completer<Json>? codexModels;
   final conversations = <Json>[
@@ -54,19 +55,20 @@ class AgentsApi implements ServerApi {
           'titleSuggestions': true,
         },
         'agents': [
-          for (final id in ['claude', 'codex', 'opencode'])
+          for (final id in ['claude', 'codex', 'opencode', 'pi'])
             {
               'id': id,
               'name': {
                 'claude': 'Claude Code',
                 'codex': 'Codex',
                 'opencode': 'OpenCode',
+                'pi': 'Pi',
               }[id],
               'available': true,
               'capabilities': {
                 'titleSuggestions': id == 'claude',
                 'permissionRules': id == 'claude',
-                'approvalModes': id != 'opencode',
+                'approvalModes': id == 'claude' || id == 'codex',
               },
             },
         ],

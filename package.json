@@ -12,7 +12,8 @@
     "dev": "npm run dev --workspace @xon/server",
     "check:server": "npm run build && npm test",
     "check:mobile": "cd mobile && flutter pub get --enforce-lockfile && flutter analyze --no-pub && flutter test --no-pub",
-    "verify:claude-local": "node scripts/verify-execution-process.mjs && node scripts/verify-conversation-title.mjs"
+    "verify:claude-local": "node scripts/verify-execution-process.mjs && node scripts/verify-conversation-title.mjs",
+    "verify:pi-local": "node scripts/verify-pi-local.mjs"
   },
   "engines": {
     "node": ">=22.16.0"

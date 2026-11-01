@@ -22,6 +22,9 @@ String taskFailure(Json run) => switch (run['failureReason'] ?? run['error']) {
   'claude_budget_exceeded' => 'Claude Code 已达到本次执行的费用预算上限，任务已停止。已有文件改动会保留。',
   'claude_turn_limit_exceeded' => 'Claude Code 已达到执行轮次上限，任务已停止。已有文件改动会保留。',
   'claude_run_failed' => 'Claude Code 执行失败，电脑端未提供可识别的具体原因。已有内容可能不完整。',
+  'pi_run_failed' => 'Pi 未正常完成本轮任务，已有内容可能不完整。请检查电脑上的模型和登录状态。',
+  'pi_permission_bridge_unavailable' =>
+    'Pi 的工具确认连接未就绪，本轮未提交模型。请检查电脑端的 Pi 版本与扩展加载。',
   _ => '电脑端任务未正常完成，已有内容可能不完整。可以检查结果后继续提问。',
 };
 
@@ -80,7 +83,7 @@ String taskFailure(Json run) => switch (run['failureReason'] ?? run['error']) {
   if (active) {
     final phase = switch (status) {
       'queued' => '等待启动',
-      'starting' => '正在启动 Claude Code',
+      'starting' => '正在启动 Agent',
       'waiting_approval' => '请在下方选择允许或拒绝',
       'waiting_input' => '请回答下方的问题',
       'cancelling' => '正在等待电脑确认停止',

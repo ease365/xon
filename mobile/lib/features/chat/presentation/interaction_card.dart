@@ -11,6 +11,7 @@ String toolLabel(String name) => switch (name) {
   'Write' => '写入文件',
   'Edit' => '修改文件',
   'Read' => '读取文件',
+  'List' => '列出目录',
   'Glob' || 'Grep' => '搜索项目',
   'AskUserQuestion' => '等待你的回答',
   _ => name,

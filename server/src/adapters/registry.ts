@@ -7,12 +7,13 @@ import type { AgentAdapter, AgentInfo, Provider, RunRequest, TitleRequest } from
 import { ClaudeAdapter } from './claude/adapter.js';
 import { CodexAdapter } from './codex/adapter.js';
 import { OpenCodeAdapter } from './opencode/adapter.js';
+import { PiAdapter } from './pi/adapter.js';
 
 export class AgentRegistry implements AgentAdapter {
   private catalog = new Map<Provider, { adapter: AgentAdapter; info: AgentInfo }>();
   private models = new Map<Provider, { expires: number; promise: ReturnType<NonNullable<AgentAdapter['listModels']>> }>();
   constructor(entries: { id: Provider; adapter: AgentAdapter; available: boolean }[]) {
-    for (const entry of entries) this.catalog.set(entry.id, { adapter: entry.adapter, info: { id: entry.id, name: { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode' }[entry.id], available: entry.available, capabilities: { titleSuggestions: !!entry.adapter.generateTitle, conversationTitles: true, approvalModes: entry.id !== 'opencode', permissionRules: entry.id === 'claude' } } });
+    for (const entry of entries) this.catalog.set(entry.id, { adapter: entry.adapter, info: { id: entry.id, name: { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi' }[entry.id], available: entry.available, capabilities: { titleSuggestions: !!entry.adapter.generateTitle, conversationTitles: true, approvalModes: entry.id === 'claude' || entry.id === 'codex', permissionRules: entry.id === 'claude' } } });
   }
   agents() { return providers.map(id => this.catalog.get(id)?.info).filter((a): a is AgentInfo => !!a); }
   private adapter(provider: Provider = 'claude') {
@@ -55,10 +56,12 @@ export class AgentRegistry implements AgentAdapter {
 export function configuredAgents(config: Config, claudeAvailable: boolean) {
   const codex = process.env.XON_CODEX_BIN ?? config.codexBinary ?? join(homedir(), '.local/bin/codex');
   const opencode = process.env.XON_OPENCODE_BIN ?? config.opencodeBinary ?? join(homedir(), '.opencode/bin/opencode');
+  const pi = process.env.XON_PI_BIN ?? config.piBinary ?? join(homedir(), '.local/bin/pi');
   const available = (binary: string) => spawnSync(binary, ['--version'], { stdio: 'ignore', timeout: 10000 }).status === 0;
   return new AgentRegistry([
     { id: 'claude', adapter: new ClaudeAdapter({ binary: config.claudeBinary }), available: claudeAvailable },
     { id: 'codex', adapter: new CodexAdapter(codex), available: available(codex) },
     { id: 'opencode', adapter: new OpenCodeAdapter(opencode), available: available(opencode) },
+    { id: 'pi', adapter: new PiAdapter(pi), available: available(pi) },
   ]);
 }

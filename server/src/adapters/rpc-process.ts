@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 
-type Message = { id?: string | number; method?: string; params?: any; result?: any; error?: unknown };
+type Message = { id?: string | number; method?: string; params?: any; result?: any; error?: unknown; [key: string]: any };
 /** Private stdio transport. Never expose native errors, stderr or account metadata. */
 export class RpcProcess {
   readonly child: ChildProcessWithoutNullStreams;
@@ -16,7 +16,7 @@ export class RpcProcess {
     if (message.id !== undefined && message.method) this.send({ id: message.id, error: { code: -32601, message: 'Unsupported interaction' } });
   };
   onFailure: (error: Error) => void = () => {};
-  constructor(binary: string, args: string[], cwd: string, private jsonrpc = false, signal?: AbortSignal, env: NodeJS.ProcessEnv = process.env) {
+  constructor(binary: string, args: string[], cwd: string, private jsonrpc: boolean | 'pi' = false, signal?: AbortSignal, env: NodeJS.ProcessEnv = process.env) {
     this.exited = new Promise(resolve => { this.resolveExit = resolve; });
     this.child = spawn(binary, args, { cwd, detached: true, stdio: ['pipe', 'pipe', 'pipe'], env });
     this.child.stderr.resume();
@@ -32,11 +32,13 @@ export class RpcProcess {
         try {
           const message = JSON.parse(line) as Message;
           if (!message || typeof message !== 'object') throw new Error();
-          if (!message.method && typeof message.id === 'number') {
-            const waiter = this.pending.get(message.id);
+          const piResponse = this.jsonrpc === 'pi' && message.type === 'response' && typeof message.id === 'string' && /^[1-9][0-9]*$/.test(message.id);
+          if (piResponse || (this.jsonrpc !== 'pi' && !message.method && typeof message.id === 'number')) {
+            const id = Number(message.id);
+            const waiter = this.pending.get(id);
             if (waiter) {
-              this.pending.delete(message.id); clearTimeout(waiter.timer);
-              if (message.error) waiter.reject(new Error('agent_request_failed')); else waiter.resolve(message.result);
+              this.pending.delete(id); clearTimeout(waiter.timer);
+              if (piResponse ? message.success !== true : message.error) waiter.reject(new Error('agent_request_failed')); else waiter.resolve(piResponse ? message.data : message.result);
             }
           } else this.onMessage(message);
         } catch { this.fail(); return; }
@@ -55,7 +57,7 @@ export class RpcProcess {
   }
   send(message: Message) {
     if (this.closed) return;
-    this.child.stdin.write(JSON.stringify({ ...(this.jsonrpc ? { jsonrpc: '2.0' } : {}), ...message }) + '\n');
+    this.child.stdin.write(JSON.stringify({ ...(this.jsonrpc === true ? { jsonrpc: '2.0' } : {}), ...message }) + '\n');
   }
   request(method: string, params: unknown, timeoutMs = 30000): Promise<any> {
     if (this.closed) return Promise.reject(new Error('agent_process_closed'));
@@ -63,7 +65,7 @@ export class RpcProcess {
       const id = ++this.nextId;
       const timer = timeoutMs ? setTimeout(() => { this.pending.delete(id); reject(new Error('agent_request_timeout')); }, timeoutMs) : undefined;
       this.pending.set(id, { resolve, reject, timer });
-      this.send({ id, method, params });
+      this.send(this.jsonrpc === 'pi' ? { id: String(id), type: method, ...(params as object) } : { id, method, params });
     });
   }
   private fail() {

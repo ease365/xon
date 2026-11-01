@@ -74,7 +74,9 @@ class _AgentPickerState extends State<AgentPicker> {
                     title: Text(agent['name'] as String),
                     subtitle: Text(
                       agent['available'] == true
-                          ? '使用电脑上的登录和配置'
+                          ? agent['id'] == 'pi'
+                                ? '使用电脑上的配置，工具执行需你确认'
+                                : '使用电脑上的登录和配置'
                           : '电脑上不可用，请检查安装',
                     ),
                     trailing: c.selectedAgent == agent['id']

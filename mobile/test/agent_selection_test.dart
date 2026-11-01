@@ -10,6 +10,34 @@ import 'support/memory.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('Pi selection persists and keeps drafts, projects and manual approvals separate', () async {
+    final backend = AgentsBackend(), cache = MemoryCache();
+    final c = agentController(backend, cache: cache);
+    await c.restore();
+    await c.selectAgent('codex');
+    await c.newConversation('codex-project');
+    c.setDraft('Codex draft');
+    await c.selectAgent('pi');
+    expect(c.agentName, 'Pi');
+    expect(c.workspaces.map((w) => w['id']), ['pi-project']);
+    expect(c.approvalModesAvailable, isFalse);
+    expect(c.titleSuggestions, isFalse);
+    await c.newConversation('pi-project');
+    expect(c.draft, isEmpty);
+    c.setDraft('Pi draft');
+    await c.foreground(false);
+    c.dispose();
+    final restored = agentController(backend, cache: cache);
+    addTearDown(restored.dispose);
+    await restored.restore();
+    expect(restored.selectedAgent, 'pi');
+    await restored.newConversation('pi-project');
+    expect(restored.draft, 'Pi draft');
+    expect(await restored.send(), isTrue);
+    expect(backend.created.single['provider'], 'pi');
+    expect(restored.approvalMode, 'ask');
+    expect(backend.created.single.containsKey('approvalMode'), isFalse);
+  });
   test('new host requires Agent before loading projects; choice filters history and freezes provider on create', () async {
     final backend = AgentsBackend();
     final controller = agentController(backend);
@@ -126,6 +154,8 @@ void main() {
       expect(find.text('Claude Code'), findsOneWidget);
       expect(find.text('Codex'), findsOneWidget);
       expect(find.text('OpenCode'), findsOneWidget);
+      expect(find.text('Pi'), findsOneWidget);
+      expect(find.byKey(const ValueKey('pi-agent-logo')), findsOneWidget);
       expect(
         tester
             .widgetList<Image>(find.byType(Image))

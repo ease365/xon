@@ -1,10 +1,10 @@
 # Xon 协作约定
 
-最后更新：2026-10-31。先读本文件，再遵循所改目录中的 AGENTS.md。本文件及 server/mobile 的 AGENTS.md 是公开协作规则。local/docs 存在时可查阅专项规则和历史；公开构建、测试不依赖该目录，历史状态不能当作当前运行状态或部署授权。
+最后更新：2026-11-01。先读本文件，再遵循所改目录中的 AGENTS.md。本文件及 server/mobile 的 AGENTS.md 是公开协作规则。local/docs 存在时可查阅专项规则和历史；公开构建、测试不依赖该目录，历史状态不能当作当前运行状态或部署授权。
 
 ## 产品与协作
 
-- Xon 是 Flutter 手机 App，通过同一局域网 HTTPS/WSS 调用电脑当前用户的 coding agent CLI。Android 优先，一期个人自用；支持 Claude Code、Codex、OpenCode，连接电脑后先选择 Agent；会话和项目固定 provider，各 Agent 独立登记项目，认证留在 Debian。语音使用火山云 ASR/TTS，连续语音统一使用 Debian 本地 LiveKit，普通听写与手动播报独立保留；iOS 只预留工程。
+- Xon 是 Flutter 手机 App，通过同一局域网 HTTPS/WSS 调用电脑当前用户的 coding agent CLI。Android 优先，一期个人自用；支持 Claude Code、Codex、OpenCode、Pi，连接电脑后先选择 Agent；会话和项目固定 provider，各 Agent 独立登记项目，认证留在 Debian。语音使用火山云 ASR/TTS，连续语音统一使用 Debian 本地 LiveKit，普通听写与手动播报独立保留；iOS 只预留工程。
 - 用中文交流，完成已授权工作；用户要求先讨论时不实施。重要决策更新相应文档，和已有约定冲突时先说明。
 - 仅实施用户确认的范围，按组验证、提交、同步并说明；补充记录保存在本地 local/docs，缺少该目录时按源码、测试和这些协作规则执行。涉及手机行为才安装；纯服务端/仓库整理不操作手机。
 - 默认用 Android 模拟器验证普通 UI/交互/SQLite；厂商权限、安全键盘、真实音频/网络切换和设备性能才用真机。模拟器不是这些场景的替代证据。

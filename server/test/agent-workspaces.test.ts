@@ -63,8 +63,8 @@ test('legacy shared projects split by existing conversation provider; a crash af
   });
   await assert.rejects(f.registry.isolateAgents(() => f.store.workspaceAgentUsage(), moves => { f.store.moveWorkspaceAgents(moves); throw new Error('crash_after_commit'); }), /crash_after_commit/);
   const pending = await loadConfig(f.configFile);
-  assert.equal(pending.pendingWorkspaceAgentMoves?.length, 2);
-  assert.equal(pending.workspaces.length, 4);
+  assert.equal(pending.pendingWorkspaceAgentMoves?.length, providers.length - 1);
+  assert.equal(pending.workspaces.length, providers.length + 1);
   const restarted = new WorkspaceRegistry(f.configFile, pending.workspaces);
   await restarted.isolateAgents(() => f.store.workspaceAgentUsage(), moves => f.store.moveWorkspaceAgents(moves));
   const config = await loadConfig(f.configFile);
@@ -80,5 +80,5 @@ test('legacy shared projects split by existing conversation provider; a crash af
   }
   assert.equal(f.store.conversation(conversations[0]!.id).workspaceId, 'legacy');
   await restarted.isolateAgents(() => f.store.workspaceAgentUsage(), moves => f.store.moveWorkspaceAgents(moves));
-  assert.equal((await loadConfig(f.configFile)).workspaces.length, 4);
+  assert.equal((await loadConfig(f.configFile)).workspaces.length, providers.length + 1);
 });

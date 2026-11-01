@@ -31,6 +31,8 @@ void main() {
         expect(find.text('Claude Code'), findsOneWidget);
         expect(find.text('Codex'), findsOneWidget);
         expect(find.text('OpenCode'), findsOneWidget);
+        expect(find.text('Pi'), findsOneWidget);
+        expect(find.byKey(const ValueKey('pi-agent-logo')), findsOneWidget);
         expect(
           tester
               .widgetList<Image>(find.byType(Image))
@@ -78,6 +80,20 @@ void main() {
           () => Future<void>.delayed(const Duration(seconds: 8)),
         );
         await tester.tap(find.byTooltip('关闭电脑连接'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('header-connection')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Agent：OpenCode'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Pi'));
+        await tester.tap(find.text('Pi'));
+        await tester.pumpAndSettle();
+        expect(controller.selectedAgent, 'pi');
+        expect(controller.agentName, 'Pi');
+        expect(controller.workspaces.map((w) => w['id']), ['pi-project']);
+        expect(controller.approvalModesAvailable, isFalse);
+        await controller.newConversation('pi-project');
+        controller.setDraft('独立的 Pi 草稿');
         await tester.pumpAndSettle();
         await controller.selectAgent('codex');
         await controller.newConversation('codex-project');

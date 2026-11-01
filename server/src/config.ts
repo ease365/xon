@@ -9,6 +9,7 @@ export interface Config {
   claudeBinary: string;
   codexBinary?: string;
   opencodeBinary?: string;
+  piBinary?: string;
   dataDir: string;
   tls: { key: string; cert: string };
   workspaces: Workspace[];
@@ -20,7 +21,7 @@ export const configPath = () => process.env.XON_CONFIG ?? join(process.env.XDG_C
 export async function loadConfig(path = configPath(), validateDirectories = true): Promise<Config> {
   const value = JSON.parse(await readFile(path, 'utf8')) as Config;
   if (!value || typeof value.host !== 'string' || !Number.isInteger(value.port) || value.port < 1 || value.port > 65535 || typeof value.claudeBinary !== 'string' || !isAbsolute(value.claudeBinary) || typeof value.dataDir !== 'string' || !isAbsolute(value.dataDir) || !value.tls || !isAbsolute(value.tls.key) || !isAbsolute(value.tls.cert) || !Array.isArray(value.workspaces)) throw new Error('Invalid Xon configuration');
-  for (const binary of [value.codexBinary, value.opencodeBinary]) if (binary !== undefined && (typeof binary !== 'string' || !isAbsolute(binary))) throw new Error('Invalid agent binary');
+  for (const binary of [value.codexBinary, value.opencodeBinary, value.piBinary]) if (binary !== undefined && (typeof binary !== 'string' || !isAbsolute(binary))) throw new Error('Invalid agent binary');
   const ids = new Set<string>(), paths = new Set<string>();
   for (const list of [value.pendingWorkspaceDeletions, value.deletedWorkspaceIds]) {
     if (list !== undefined && (!Array.isArray(list) || list.some(id => typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)))) throw new Error('Invalid workspace deletion journal');

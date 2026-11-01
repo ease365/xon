@@ -1,6 +1,6 @@
 # Xon
 
-Xon 是 Android 优先的 Flutter App，通过同一局域网 HTTPS/WSS 连接电脑上的 coding agent CLI，支持 Claude Code、Codex 和 OpenCode。模型认证留在电脑端；当前为个人自用原型，iOS 仅预留工程。
+Xon 是 Android 优先的 Flutter App，通过同一局域网 HTTPS/WSS 连接电脑上的 coding agent CLI，支持 Claude Code、Codex、OpenCode 和 Pi。模型认证留在电脑端；当前为个人自用原型，iOS 仅预留工程。
 
 ## 功能
 
@@ -45,6 +45,12 @@ npm run check:mobile
 npm run verify:claude-local
 ```
 
+已安装 Pi 1.4.0 时，可运行真实 CLI 对本机假模型接口的隔离验证，覆盖模型目录、流式输出、工具允许/拒绝、精确续聊、讲解和取消，不调用真实模型：
+
+```sh
+npm run verify:pi-local -- /absolute/path/to/pi
+```
+
 ## 电脑端服务
 
 先在电脑登录所用的 Agent CLI，然后从仓库根目录构建并初始化一次配置：
@@ -54,7 +60,9 @@ npm run verify:claude-local
 node server/dist/src/main.js init
 ```
 
-配置默认位于 `~/.config/xon/config.json`，可用 `XON_CONFIG` 指定其他路径。将 `host` 调整为电脑的局域网地址，并按需要设置 `claudeBinary`、`codexBinary`、`opencodeBinary` 的绝对路径。默认端口为 8765。已有配置、证书和数据库沿用，不重复初始化。
+配置默认位于 `~/.config/xon/config.json`，可用 `XON_CONFIG` 指定其他路径。将 `host` 调整为电脑的局域网地址，并按需要设置 `claudeBinary`、`codexBinary`、`opencodeBinary`、`piBinary` 的绝对路径。Pi 默认使用 `~/.local/bin/pi`，可用 `XON_PI_BIN` 覆盖。默认端口为 8765。已有配置、证书和数据库沿用，不重复初始化。
+
+Pi 使用原生 RPC，复用电脑上的登录和模型配置，支持精确续聊、模型选择、流式回复、工具过程、停止及独立语音讲解。当前每次工具调用均需手机确认，不提供三档审批切换、规则记忆或 AI 标题；可手动改名。为使工具确认可靠，Xon 在自己的 Pi 子进程中关闭自动扩展发现和 MCP，仅加载 Xon 权限扩展及明确的内置工具，不修改原 Pi 配置；依赖自定义扩展的 provider 暂不支持。Pi 不提供系统沙箱，项目登记也不构成系统隔离。协议依据 [Pi RPC 文档](https://pi.dev/docs/latest/rpc)，当前验证版本为 1.4.0。
 
 需要保存当前登录 shell 的代理或模型认证环境时，显式执行 `node scripts/export-runtime-env.mjs`。它写入配置旁的私有 `runtime.env`，不输出变量值。
 
@@ -101,7 +109,7 @@ node scripts/setup-livekit.mjs LAN_IP
 | 编译与运行 | build.sh、start.sh、stop.sh、status.sh；server-process.mjs 为共享管理实现 |
 | 初始化与维护 | export-runtime-env.mjs、setup-livekit.mjs、generate-app-icons.py |
 | 诊断 | trace-run.mjs：只读导出单轮 trace，输出应保存为私有文件 |
-| 开发验证 | server-process.test.mjs、verify-execution-process.mjs、verify-conversation-title.mjs、verify-narration.mjs、verify-livekit.mjs |
+| 开发验证 | server-process.test.mjs、verify-execution-process.mjs、verify-conversation-title.mjs、verify-pi-local.mjs、verify-narration.mjs、verify-livekit.mjs |
 
 验证脚本使用临时数据和假提供方；部分需要已安装的 CLI、本地 LiveKit 或测试音频，不加入默认检查。会调用真实模型的个人 probe 和预留 systemd 安装流程留在 `local/`，不作为公开部署入口。
 
