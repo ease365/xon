@@ -5,6 +5,7 @@ Xon 是 Android 优先的 Flutter App，通过同一局域网 HTTPS/WSS 连接�
 ## 功能
 
 - 按 Agent 独立管理项目、对话、模型和草稿，精确续聊原生会话。
+- 从项目长按菜单手动同步四种 Agent 在当前电脑账户下的历史提问和回答，并继续原生会话。
 - 流式 Markdown、代码与表格、执行过程、任务状态和文件变化。
 - 权限审批、结构化问答、会话内记住具体授权，以及手动/AI 标题。
 - 图片和文件附件、麦克风听写、手动播报、基于本地 LiveKit 的连续语音。
@@ -50,6 +51,23 @@ npm run verify:claude-local
 ```sh
 npm run verify:pi-local -- /absolute/path/to/pi
 ```
+
+四种 Agent 的历史读取和续聊可分别用隔离原生会话、本机假模型验证，先运行构建；同步步骤必须不产生模型请求：
+
+```sh
+npm run verify:history-local -- claude /absolute/path/to/claude
+npm run verify:history-local -- codex /absolute/path/to/codex
+npm run verify:history-local -- opencode /absolute/path/to/opencode
+npm run verify:history-local -- pi /absolute/path/to/pi
+```
+
+## 同步项目历史
+
+连接支持此能力的电脑端服务，选择 Agent，在侧边栏长按项目并选择“同步历史对话”。同步只读取该项目目录；进度显示新增、更新、跳过与失败数量。关闭进度面板后任务仍可继续，重新打开会查询尚未确认的原任务；取消保留已完成的导入。旧版服务端不显示入口。
+
+导入正文沿用普通聊天和离线缓存，保留能取得的时间，不生成历史任务状态、耗时或文件变化。再次同步按原生消息标识去重；手动改名优先，删除 Xon 对话不会删除原生历史，也不会在下次同步自动恢复。正在执行、来源变化或无法可靠关联的已有会话会跳过并提示，原生记录消失时保留已导入内容；缺失的原生会话不能继续发送，也不会自动创建替代。
+
+历史读取不调用模型、不改写原生文件。首次续聊仍使用 Xon 的模型及权限设置，不继承终端完全访问授权。当前验证版本为 Claude Code 2.1.302（官方历史 SDK 0.3.316）、Codex 0.164.0、OpenCode 2.0.32、Pi 1.4.0。Claude 使用 SDK 会话读取接口，Codex 使用 app-server 分页读取，OpenCode 使用本地 v2 API，Pi 只读解析当前分支并保留仍存在的压缩前正文；旧格式无法安全读取时明确失败，不迁移原文件。第一版不包含自动扫描、跨电脑搬迁、工具历史或分支选择器。
 
 ## 电脑端服务
 
@@ -109,7 +127,7 @@ node scripts/setup-livekit.mjs LAN_IP
 | 编译与运行 | build.sh、start.sh、stop.sh、status.sh；server-process.mjs 为共享管理实现 |
 | 初始化与维护 | export-runtime-env.mjs、setup-livekit.mjs、generate-app-icons.py |
 | 诊断 | trace-run.mjs：只读导出单轮 trace，输出应保存为私有文件 |
-| 开发验证 | server-process.test.mjs、verify-execution-process.mjs、verify-conversation-title.mjs、verify-pi-local.mjs、verify-narration.mjs、verify-livekit.mjs |
+| 开发验证 | server-process.test.mjs、verify-execution-process.mjs、verify-conversation-title.mjs、verify-pi-local.mjs、verify-history-local.mjs、verify-narration.mjs、verify-livekit.mjs |
 
 验证脚本使用临时数据和假提供方；部分需要已安装的 CLI、本地 LiveKit 或测试音频，不加入默认检查。会调用真实模型的个人 probe 和预留 systemd 安装流程留在 `local/`，不作为公开部署入口。
 

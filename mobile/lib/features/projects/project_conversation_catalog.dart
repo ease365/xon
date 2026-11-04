@@ -132,6 +132,30 @@ class ProjectConversationCatalog {
     }
   }
 
+  Future<void> refreshHistoryConversations() async {
+    final c = context, api = context.api;
+    if (!c.online || api == null) return;
+    final generation = ++_historyGeneration;
+    final result = await api.request('GET', '/v1/conversations');
+    if (context.disposed ||
+        !identical(api, context.api) ||
+        c.provider != context.provider ||
+        generation != _historyGeneration) {
+      return;
+    }
+    conversations = jsonRecords(result['conversations'])
+        .where(
+          (item) =>
+              (item['provider'] ?? 'claude') == c.provider &&
+              !deletedWorkspaceIds.contains(item['workspaceId']),
+        )
+        .toList();
+    await saveLocal('${c.prefix}:conversations', conversations);
+    notify();
+  }
+
+  int _historyGeneration = 0;
+
   Future<String> suggestConversationTitle(
     String id,
     String requestId,
@@ -237,6 +261,7 @@ class ProjectConversationCatalog {
     }
     final api = context.api!;
     deletingConversationId = id;
+    _historyGeneration++;
     notify();
     try {
       await api.request('DELETE', '/v1/conversations/$id');
@@ -367,6 +392,7 @@ class ProjectConversationCatalog {
     }
     final api = context.api!;
     deletingWorkspaceId = id;
+    _historyGeneration++;
     notify();
     try {
       final result = await api.request('DELETE', workspaceRoute(id));

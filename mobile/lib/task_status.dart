@@ -17,6 +17,11 @@ String taskFailure(Json run) => switch (run['failureReason'] ?? run['error']) {
   'host_restarted' => '电脑端服务已重启，这轮任务已中断。已有内容可能不完整，任务不会自动重新执行；无法确定准确的中断时间。',
   'workspace_path_changed' => '项目目录发生变化，任务无法继续。请检查电脑上的项目目录。',
   'session_mismatch' => '电脑端会话与当前对话不一致，任务已停止。',
+  'history_changed' ||
+  'history_conflict' ||
+  'history_link_pending' => '电脑上的原生历史已变化，请先同步历史；本次未提交模型。',
+  'history_missing' => '原生会话已不存在，本次未提交模型。已导入的历史仍可查看。',
+  'history_project_mismatch' => '原生会话不属于当前项目，本次未提交模型。',
   'agent_session_busy' => '该原生会话仍有其他配对设备管理的后台任务。请先在原设备处理，再继续发送。',
   'invalid_cli_output' => '电脑端返回的数据无法解析，任务未正常完成。',
   'claude_budget_exceeded' => 'Claude Code 已达到本次执行的费用预算上限，任务已停止。已有文件改动会保留。',

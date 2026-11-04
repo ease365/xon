@@ -14,6 +14,7 @@ import 'features/chat/composer_controller.dart';
 import 'features/projects/project_conversation_catalog.dart';
 import 'features/voice/voice_conversation_controller.dart';
 import 'features/voice/livekit_speech.dart';
+import 'features/projects/history_sync_controller.dart';
 
 const activeStatuses = {
   'queued',
@@ -35,6 +36,7 @@ class ChatController extends ChangeNotifier {
   final SpeechController voice;
   late final ComposerController composer;
   late final ProjectConversationCatalog catalog;
+  late final HistorySyncController historySync;
   late final VoiceConversationController voiceConversation;
   ChatController({
     required this.cache,
@@ -85,6 +87,19 @@ class ChatController extends ChangeNotifier {
       cancelDraftForKey: (key) => composer.cancelDraftForKey(key),
       cacheCurrent: _cacheCurrent,
       notify: _notify,
+    );
+    historySync = HistorySyncController(
+      cache: cache,
+      readContext: () => HistorySyncContext(
+        _api,
+        identity,
+        _serverPrefix,
+        selectedAgent ?? 'claude',
+        online,
+        _foreground,
+        connectionEpoch: _historyConnectionEpoch,
+      ),
+      refresh: _refreshAfterHistorySync,
     );
     composer = ComposerController(
       cache: cache,
@@ -195,6 +210,8 @@ class ChatController extends ChangeNotifier {
   };
   Json? get selectedAgentInfo =>
       agents.where((a) => a['id'] == selectedAgent).firstOrNull;
+  bool get historySyncAvailable =>
+      (selectedAgentInfo?['capabilities'] as Map?)?['historySync'] == true;
   bool agentCapability(String key) =>
       (selectedAgentInfo?['capabilities'] as Map?)?[key] != false;
 
@@ -1028,6 +1045,7 @@ class ChatController extends ChangeNotifier {
   }
 
   void _invalidateConnection() {
+    _historyConnectionEpoch = Object();
     _eventsReady = false;
     _clearNetworkNotice();
     connection.invalidate();
@@ -1217,7 +1235,7 @@ class ChatController extends ChangeNotifier {
       if (serverTime != null) {
         _serverOffset = serverTime.difference(DateTime.now().toUtc());
       }
-      _applySnapshot(snapshot);
+      if (!_applySnapshot(snapshot)) return;
       await conversationCache
           .writeSnapshot(scope, snapshot)
           .catchError(_cacheFailure);
@@ -1258,8 +1276,15 @@ class ChatController extends ChangeNotifier {
 
   void _mergeProviderSession(Json value) => catalog.mergeProviderSession(value);
 
-  void _applySnapshot(Json snapshot) {
+  Object _historyConnectionEpoch = Object();
+  final _historyRevisions = <String, int>{};
+  bool _applySnapshot(Json snapshot) {
     final decoded = ConversationSnapshot.fromJson(snapshot);
+    final historyKey = '$_prefix:${decoded.conversation.id}';
+    final historyRevision =
+        (snapshot['history'] as Map?)?['revision'] as int? ?? 0;
+    if (historyRevision < (_historyRevisions[historyKey] ?? 0)) return false;
+    _historyRevisions[historyKey] = historyRevision;
     final conversation = snapshot['conversation'];
     if (conversation is Map) {
       _mergeConversationTitle(Map<String, dynamic>.from(conversation));
@@ -1305,6 +1330,7 @@ class ChatController extends ChangeNotifier {
     }
     _seq = decoded.seq;
     workspaceId = decoded.conversation.workspaceId!;
+    return true;
   }
 
   void _event(Json event) {
@@ -1567,6 +1593,11 @@ class ChatController extends ChangeNotifier {
       },
       'background': Map<String, dynamic>.from(backgroundTasks),
       'seq': _seq,
+      if ((_historyRevisions['$_prefix:$conversationId'] ?? 0) > 0)
+        'history': {
+          'origin': 'native_history',
+          'revision': _historyRevisions['$_prefix:$conversationId'],
+        },
       'messages': messages.map((m) => Map<String, dynamic>.from(m)).toList(),
       'narrations': narrations
           .map((n) => Map<String, dynamic>.from(n))
@@ -1587,6 +1618,43 @@ class ChatController extends ChangeNotifier {
   }
 
   bool _mergeConversationTitle(Json value) => catalog.mergeTitle(value);
+  Future<void> _refreshAfterHistorySync() async {
+    final api = _api,
+        target = identity,
+        provider = selectedAgent,
+        id = conversationId;
+    if (!online || api == null) return;
+    await catalog.refreshHistoryConversations();
+    if (_disposed ||
+        !identical(api, _api) ||
+        !identical(target, identity) ||
+        selectedAgent != provider) {
+      return;
+    }
+    if (id != null &&
+        id == conversationId &&
+        activeRun == null &&
+        !sending &&
+        pending == null) {
+      final generation = _generation;
+      final snapshot = await api.request(
+        'GET',
+        '/v1/conversations/$id/snapshot',
+      );
+      if (generation != _generation ||
+          !identical(api, _api) ||
+          id != conversationId ||
+          activeRun != null ||
+          pending != null) {
+        return;
+      }
+      if (!_applySnapshot(snapshot)) return;
+      _cacheTimer?.cancel();
+      await conversationCache.writeSnapshot('$_prefix:snapshot:$id', snapshot);
+    }
+    _notify();
+  }
+
   Future<void> refreshConversationTitles() =>
       catalog.refreshConversationTitles();
   Future<String> suggestConversationTitle(
@@ -2074,6 +2142,7 @@ class ChatController extends ChangeNotifier {
   void dispose() {
     _connectionLog('dispose');
     _disposed = true;
+    historySync.dispose();
     _invalidateConnection();
     voiceConversation.dispose();
     conversationSync.invalidate();

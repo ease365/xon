@@ -14,6 +14,7 @@ import 'conversation_title_dialog.dart';
 import 'action_menu.dart';
 import 'workspace_name_dialog.dart';
 import 'features/chat/presentation/agent_picker.dart';
+import 'features/projects/history_sync_sheet.dart';
 
 import 'features/chat/presentation/chat_header.dart';
 import 'features/chat/presentation/chat_sidebar.dart';
@@ -564,6 +565,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   List<PopupMenuEntry<String>> projectMenuItems() => [
+    if (c.historySyncAvailable)
+      actionMenuItem(
+        'history-sync',
+        '同步历史对话',
+        Icons.sync_rounded,
+        enabled: c.online && !c.sending && c.deletingWorkspaceId == null,
+      ),
     actionMenuItem(
       'edit',
       '编辑项目',
@@ -596,7 +604,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     tooltip: '项目操作',
     items: projectMenuItems,
     onSelected: (action) {
-      if (action == 'delete') {
+      if (action == 'history-sync') {
+        unawaited(syncProjectHistory(workspace));
+      } else if (action == 'delete') {
         onDelete();
       } else if (onEdit != null) {
         onEdit();
@@ -632,6 +642,22 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> syncProjectHistory(Json workspace) async {
+    if (!c.online || !c.historySyncAvailable || c.sending) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: Colors.white,
+      builder: (_) => HistorySyncSheet(
+        controller: c.historySync,
+        workspaceId: workspace['id'] as String,
+        workspaceName: workspace['name'] as String,
+      ),
+    );
+  }
+
   Future<void> sidebarProjectMenu(
     BuildContext rowContext,
     Json workspace, {
@@ -651,7 +677,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
     if (!mounted || action == null || !identical(identity, c.identity)) return;
     if (!c.workspaces.any((w) => w['id'] == workspace['id'])) return;
-    if (action == 'edit') {
+    if (action == 'history-sync') {
+      await syncProjectHistory(workspace);
+    } else if (action == 'edit') {
       await editWorkspaceName(workspace);
     } else {
       await confirmDeleteWorkspace(workspace);

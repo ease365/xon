@@ -1,4 +1,11 @@
 String apiFailureMessage(String code) => switch (code) {
+  'history_unavailable' => '此 Agent 暂不支持历史同步，请检查电脑端版本和安装。',
+  'history_sync_busy' => '历史同步正在处理，请稍后重试。',
+  'history_sync_not_found' => '同步任务不存在或不属于当前设备，请重新开始同步。',
+  'history_changed' => '电脑上的原生历史已更新，请先同步历史再继续。',
+  'history_conflict' ||
+  'history_link_pending' => '原生历史暂时无法安全对齐，现有内容已保留，请同步后再检查。',
+  'history_missing' => '电脑上的原生会话已不存在，无法继续；已有历史仍可查看。',
   'agent_workspaces_unavailable' => '请更新电脑端服务，以使用按 Agent 独立的项目。',
   'agent_selection_required' => '请先选择 Agent。',
   'agent_unavailable' => '此 Agent 在电脑上尚未安装或无法启动，请检查电脑后重新连接。',

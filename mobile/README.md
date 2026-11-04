@@ -11,6 +11,8 @@ flutter test
 flutter build apk --debug --target-platform android-arm64
 ```
 
+历史同步的独立假服务 UI 验证：`flutter test --no-uninstall integration_test/history_sync_test.dart -d DEVICE_ID`。也可用 `flutter drive --keep-app-running --driver=test_driver/integration.dart --target=integration_test/history_sync_test.dart -d DEVICE_ID`；drive 必须加 `--keep-app-running`，否则默认会在结束时卸载测试包。结束后覆盖安装同签名的普通 `lib/main.dart` 包。
+
 真实电脑端服务联调使用 `integration_test/server_test.dart`，通过仓库外的私密 JSON 文件传入一次性配对数据；不要将配对秘密或设备凭据写入源码。
 
 Android 11+ 支持同 Wi-Fi 下无线调试：开发者选项打开「无线调试」，在配对码页面执行 `adb pair IP:配对端口`，配对后必要时再执行 `adb connect IP:调试端口`。端口可能不同。参见 [Android 官方说明](https://developer.android.com/tools/adb#wireless-android11-commandline)。
