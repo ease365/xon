@@ -7,6 +7,8 @@ import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:net';
 import { get } from 'node:https';
+import { parseEnvironment as environment } from './xon/environment.mjs';
+import { requireIdle } from './xon/service-state.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const action = process.argv[2];
@@ -52,17 +54,6 @@ async function stopManaged(record, pidPath) {
   }
   throw new Error(`电脑端服务仍在退出中，未强制终止。请查看日志：${logPath}`);
 }
-function environment(text, label = 'runtime.env') {
-  const result = {};
-  for (const [index, raw] of text.split(/\r?\n/).entries()) {
-    const line = raw.trim();
-    if (!line || line.startsWith('#')) continue;
-    const match = /^([A-Za-z_][A-Za-z0-9_]*)="((?:[^"\\]|\\["\\])*)"$/.exec(line);
-    if (!match) throw new Error(`${label} 第 ${index + 1} 行格式无效；配置值需使用双引号。`);
-    result[match[1]] = match[2].replace(/\\(["\\])/g, '$1');
-  }
-  return result;
-}
 function available(config) {
   return new Promise((resolve, reject) => {
     const server = createServer();
@@ -92,7 +83,7 @@ async function main() {
   if (args.includes('--help')) {
     console.log('scripts/start.sh [--foreground]：未运行时启动，已运行时重启电脑端服务；stop.sh：停止脚本启动的电脑端服务；status.sh：查看状态。'); return;
   }
-  if (!['start', 'stop', 'status'].includes(action) || args.some(arg => arg !== '--foreground') || (foreground && action !== 'start')) throw new Error('用法：start.sh [--foreground] / stop.sh / status.sh');
+  if (!['start', 'ensure', 'stop', 'status', 'inspect'].includes(action) || args.some(arg => arg !== '--foreground') || (foreground && !['start', 'ensure'].includes(action))) throw new Error('用法：start.sh [--foreground] / stop.sh / status.sh');
   const configFile = resolve(process.env.XON_CONFIG ?? join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'xon/config.json'));
   const configPath = await realpath(configFile).catch(error => {
     if (error.code === 'ENOENT') throw new Error(`未找到配置：${configFile}。请先部署电脑端服务或运行初始化命令。`);
@@ -108,7 +99,7 @@ async function main() {
   logPath = join(runtime, 'server.log');
   const lockPath = join(runtime, 'control.lock');
   let locked = false;
-  if (action !== 'status') {
+  if (!['status', 'inspect'].includes(action)) {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         await mkdir(lockPath, { mode: 0o700 }); locked = true;
@@ -133,6 +124,19 @@ async function main() {
     const recordPath = currentRecord ? pidPath : legacyPidPath;
     if (action === 'status' && recordPath === legacyPidPath) logPath = join(runtime, 'host.log');
     const running = await owned(record);
+    const idle = () => {
+      requireIdle(record?.dataDir ? { ...config, dataDir: record.dataDir } : config);
+      if (record?.dataDir && record.dataDir !== config.dataDir) requireIdle(config);
+    };
+    if (action === 'inspect') {
+      console.log(JSON.stringify({ running, ...(running ? { pid: record.pid, healthy: await healthy(config) } : {}) })); return;
+    }
+    if (action === 'ensure' && running) {
+      const ready = await healthy(config);
+      console.log(`电脑端服务已在运行，PID：${record.pid}；未重启。`);
+      if (!ready) throw new Error('服务进程存在但健康检查未通过；请先查看 xon status。');
+      return;
+    }
     if (action === 'status') {
       if (running) {
         const ready = await healthy(config);
@@ -158,6 +162,7 @@ async function main() {
     }
     if (action === 'stop') {
       if (!running) { await rm(recordPath, { force: true }); console.log('脚本启动的电脑端服务未运行；未停止其他进程或 systemd 服务。'); return; }
+      idle();
       await stopManaged(record, recordPath); return;
     }
     const envPath = process.env.XON_ENV_FILE ?? join(dirname(configPath), 'runtime.env');
@@ -180,6 +185,7 @@ async function main() {
       await stat(livekit.XON_LIVEKIT_BINARY); await stat(livekit.XON_LIVEKIT_CONFIG);
     }
     const env = { ...process.env, ...saved, ...speech, ...livekit, XON_CONFIG: configPath };
+    if (process.execPath === join(root, 'runtime/bin/node')) env.PATH = `${dirname(process.execPath)}:${env.PATH ?? '/usr/local/bin:/usr/bin:/bin'}`;
     const entry = join(root, 'server/dist/src/main.js');
     try { await stat(entry); }
     catch (error) {
@@ -191,6 +197,7 @@ async function main() {
     // Validate the new environment/build before stopping the old process. Keep
     // the same control lock throughout stop + start to prevent duplicate hosts.
     if (running) {
+      idle();
       console.log(`电脑端服务已运行，正在重启，原 PID：${record.pid}`);
       await stopManaged(record, recordPath);
     } else await rm(recordPath, { force: true });
@@ -210,7 +217,7 @@ async function main() {
     await log?.close();
     const stamp = child.pid ? await identity(child.pid) : null;
     if (!stamp || exited) throw new Error('电脑端服务启动失败，请查看日志。');
-    const current = { pid: child.pid, stamp: stamp.stamp, entry, marker, config: configPath };
+    const current = { pid: child.pid, stamp: stamp.stamp, entry, marker, config: configPath, ...(config.dataDir ? { dataDir: config.dataDir } : {}) };
     const temporary = `${pidPath}.${process.pid}.tmp`;
     await writeFile(temporary, JSON.stringify(current), { mode: 0o600, flag: 'wx' });
     await rename(temporary, pidPath);

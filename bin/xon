@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+xon_entry=$(readlink -f "$0")
+xon_root=$(CDPATH= cd -- "$(dirname -- "$xon_entry")/.." && pwd)
+if [ -x "$xon_root/runtime/bin/node" ]; then
+  exec "$xon_root/runtime/bin/node" "$xon_root/scripts/xon.mjs" "$@"
+fi
+exec node "$xon_root/scripts/xon.mjs" "$@"

@@ -13,6 +13,7 @@ async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'xon scripts '));
   for (const path of ['scripts', 'server/dist/src', 'runtime']) await mkdir(join(root, path), { recursive: true });
   for (const path of ['scripts/start.sh', 'scripts/stop.sh', 'scripts/status.sh', 'scripts/server-process.mjs']) await cp(join(repo, path), join(root, path));
+  await cp(join(repo, 'scripts/xon'), join(root, 'scripts/xon'), { recursive: true });
   const key = join(root, 'key.pem'), cert = join(root, 'cert.pem');
   assert.equal(spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=localhost'], { stdio: 'ignore' }).status, 0);
   const net = createServer(); net.listen(0, '127.0.0.1'); await once(net, 'listening');
@@ -36,7 +37,9 @@ async function fixture(t) {
     process.on('SIGTERM', stop); process.on('SIGINT', stop);
   `);
   const env = { ...process.env, XON_CONFIG: config, XON_RUNTIME_DIR: join(root, 'runtime'), XON_NODE_BIN: process.execPath };
-  const launch = (action, args = []) => spawn('bash', [join(root, `scripts/${action}.sh`), ...args], { env, cwd: dirname(root), stdio: ['ignore', 'pipe', 'pipe'] });
+  const launch = (action, args = []) => ['ensure','inspect'].includes(action)
+    ? spawn(process.execPath, [join(root, 'scripts/server-process.mjs'), action, ...args], { env, cwd: dirname(root), stdio: ['ignore', 'pipe', 'pipe'] })
+    : spawn('bash', [join(root, `scripts/${action}.sh`), ...args], { env, cwd: dirname(root), stdio: ['ignore', 'pipe', 'pipe'] });
   const run = async (action, args = []) => {
     const child = launch(action, args);
     let stdout = '', stderr = '';
@@ -165,4 +168,30 @@ test('foreground mode forwards Ctrl+C and removes its PID record', { timeout: 60
   const [code] = await closed;
   assert.equal(code, 0, stderr);
   await assert.rejects(access(f.pidPath), { code: 'ENOENT' });
+});
+
+test('ensure is idempotent and a read-only activity guard refuses restart/stop without killing the Server', { timeout: 60000 }, async t => {
+  const f = await fixture(t);
+  const { DatabaseSync } = await import('node:sqlite');
+  const config = JSON.parse(await readFile(f.config, 'utf8')); config.dataDir = f.root;
+  await writeFile(f.config, JSON.stringify(config));
+  const db = new DatabaseSync(join(f.root, 'xon.sqlite'));
+  db.exec("CREATE TABLE runs(status TEXT); INSERT INTO runs VALUES('completed'); PRAGMA user_version=9");
+  try {
+    assert.equal((await f.run('ensure')).code, 0);
+    const first = JSON.parse(await readFile(f.pidPath, 'utf8'));
+    assert.equal(JSON.parse((await f.run('inspect')).stdout).running, true);
+    assert.equal((await f.run('ensure')).code, 0);
+    assert.equal(JSON.parse(await readFile(f.pidPath, 'utf8')).pid, first.pid);
+    db.exec("UPDATE runs SET status='running'");
+    for (const action of ['start', 'stop']) {
+      const result = await f.run(action); assert.equal(result.code, 1); assert.match(result.stderr, /仍有执行中任务/);
+    }
+    assert.equal((await f.run('status')).code, 0);
+    assert.equal(JSON.parse(await readFile(f.pidPath, 'utf8')).pid, first.pid);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 9);
+    config.dataDir = join(f.root, 'other-data');
+    await writeFile(f.config, JSON.stringify(config));
+    assert.equal((await f.run('stop')).code, 1);
+  } finally { db.exec("UPDATE runs SET status='completed'"); db.close(); }
 });
