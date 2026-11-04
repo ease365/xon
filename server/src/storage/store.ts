@@ -9,6 +9,7 @@ import { TitleContextRepository } from './title-context.js';
 import { RunQueries } from './run-queries.js';
 import { NarrationRepository } from './narrations.js';
 import { readTrace } from '../trace.js';
+import { HistoryRepository } from './history.js';
 
 type RunSnapshot = Run & { endedAt: string | null; lastActivityAt: string | null; lastActivityType: string | null; progress: Record<string, unknown> | null; fileChanges: FileChanges | null; effectiveModel: string | null; failureReason: string | null };
 
@@ -22,12 +23,14 @@ export class Store {
   readonly titleContext: TitleContextRepository;
   readonly runQueries: RunQueries;
   readonly narrations: NarrationRepository;
+  readonly history: HistoryRepository;
   constructor(path: string) {
     this.db = new DatabaseSync(path);
     migrate(this.db);
     this.titleContext = new TitleContextRepository(this.db);
     this.runQueries = new RunQueries(this.db);
     this.narrations = new NarrationRepository(this.db);
+    this.history = new HistoryRepository(this.db, fn => this.transaction(fn));
     this.attachments = new Attachments(this.db, path);
     this.attachments.prune();
   }
@@ -45,7 +48,7 @@ export class Store {
     if (!row) throw new DomainError('conversation_not_found', 404);
     return row as unknown as Conversation;
   }
-  conversations(): Conversation[] { return this.db.prepare(`SELECT c.*, COALESCE((SELECT MAX(r.createdAt) FROM runs r WHERE r.conversationId=c.id),c.createdAt) AS updatedAt FROM conversations c ORDER BY updatedAt DESC,c.createdAt DESC`).all() as unknown as Conversation[]; }
+  conversations(): Conversation[] { return this.db.prepare(`SELECT c.*, MAX(COALESCE((SELECT MAX(r.createdAt) FROM runs r WHERE r.conversationId=c.id),c.createdAt),COALESCE((SELECT MAX(h.createdAt) FROM native_history_messages h WHERE h.conversationId=c.id),c.createdAt),COALESCE((SELECT b.updatedAt FROM native_history_bindings b WHERE b.conversationId=c.id),c.createdAt)) AS updatedAt FROM conversations c ORDER BY updatedAt DESC,c.createdAt DESC`).all() as unknown as Conversation[]; }
   deleteConversation(id: string) {
     this.transaction(() => {
       if (!this.db.prepare('SELECT id FROM conversations WHERE id=?').get(id)) return;
@@ -53,6 +56,7 @@ export class Store {
         throw new DomainError('conversation_busy', 409);
       }
       // Delete only Xon records, never workspace files or native CLI history.
+      this.history.remove(id);
       for (const table of ['narrations', 'attachments', 'interactions', 'reasoning_blocks', 'messages', 'events', 'conversation_permissions', 'conversation_approval', 'runs']) {
         this.db.prepare(`DELETE FROM ${table} WHERE conversationId=?`).run(id);
       }
@@ -68,6 +72,7 @@ export class Store {
   deleteWorkspaceConversations(id: string) {
     this.transaction(() => {
       this.assertWorkspaceIdle(id);
+      for (const c of this.db.prepare('SELECT id FROM conversations WHERE workspaceId=?').all(id)) this.history.remove(String(c.id));
       for (const table of ['narrations', 'attachments', 'interactions', 'reasoning_blocks', 'messages', 'events', 'conversation_permissions', 'conversation_approval', 'runs']) {
         this.db.prepare(`DELETE FROM ${table} WHERE conversationId IN (SELECT id FROM conversations WHERE workspaceId=?)`).run(id);
       }
@@ -203,7 +208,8 @@ export class Store {
       conversation: this.conversation(id),
       ...(deviceId ? { approval: this.approval(id, deviceId) } : {}),
       seq: Number(this.db.prepare('SELECT COALESCE(MAX(seq),0) AS seq FROM events WHERE conversationId=?').get(id)!.seq),
-      messages: this.db.prepare('SELECT m.*, r.attachments FROM messages m LEFT JOIN runs r ON r.id=m.runId WHERE m.conversationId=? ORDER BY m.rowid').all(id).map(row => ({ ...row, attachments: row.role === 'user' ? JSON.parse(String(row.attachments ?? '[]')) : [] } as Record<string, unknown>)),
+      messages: this.history.messages(id, this.db.prepare('SELECT m.*, r.attachments FROM messages m LEFT JOIN runs r ON r.id=m.runId WHERE m.conversationId=? ORDER BY m.rowid').all(id).map(row => ({ ...row, attachments: row.role === 'user' ? JSON.parse(String(row.attachments ?? '[]')) : [] } as Record<string, unknown>))),
+      ...(this.history.binding(id) ? { history: { origin: 'native_history', revision: this.history.binding(id)!.revision } } : {}),
       narrations: this.narrations.list(id),
       reasoning: this.db.prepare('SELECT * FROM reasoning_blocks WHERE conversationId=? ORDER BY rowid').all(id),
       // Reconstruct timing from durable envelopes, including pre-upgrade runs.

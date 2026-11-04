@@ -98,6 +98,6 @@ test('attachment migration, restart, missing files, and conversation deletion pr
   store.close(); store = new Store(path);
   assert.equal(store.run(previous.id).prompt, 'Original text');
   assert.deepEqual(store.run(previous.id).attachments, []);
-  assert.equal(store.db.prepare('PRAGMA user_version').get()!.user_version, 9);
+  assert.equal(store.db.prepare('PRAGMA user_version').get()!.user_version, 10);
   store.close();
 });

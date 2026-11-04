@@ -4,12 +4,14 @@ import { queryClaudeTitle } from './title.js';
 import type { TitleRequest } from '../../domain/types.js';
 import { ClaudeSession } from './session.js';
 import { openCliNarrator } from '../narrator.js';
+import { ClaudeHistory } from './history.js';
 
 export interface ClaudeOptions { binary: string }
 export class ClaudeAdapter implements AgentAdapter {
   private modelCatalog?: ReturnType<typeof queryClaudeModels>;
   private catalogTime = 0;
   constructor(private options: ClaudeOptions) {}
+  historyReader() { return new ClaudeHistory(); }
   openNarrator(model: string, signal: AbortSignal) { return openCliNarrator('claude',this.options.binary,model,signal); }
   failureReason(diagnostic: Record<string, unknown>) {
     if (diagnostic.stage !== 'process_closed' || diagnostic.cancelled === true || diagnostic.parseFailed === true || diagnostic.resultError !== true) return null;

@@ -13,9 +13,15 @@ export class AgentRegistry implements AgentAdapter {
   private catalog = new Map<Provider, { adapter: AgentAdapter; info: AgentInfo }>();
   private models = new Map<Provider, { expires: number; promise: ReturnType<NonNullable<AgentAdapter['listModels']>> }>();
   constructor(entries: { id: Provider; adapter: AgentAdapter; available: boolean }[]) {
-    for (const entry of entries) this.catalog.set(entry.id, { adapter: entry.adapter, info: { id: entry.id, name: { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi' }[entry.id], available: entry.available, capabilities: { titleSuggestions: !!entry.adapter.generateTitle, conversationTitles: true, approvalModes: entry.id === 'claude' || entry.id === 'codex', permissionRules: entry.id === 'claude' } } });
+    for (const entry of entries) this.catalog.set(entry.id, { adapter: entry.adapter, info: { id: entry.id, name: { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi' }[entry.id], available: entry.available, capabilities: { titleSuggestions: !!entry.adapter.generateTitle, conversationTitles: true, approvalModes: entry.id === 'claude' || entry.id === 'codex', permissionRules: entry.id === 'claude', historySync: !!entry.adapter.historyReader } } });
   }
   agents() { return providers.map(id => this.catalog.get(id)?.info).filter((a): a is AgentInfo => !!a); }
+  canSyncHistory(provider: Provider) { const entry = this.catalog.get(provider); return !!entry?.info.available && !!entry.adapter.historyReader; }
+  historyReader(provider: Provider = 'claude') {
+    const reader = this.adapter(provider).historyReader?.(provider);
+    if (!reader) throw new DomainError('history_unavailable', 503);
+    return reader;
+  }
   private adapter(provider: Provider = 'claude') {
     const entry = this.catalog.get(provider);
     if (!entry?.info.available) throw new DomainError('agent_unavailable', 503);

@@ -5,6 +5,7 @@ import { activeStatuses } from '../domain/types.js';
 import type { AgentAdapter, AgentHandle, ServerEvent, Run, Workspace } from '../domain/types.js';
 import type { InteractionService } from './interaction-service.js';
 import type { RunEventWriter } from './run-event-writer.js';
+import type { HistorySyncService } from './history-sync.js';
 
 export class RunExecutor {
   private aborts = new Map<string, AbortController>();
@@ -19,6 +20,7 @@ export class RunExecutor {
     private interactions: InteractionService,
     private workspace: (id: string) => Workspace,
     private finished: (run: Run) => void,
+    private history?: HistorySyncService,
   ) {}
   start(run: Run, deviceId: string, queuedEvent?: ServerEvent, afterQueued?: () => void) {
     this.owners.set(run.id, deviceId);
@@ -59,6 +61,7 @@ export class RunExecutor {
       if (this.store.run(run.id).status === 'cancelling') {
         this.writer.transition(run, 'cancelled', 'run.cancelled'); return;
       }
+      await this.history?.beforeRun(run, this.aborts.get(run.id)!.signal);
       changeRoot = cwd;
       baseline = await captureFiles(cwd);
       if (this.store.run(run.id).status === 'cancelling' || this.stopping) {
@@ -85,6 +88,7 @@ export class RunExecutor {
       const result = await handle.done;
       output.flush();
       if (output.error) throw output.error;
+      await this.history?.afterRun(run);
       await recordChanges();
       const cancelled = result.cancelled || this.store.run(run.id).status === 'cancelling';
       this.writer.transition(run, cancelled ? 'cancelled' : 'completed', cancelled ? 'run.cancelled' : 'run.completed');
@@ -94,7 +98,7 @@ export class RunExecutor {
       const status = this.store.run(run.id).status;
       const cancelled = status === 'cancelling';
       this.writer.transition(run, cancelled ? 'cancelled' : 'failed', cancelled ? 'run.cancelled' : 'run.failed', {
-        reason: error instanceof Error && ['workspace_path_changed', 'session_mismatch', 'invalid_cli_output', 'claude_run_failed', 'claude_budget_exceeded', 'claude_turn_limit_exceeded', 'codex_run_failed', 'opencode_run_failed', 'pi_run_failed', 'pi_permission_bridge_unavailable', 'agent_protocol_failed', 'agent_interaction_unsupported', 'agent_resume_unavailable', 'agent_request_failed', 'agent_request_timeout', 'agent_session_busy'].includes(error.message) ? error.message : 'execution_failed',
+        reason: error instanceof Error && ['history_changed', 'history_conflict', 'history_link_pending', 'history_missing', 'history_project_mismatch', 'history_invalid', 'history_unavailable', 'workspace_path_changed', 'session_mismatch', 'invalid_cli_output', 'claude_run_failed', 'claude_budget_exceeded', 'claude_turn_limit_exceeded', 'codex_run_failed', 'opencode_run_failed', 'pi_run_failed', 'pi_permission_bridge_unavailable', 'agent_protocol_failed', 'agent_interaction_unsupported', 'agent_resume_unavailable', 'agent_request_failed', 'agent_request_timeout', 'agent_session_busy'].includes(error.message) ? error.message : 'execution_failed',
       });
     } finally {
       output.close();

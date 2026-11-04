@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PiSession, piIsolation, piModel } from './session.js';
+import { PiHistory } from './history.js';
 import { piTools, piToolInput } from './tools.js';
 import { xonInstructions } from '../narrator.js';
 import type { AgentAdapter, AgentEvent, Decision, NarratorSession, ProviderModel, RunRequest, ToolRequest } from '../../domain/types.js';
@@ -12,6 +13,7 @@ const gate = fileURLToPath(new URL('./permission-gate.mjs', import.meta.url));
 
 export class PiAdapter implements AgentAdapter {
   constructor(private binary: string) {}
+  historyReader() { return new PiHistory(); }
   listModels() { return this.models(); }
   private async models(signal?: AbortSignal): Promise<ProviderModel[]> {
     const session = new PiSession(this.binary, [...piIsolation, '--no-session', '--no-tools', '--no-skills', '--no-prompt-templates', '--no-context-files'], tmpdir(), undefined, signal);

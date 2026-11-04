@@ -8,6 +8,7 @@ import { RunEventWriter } from '../services/run-event-writer.js';
 import { InteractionService } from '../services/interaction-service.js';
 import { RunExecutor } from '../services/run-executor.js';
 import { NarrationService } from '../services/narration-service.js';
+import { HistorySyncService } from '../services/history-sync.js';
 
 export { canonical } from './canonical.js';
 
@@ -21,6 +22,7 @@ export class Coordinator {
   private interactions: InteractionService;
   private runs: RunExecutor;
   readonly narration: NarrationService;
+  readonly history: HistorySyncService;
   constructor(readonly store: Store, readonly workspaces: Workspace[], private adapter: AgentAdapter, interactionTimeoutMs = 120000) {
     store.recover();
     this.events.setMaxListeners(100);
@@ -35,7 +37,8 @@ export class Coordinator {
     });
     this.titles = new TitleService(store, adapter, publish, id => this.workspace(id));
     this.interactions = new InteractionService(store, this.writer, interactionTimeoutMs);
-    this.runs = new RunExecutor(store, adapter, this.writer, this.interactions, id => this.workspace(id), run => this.titles.generate(run));
+    this.history = new HistorySyncService(store, adapter, id => this.workspace(id));
+    this.runs = new RunExecutor(store, adapter, this.writer, this.interactions, id => this.workspace(id), run => this.titles.generate(run), this.history);
   }
   workspace(id: string, provider?: Provider): Workspace {
     if (this.deletingWorkspaces.has(id)) throw new DomainError('workspace_busy', 409);
@@ -47,6 +50,7 @@ export class Coordinator {
     return this.store.conversations().some(c => ids.has(c.id) && this.adapter.backgroundStatus?.(c.providerSessionId, c.provider)?.count);
   }
   deleteConversation(id: string) {
+    this.history.assertUnlocked(id);
     if ([...this.modeUpdates].some(key => key.startsWith(`${id}:`)) ||
         this.runs.hasHandleFor(new Set([id])) ||
         this.hasBackgroundFor(new Set([id]))) {
@@ -58,6 +62,7 @@ export class Coordinator {
     return { deleted: true };
   }
   async deleteWorkspace(id: string, registry: WorkspaceRegistry) {
+    if (this.history.workspaceBusy(id)) throw new DomainError('workspace_busy', 409);
     if (this.deletingWorkspaces.has(id)) throw new DomainError('workspace_busy', 409);
     const ids = new Set(this.store.conversations().filter(c => c.workspaceId === id).map(c => c.id));
     if ([...this.modeUpdates].some(key => [...ids].some(conversation => key.startsWith(`${conversation}:`))) ||
@@ -93,6 +98,7 @@ export class Coordinator {
     const conversation = this.store.conversation(conversationId);
     this.workspace(conversation.workspaceId, conversation.provider);
     const replay = this.store.runQueries.byRequest(conversationId, requestId);
+    if (!replay) this.history.assertUnlocked(conversationId);
     if (!replay && voiceSessionId) {
       if (inputSource !== 'voice_conversation') throw new DomainError('invalid_request');
       this.narration.requireSession(voiceSessionId,conversationId,deviceId);
@@ -159,6 +165,7 @@ export class Coordinator {
   async shutdown() {
     this.stopping = true;
     this.titles.stop();
+    await this.history.shutdown();
     await Promise.all([this.narration.shutdown(),this.runs.shutdown()]);
     await this.titles.settled();
   }

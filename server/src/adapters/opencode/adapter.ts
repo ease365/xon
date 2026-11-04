@@ -3,11 +3,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { RpcProcess } from '../rpc-process.js';
+import { OpenCodeHistory } from './history.js';
 import { openCliNarrator } from '../narrator.js';
 import type { AgentAdapter, AgentEvent, Decision, ProviderModel, RunRequest, ToolRequest } from '../../domain/types.js';
 
 export class OpenCodeAdapter implements AgentAdapter {
   constructor(private binary: string) {}
+  historyReader() { return new OpenCodeHistory(this.binary); }
   openNarrator(model: string, signal: AbortSignal) { return openCliNarrator('opencode',this.binary,model,signal); }
   private async connect(cwd: string, signal?: AbortSignal) {
     const rpc = new RpcProcess(this.binary, ['acp'], cwd, true, signal);

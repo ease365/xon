@@ -4,7 +4,7 @@ export type RunStatus = 'queued' | 'starting' | 'running' | 'waiting_approval' |
 export const activeStatuses: RunStatus[] = ['queued', 'starting', 'running', 'waiting_approval', 'waiting_input', 'cancelling'];
 export const providers = ['claude', 'codex', 'opencode', 'pi'] as const;
 export type Provider = typeof providers[number];
-export interface AgentInfo { id: Provider; name: string; available: boolean; capabilities: { titleSuggestions: boolean; conversationTitles: boolean; permissionRules: boolean; approvalModes?: boolean } }
+export interface AgentInfo { id: Provider; name: string; available: boolean; capabilities: { titleSuggestions: boolean; conversationTitles: boolean; permissionRules: boolean; approvalModes?: boolean; historySync?: boolean } }
 export interface Workspace { id: string; name: string; path: string; provider?: Provider }
 export interface WorkspaceAgentMove { fromId: string; toId: string; provider: Provider }
 export const workspaceProvider = (workspace: Workspace): Provider => workspace.provider ?? 'claude';
@@ -30,6 +30,8 @@ export interface BackgroundTask { id: string; name: string; kind: 'command' | 'a
 export interface BackgroundStatus { count: number; state: 'running' | 'none' | 'unknown'; tasks?: BackgroundTask[] }
 export interface AgentHandle { done: Promise<{ cancelled: boolean }>; interrupt(): void; setApprovalMode?(mode: ApprovalMode): Promise<void> }
 export interface AgentAdapter {
+  historyReader?(provider?: Provider): import('./history.js').HistoryReader;
+  canSyncHistory?(provider: Provider): boolean;
   openNarrator?(model: string, signal: AbortSignal, provider?: Provider): Promise<NarratorSession>;
   canNarrate?(provider: Provider): boolean;
   backgroundStatus?(sessionId: string | null, provider?: Provider): BackgroundStatus | undefined;

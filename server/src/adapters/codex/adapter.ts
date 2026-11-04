@@ -1,10 +1,12 @@
 import { tmpdir } from 'node:os';
 import { RpcProcess } from '../rpc-process.js';
+import { CodexHistory } from './history.js';
 import { openCliNarrator } from '../narrator.js';
 import type { AgentAdapter, AgentEvent, Decision, ProviderModel, RunRequest, ToolRequest } from '../../domain/types.js';
 
 export class CodexAdapter implements AgentAdapter {
   constructor(private binary: string) {}
+  historyReader() { return new CodexHistory(this.binary); }
   openNarrator(model: string, signal: AbortSignal) { return openCliNarrator('codex',this.binary,model,signal); }
   private async connect(cwd: string, signal?: AbortSignal) {
     const rpc = new RpcProcess(this.binary, ['app-server'], cwd, false, signal);

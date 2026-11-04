@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-export const schemaVersion = 9;
+export const schemaVersion = 10;
 
 // Retain column-aware upgrades for databases predating explicit version markers.
 // DDL and the version marker commit together; an interrupted upgrade can retry.
@@ -49,6 +49,22 @@ export function migrate(db: DatabaseSync) {
     }
     if (!db.prepare('PRAGMA table_info(conversations)').all().some(row => row.name === 'titleRevision')) {
       db.exec('ALTER TABLE conversations ADD COLUMN titleRevision INTEGER NOT NULL DEFAULT 0');
+    }
+    db.exec(`CREATE TABLE IF NOT EXISTS native_history_bindings (
+      provider TEXT NOT NULL, sessionId TEXT NOT NULL, conversationId TEXT, workspaceId TEXT NOT NULL,
+      version TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(provider,sessionId));
+      CREATE UNIQUE INDEX IF NOT EXISTS native_history_conversation ON native_history_bindings(conversationId) WHERE conversationId IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS native_history_messages (
+      conversationId TEXT NOT NULL, nativeId TEXT NOT NULL, position INTEGER NOT NULL, role TEXT NOT NULL,
+      text TEXT NOT NULL, createdAt TEXT, localMessageId TEXT, PRIMARY KEY(conversationId,nativeId));
+      CREATE TABLE IF NOT EXISTS native_history_runs (
+      runId TEXT PRIMARY KEY, conversationId TEXT NOT NULL, beforeCount INTEGER NOT NULL, version TEXT NOT NULL, status TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS history_sync_jobs (
+      id TEXT PRIMARY KEY, workspaceId TEXT NOT NULL, deviceId TEXT NOT NULL, clientRequestId TEXT NOT NULL, data TEXT NOT NULL,
+      UNIQUE(deviceId,clientRequestId));`);
+    if (!db.prepare('PRAGMA table_info(native_history_bindings)').all().some(row => row.name === 'updatedAt')) {
+      db.exec('ALTER TABLE native_history_bindings ADD COLUMN updatedAt TEXT');
     }
     db.exec(`PRAGMA user_version=${schemaVersion}`);
     db.exec('COMMIT');

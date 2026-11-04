@@ -65,6 +65,15 @@ export async function buildServer(coordinator: Coordinator, tls?: { key: Buffer;
   registerSpeech(app, coordinator, speech);
   registerLiveKit(app, livekit);
   const providerQuery = object({ provider: { enum: providers } }, []);
+  app.post<{ Params: { id: string }; Body: { provider: Provider; clientRequestId: string } }>('/v1/workspaces/:id/history-sync', {
+    schema: { params: object({ id: string(80) }), body: object({ provider: { enum: providers }, clientRequestId: string(128) }) },
+  }, async (request, reply) => {
+    const workspace = coordinator.workspace(request.params.id, request.body.provider);
+    const result = coordinator.history.start(workspace, request.deviceId, request.body.clientRequestId);
+    return reply.code(result.replayed ? 200 : 202).send(result);
+  });
+  app.get<{ Params: { id: string } }>('/v1/history-sync/:id', { schema: { params: uuidParams } }, async request => ({ job: coordinator.history.get(request.params.id, request.deviceId) }));
+  app.delete<{ Params: { id: string } }>('/v1/history-sync/:id', { schema: { params: uuidParams } }, async request => ({ job: coordinator.history.cancel(request.params.id, request.deviceId) }));
   app.get<{ Querystring: { provider?: Provider } }>('/v1/workspaces', { schema: { querystring: providerQuery } }, async request => ({ workspaces: coordinator.workspaces.filter(w => workspaceProvider(w) === (request.query.provider ?? 'claude')).map(w => ({ ...w, provider: workspaceProvider(w) })) }));
   app.get<{ Querystring: { path?: string } }>('/v1/directories', {
     schema: { querystring: object({ path: string(4096) }, []) },
