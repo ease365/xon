@@ -15,6 +15,7 @@
 - mobile/：Flutter、连接/缓存/发送/语音编排及 UI；细则见 mobile/AGENTS.md。
 - test/shared/：手机与服务端共用的匿名测试数据，两端自身测试分别留在 mobile/test、mobile/integration_test 和 server/test。CLI 差异留在适配器，App 只依赖 Xon 协议；未接入校验的事件 schema 仅留在 local。
 - scripts/：统一保存编译、start/stop/status 管理、环境配置、诊断与验证脚本；server-process.mjs 是管理实现。local/ 保存个人 probe、预留部署脚本和示例，均不作为默认入口。
+- install.sh、bin/xon、scripts/xon/ 与 .github/workflows/server-release.yml：公开的发布安装及 CLI 管理。安装包自带固定 Node，仅包含运行文件；仓库由发布流程传入，不写死个人账号。安装/升级不重启服务或改配对，自启动仅在用户显式执行 xon autostart enable 时配置；普通开发验证仍不操作真实 systemd/linger。
 - local/docs/：本地专项规则、开发指南和历史；local/ 已被 Git 忽略，不依赖 Git 同步。ui-gallery/ 和 artifacts/ 也被忽略，分别保存设计/截图与构建产物。
 
 ## 数据、授权与运行任务
@@ -33,3 +34,4 @@
 - 提交前检查暂存内容，排除依赖、产物、日志、签名和敏感状态。Git push 不会启用服务。
 - npm run check:server：构建及服务端/脚本测试；npm run check:mobile：Flutter analyze/test。依赖版本、环境路径、命令和真实/假服务测试分层见 README.md；本机路径和同步信息仅在可选 local/docs/development.md 中记录。
 - scripts/start.sh **运行中也会重启**，且已有 dist 不自动重建。源码变化先构建、确认无活动任务再 start；status.sh 只读检查。不要把文档 PID 当成存活证据。
+- xon start 是锁内幂等启动，xon restart 才重启；共用 server-process.mjs 的进程身份、健康和只读任务核对。活动任务/后台/待确认/历史同步期间拒绝停止、重启或安装升级。发布验证用独立目录、端口、假 CLI 和 loopback 下载，不调用真实模型、不读取生产历史；GitHub 发布先生成草稿。

@@ -71,6 +71,44 @@ npm run verify:history-local -- pi /absolute/path/to/pi
 
 ## 电脑端服务
 
+### 发布包安装
+
+第一版目标为 Debian 12 / Ubuntu 22.04 及以上的 Linux x64（glibc）。发布包自带 Node.js 22.22.3、编译后的服务和生产依赖，安装机器无需 Git、npm 或系统 Node；需要 curl、tar/gzip、coreutils 和 openssl。所用 Agent CLI 仍需自行安装并登录。
+
+GitHub 仓库确定并发布首个 Release 后，将下面的 `OWNER/REPO` 替换为实际仓库地址：
+
+```sh
+curl -fsSL https://github.com/OWNER/REPO/releases/latest/download/install.sh | sh
+xon setup               # 检测 CLI，配置电脑地址、证书和可选语音
+xon start               # 后台启动；重复执行保持现有进程
+xon pair                # 手机扫码配对，再选择 Agent 和项目
+```
+
+安装器校验 SHA-256 和实际运行能力后才切换版本；缺少校验文件、校验失败或运行时不兼容均保留原安装。默认命令为 `~/.local/bin/xon`，版本放在 `~/.local/share/xon/releases/`，`current` 指向已安装版本。安装器会为 bash/zsh/fish 保存命令路径；当前终端尚未包含命令目录时，按输出执行 `export PATH=…`，或直接调用命令的绝对路径。配置、证书、配对和聊天数据保存在原用户目录，安装不初始化或重置它们。
+
+首次设置默认保留所有已找到的 CLI，Agent 和项目由手机管理；非交互初始化可用 `xon setup --host 192.168.1.10 --port 8765 --no-voice`。已有配置再次 setup 会保留地址、证书、项目和现有环境文件。后台所需的终端环境首次保存到私有 `runtime.env`，之后可显式运行 `xon env` 更新；不输出变量值。可选语音会引导填写火山语音配置并准备本地 LiveKit，不启动服务或改动 Agent 登录配置。
+
+```sh
+xon status
+xon doctor
+xon upgrade             # 安装最新版本，保留正在运行的进程
+xon upgrade 0.1.0       # 指定版本
+xon restart             # 确认任务结束后切到已安装版本
+xon stop
+
+xon autostart enable    # 显式启用 systemd 用户服务及用户开机运行
+xon autostart status
+xon autostart disable   # 取消 Xon 自启动，当前进程继续运行
+```
+
+停止、重启和安装升级会只读检查任务；仍有执行、后台任务、待确认操作或历史同步时拒绝操作，需先在手机完成或停止。自启动只在明确执行 `enable` 时配置，不在安装、setup 或 upgrade 时开启，也不接管已有的非 Xon 管理服务。默认仍可手动运行；自启动依赖可用的 systemd 用户会话与设置 linger 的权限。
+
+升级程序后，首次显式重启才加载新版并升级数据库；生成配对码不会提前迁移旧数据库。数据库版本比安装包更新时，拒绝安装此旧版本。
+
+下载时可用 `XON_VERSION=0.1.0` 固定版本；`XON_INSTALL_DIR` 和 `XON_BIN_DIR` 调整程序及命令目录，`XON_NO_MODIFY_PATH=1` 禁止修改 shell 路径配置。直接运行源码版 `install.sh` 时必须提供 `XON_REPO=OWNER/REPO`；Release 中的安装器自动包含实际仓库地址。
+
+### 源码开发与运行
+
 先在电脑登录所用的 Agent CLI，然后从仓库根目录构建并初始化一次配置：
 
 ```sh
@@ -94,6 +132,8 @@ Pi 使用原生 RPC，复用电脑上的登录和模型配置，支持精确续�
 日常管理脚本加载配置旁的 `runtime.env`、`speech.env` 和 `livekit.env`。数据默认保存在 `~/.local/state/xon/`，日志与 PID 路径由状态脚本显示。当前使用源码目录手动运行，不自动启用 systemd 或开机启动。
 
 源码更新后先编译，确认没有前台或后台任务，再运行 `start.sh`；已有编译产物时它不会自动重建。Git 推送不会自动启用服务，手机断线也不会停止电脑任务。
+
+源码目录也可用 `./bin/xon setup|start|status|stop|restart|pair|doctor`；需要本机 Node 和已编译服务。`scripts/start.sh` 保持“运行中则重启”，新 `xon start` 则只确保启动；两种入口共用进程所有权核对和活动任务保护。
 
 在电脑交互终端生成一次性配对二维码，手机选择“连接电脑”后扫码或粘贴 JSON；将下面的 `LAN_IP` 换成电脑地址：
 
@@ -128,9 +168,23 @@ node scripts/setup-livekit.mjs LAN_IP
 | 初始化与维护 | export-runtime-env.mjs、setup-livekit.mjs、generate-app-icons.py |
 | 诊断 | trace-run.mjs：只读导出单轮 trace，输出应保存为私有文件 |
 | 开发验证 | server-process.test.mjs、verify-execution-process.mjs、verify-conversation-title.mjs、verify-pi-local.mjs、verify-history-local.mjs、verify-narration.mjs、verify-livekit.mjs |
+| 发布安装 | 根 install.sh、bin/xon；scripts/xon.mjs、xon/、install-release.mjs、build-release.mjs、verify-install-local.mjs |
 
 验证脚本使用临时数据和假提供方；部分需要已安装的 CLI、本地 LiveKit 或测试音频，不加入默认检查。会调用真实模型的个人 probe 和预留 systemd 安装流程留在 `local/`，不作为公开部署入口。
 
 只由电脑端服务的任务终态确认完成；停止任务不会撤销文件修改。CLI 会话、请求 ID 和事件序号保持稳定，未知发送结果使用原请求 ID 对账。完全访问仅由用户明确选择，项目登记不构成系统沙箱。
 
 不提交认证信息、私钥、配对秘密、环境文件、数据库、私人 trace 或原始音频。协作约定见 [AGENTS.md](AGENTS.md)。
+
+## 构建与发布服务端安装包
+
+在 Linux x64、已完成 `npm ci` 的源码目录运行：
+
+```sh
+npm run build:release -- --version 0.1.0 --repository OWNER/REPO
+node scripts/verify-install-local.mjs artifacts/releases/0.1.0
+```
+
+构建器下载并校验固定 Node 官方运行时，用锁文件安装生产依赖，执行原生运行能力检查，输出安装包、SHA-256 文件和填入仓库地址的 `install.sh`。产物只含运行所需文件，不打包 `local/`、配置、数据库、环境文件或手机工程。隔离安装验证使用临时配置/端口、仅支持版本与登录状态的假 CLI 和本机下载镜像，不发模型请求，不修改真实用户服务或自启动。
+
+[server-release.yml](.github/workflows/server-release.yml) 支持手动填写版本构建 Actions 产物；推送 `server-v0.1.0` 这样的标签时，构建、回归和实际安装验证通过后创建 **Release 草稿**。检查草稿后手动发布，才会成为公开下载。仓库地址由 GitHub 自动传入，无需在源码中写死个人账号。本仓库尚未确定 GitHub 地址，因此没有现成的公开下载安装链接；仓库和首个 Release 发布后，上述一行安装命令才可供其他人使用。

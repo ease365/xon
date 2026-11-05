@@ -8,7 +8,8 @@
   "scripts": {
     "build": "npm run build --workspace @xon/server",
     "test": "npm run test --workspace @xon/server && npm run test:scripts",
-    "test:scripts": "node --test scripts/server-process.test.mjs",
+    "test:scripts": "node --test scripts/*.test.mjs",
+    "build:release": "node scripts/build-release.mjs",
     "dev": "npm run dev --workspace @xon/server",
     "check:server": "npm run build && npm test",
     "check:mobile": "cd mobile && flutter pub get --enforce-lockfile && flutter analyze --no-pub && flutter test --no-pub",
