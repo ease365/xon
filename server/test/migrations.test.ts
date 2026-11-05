@@ -57,3 +57,15 @@ test('reapplying current schema keeps records, event cursor and indexes unchange
   assert.ok(indexes.includes('events_by_run_type'));
   assert.equal(store.db.prepare('PRAGMA user_version').get()!.user_version, schemaVersion);
 });
+
+test('opening a newer database leaves its schema and version untouched', async t => {
+  const path = join(await testWorkspace(t), 'future.sqlite');
+  const db = new DatabaseSync(path);
+  t.after(() => db.close());
+  db.exec(`CREATE TABLE future_data (value TEXT); INSERT INTO future_data VALUES('keep'); PRAGMA user_version=${schemaVersion + 1}`);
+  assert.throws(() => new Store(path), /Database schema is newer/);
+  assert.equal(db.prepare('PRAGMA user_version').get()!.user_version, schemaVersion + 1);
+  assert.equal(db.prepare('PRAGMA journal_mode').get()!.journal_mode, 'delete');
+  assert.deepEqual(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name), ['future_data']);
+  assert.equal(db.prepare('SELECT value FROM future_data').get()!.value, 'keep');
+});

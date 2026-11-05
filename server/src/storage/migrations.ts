@@ -1,13 +1,22 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { readSchemaVersion, supportsSchemaVersion } from './schema-version.mjs';
 
 export const schemaVersion = 10;
+
+function requireSupportedSchema(db: DatabaseSync) {
+  if (!supportsSchemaVersion(readSchemaVersion(db), schemaVersion, true)) {
+    throw new Error('Database schema is newer than this Xon server');
+  }
+}
 
 // Retain column-aware upgrades for databases predating explicit version markers.
 // DDL and the version marker commit together; an interrupted upgrade can retry.
 export function migrate(db: DatabaseSync) {
+  requireSupportedSchema(db);
   db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000');
   db.exec('BEGIN IMMEDIATE');
   try {
+    requireSupportedSchema(db);
     db.exec(`CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, workspaceId TEXT NOT NULL, title TEXT NOT NULL, provider TEXT NOT NULL, providerSessionId TEXT, createdAt TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, conversationId TEXT NOT NULL REFERENCES conversations(id), requestId TEXT NOT NULL, prompt TEXT NOT NULL, status TEXT NOT NULL, error TEXT, createdAt TEXT NOT NULL, UNIQUE(conversationId, requestId));
       CREATE TABLE IF NOT EXISTS events (conversationId TEXT NOT NULL REFERENCES conversations(id), seq INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(conversationId, seq));
