@@ -1,11 +1,44 @@
-import { mkdir, readFile, writeFile, lstat, readlink, cp, rename, symlink, rm, chmod } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, lstat, readlink, readdir, cp, rename, symlink, rm, chmod } from 'node:fs/promises';
 import { join, dirname, resolve, relative, isAbsolute } from 'node:path';
 import { homedir } from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { optionalJson, configFile } from './xon/environment.mjs';
+import { runningDataDirectory } from './xon/service-instance.mjs';
 import { requireIdle, requireDatabaseVersion } from './xon/service-state.mjs';
 import { configureShellPath, shellQuote } from './xon/shell-path.mjs';
+
+async function fileDigest(path) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+// Compare with the freshly verified bundle before executing cached files.
+async function sameRelease(expected, installed) {
+  try {
+    const [a, b] = await Promise.all([lstat(expected), lstat(installed)]);
+    if ((a.mode & 0o177777) !== (b.mode & 0o177777)) return false;
+    if (a.isSymbolicLink()) return await readlink(expected) === await readlink(installed);
+    if (a.isFile()) {
+      if (a.size !== b.size) return false;
+      const [expectedDigest, installedDigest] = await Promise.all([fileDigest(expected), fileDigest(installed)]);
+      return expectedDigest === installedDigest;
+    }
+    if (!a.isDirectory()) return false;
+    const [left, right] = await Promise.all([readdir(expected), readdir(installed)]);
+    if (left.length !== right.length) return false;
+    const names = new Set(right);
+    for (const name of left) {
+      if (!names.has(name) || !await sameRelease(join(expected, name), join(installed, name))) return false;
+    }
+    return true;
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR', 'EACCES'].includes(error.code)) return false;
+    throw error;
+  }
+}
 
 async function main() {
   const [candidate, repository, tag, digest] = process.argv.slice(2);
@@ -13,10 +46,14 @@ async function main() {
   const manifest = await optionalJson(join(candidate, 'release.json'));
   if (!manifest || manifest.format !== 1 || !Number.isSafeInteger(manifest.databaseSchema) || manifest.platform !== 'linux-x64' || `server-v${manifest.version}` !== tag || manifest.repository !== repository) throw new Error('安装包版本、仓库或平台不匹配。');
   if (process.platform !== 'linux' || process.arch !== 'x64') throw new Error('安装包仅支持 Linux x64。');
-  const probe = spawnSync(join(candidate, 'runtime/bin/node'), [join(candidate, 'scripts/xon.mjs'), '_check-release'], { stdio: 'ignore', timeout: 60000 });
-  if (probe.status !== 0) throw new Error('安装包无法在本机运行；原安装未改动。');
-  const config = await optionalJson(configFile());
-  if (config) { requireIdle(config); requireDatabaseVersion(config, manifest.databaseSchema, true); }
+  const checkDatabase = async () => {
+    const path = configFile();
+    const config = await optionalJson(path);
+    if (!config) return;
+    await requireDatabaseVersion(config, manifest.databaseSchema, true);
+    requireIdle(config, await runningDataDirectory(path));
+  };
+  await checkDatabase();
   const root = resolve(process.env.XON_INSTALL_DIR ?? join(homedir(), '.local/share/xon'));
   const bin = resolve(process.env.XON_BIN_DIR ?? join(homedir(), '.local/bin'));
   for (const path of [root, bin]) await mkdir(path, { recursive: true, mode: 0o700 });
@@ -42,12 +79,13 @@ async function main() {
     if (installed && (installed.format !== 1 || installed.root !== root || installed.bin !== bin)) throw new Error('安装目录记录不匹配。');
     if (executable && (!installed || !executable.isSymbolicLink() || resolve(dirname(launcher), await readlink(launcher)) !== join(current, 'bin/xon'))) throw new Error('命令位置已有其他文件，拒绝覆盖。');
     const releases = join(root, 'releases'); await mkdir(releases, { recursive: true, mode: 0o700 });
-    const destination = join(releases, `${tag}-${digest.slice(0, 16)}`);
+    const releasePath = join(releases, `${tag}-${digest.slice(0, 16)}`);
+    previous = link ? await readlink(current) : undefined;
+    const previousPath = previous ? resolve(root, previous) : null;
     stage = join(releases, `.install-${randomUUID()}`);
     await cp(candidate, stage, { recursive: true, verbatimSymlinks: true, dereference: false });
     await chmod(join(stage, 'bin/xon'), 0o700);
     // npm workspace links are relative; no release link may escape the bundle.
-    const { readdir } = await import('node:fs/promises');
     async function check(path) {
       for (const e of await readdir(path, { withFileTypes: true })) {
         const child = join(path, e.name);
@@ -59,9 +97,19 @@ async function main() {
       }
     }
     await check(stage);
-    if (await exists(destination)) { await rm(stage, { recursive: true }); stage = undefined; }
-    else { await rename(stage, destination); stage = undefined; }
-    previous = link ? await readlink(current) : undefined;
+    let destination = releasePath;
+    if (installed?.digest === digest && previousPath?.startsWith(releasePath + '-') &&
+        dirname(previousPath) === releases && await sameRelease(stage, previousPath)) {
+      destination = previousPath;
+    } else if (!await sameRelease(stage, releasePath)) {
+      // Preserve the old directory even if a running process still uses it.
+      if (await exists(releasePath)) destination = releasePath + '-' + randomUUID();
+      await rename(stage, destination);
+      stage = undefined;
+    }
+    const probe = spawnSync(join(destination, 'bin/xon'), ['_check-release'], { stdio: 'ignore', timeout: 60000 });
+    if (probe.status !== 0) throw new Error('安装包无法在本机运行；原安装未改动。');
+    await checkDatabase();
     // Record ownership first. If interrupted between these atomic renames, the
     // next installer can finish safely instead of mistaking our link for an
     // unrelated installation. Running processes stay bound to their old files.

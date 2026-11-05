@@ -18,7 +18,9 @@ async function fixture(t) {
   await mkdir(join(candidate, 'runtime/bin'), { recursive: true });
   await mkdir(join(candidate, 'scripts/xon'), { recursive: true });
   await mkdir(join(candidate, 'bin'));
-  for (const path of ['scripts/install-release.mjs', 'scripts/xon/environment.mjs', 'scripts/xon/service-state.mjs', 'scripts/xon/shell-path.mjs', 'bin/xon']) await cp(join(source,path), join(candidate,path));
+  await mkdir(join(candidate, 'server/dist/src/storage'), { recursive: true });
+  await cp(join(source, 'server/src/storage/schema-version.mjs'), join(candidate, 'server/dist/src/storage/schema-version.mjs'));
+  for (const path of ['scripts/install-release.mjs', 'scripts/xon/environment.mjs', 'scripts/xon/service-state.mjs', 'scripts/xon/service-instance.mjs', 'scripts/xon/shell-path.mjs', 'bin/xon']) await cp(join(source,path), join(candidate,path));
   await writeFile(join(candidate,'runtime/bin/node'), `#!/bin/sh\nexec '${process.execPath.replaceAll("'", "'\\''")}' "$@"\n`, {mode:0o700});
   await writeFile(join(candidate,'scripts/xon.mjs'), `import{readFileSync}from'node:fs';const m=JSON.parse(readFileSync(new URL('../release.json',import.meta.url)));if(process.argv[2]==='_check-release')process.exit(m.fail?1:0);console.log('Xon '+m.version);`);
   let archive, checksum, missing=false;
@@ -88,4 +90,22 @@ test('a known interrupted install can finish, while a launcher pinned to one rel
   assert.equal((await f.run()).code,0);assert.equal(await readlink(join(f.install,'current')),target);
   await rm(join(f.bin,'xon'));await symlink(join(target,'bin/xon'),join(f.bin,'xon'));
   const result=await f.run();assert.equal(result.code,1);assert.match(result.stderr,/命令位置已有其他文件/);
+});
+
+test('reinstall repairs corrupted files and reuses the verified replacement', { skip: process.platform !== 'linux' }, async t => {
+  const f = await fixture(t);
+  assert.equal((await f.run()).code, 0);
+  const original = await readlink(join(f.install, 'current'));
+  await rm(join(original, 'runtime/bin/node'));
+  const reinstall = await f.run();
+  assert.equal(reinstall.code, 0, reinstall.stderr);
+  const repaired = await readlink(join(f.install, 'current'));
+  assert.notEqual(repaired, original);
+  await access(join(repaired, 'runtime/bin/node'));
+  await access(original);
+  const launch = spawnSync(join(f.bin, 'xon'), ['--version'], { encoding: 'utf8' });
+  assert.equal(launch.status, 0, launch.stderr);
+  assert.match(launch.stdout, /1\.0\.0/);
+  assert.equal((await f.run()).code, 0);
+  assert.equal(await readlink(join(f.install, 'current')), repaired);
 });

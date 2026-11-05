@@ -1,7 +1,7 @@
 // Shared implementation for scripts/{start,stop,status}.sh. Node built-ins only.
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdir, readFile, writeFile, rename, rm, stat, realpath, open } from 'node:fs/promises';
-import { createHash, randomUUID, X509Certificate } from 'node:crypto';
+import { randomUUID, X509Certificate } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -9,11 +9,15 @@ import { createServer } from 'node:net';
 import { get } from 'node:https';
 import { parseEnvironment as environment } from './xon/environment.mjs';
 import { requireIdle } from './xon/service-state.mjs';
+import { processIdentity, ownsProcess, serviceRuntime } from './xon/service-instance.mjs';
+import { systemdActive, unitOwned } from './xon/autostart.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const action = process.argv[2];
 const args = process.argv.slice(3);
 const foreground = args.includes('--foreground');
+const supervised = args.includes('--supervised');
+const useSystemd = args.includes('--systemd') && process.platform === 'linux';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 let logPath;
 
@@ -21,35 +25,36 @@ async function json(path) {
   try { return JSON.parse(await readFile(path, 'utf8')); }
   catch (error) { if (error.code === 'ENOENT') return null; throw error; }
 }
-async function identity(pid) {
-  if (!Number.isSafeInteger(pid) || pid <= 1) return null;
-  try {
-    if (process.platform === 'linux') {
-      const value = await readFile(`/proc/${pid}/stat`, 'utf8');
-      const fields = value.slice(value.lastIndexOf(')') + 2).trim().split(/\s+/);
-      if (fields[0] === 'Z') return null;
-      return { stamp: fields[19], argv: (await readFile(`/proc/${pid}/cmdline`, 'utf8')).split('\0').filter(Boolean) };
-    }
-    const stamp = spawnSync('ps', ['-p', String(pid), '-o', 'lstart='], { encoding: 'utf8' });
-    const command = spawnSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8' });
-    if (stamp.status !== 0 || command.status !== 0) return null;
-    return { stamp: stamp.stdout.trim(), command: command.stdout.trim() };
-  } catch (error) {
-    if (['ENOENT', 'ESRCH'].includes(error.code)) return null;
-    throw error;
+function systemctl(command, options = []) {
+  return spawnSync('systemctl', ['--user', command, ...options, 'xon-server.service'], {
+    encoding: 'utf8',
+    timeout: 45000,
+  });
+}
+
+async function belongsToUnit(record) {
+  const result = systemctl('show', ['--property=MainPID', '--value']);
+  const mainPid = Number(result.stdout?.trim());
+  if (result.status !== 0 || !Number.isSafeInteger(mainPid) || mainPid <= 1) return false;
+  // The foreground launcher owns the manager, which owns the detached server.
+  for (let pid = record.pid, depth = 0; pid > 1 && depth < 4; depth++) {
+    if (pid === mainPid) return true;
+    pid = (await processIdentity(pid))?.parentPid ?? 0;
   }
+  return false;
 }
-async function owned(record) {
-  if (!record || typeof record.entry !== 'string' || typeof record.marker !== 'string' || !record.marker.startsWith('--xon-managed=')) return false;
-  const live = await identity(record.pid);
-  return !!live && live.stamp === record.stamp && (live.argv ? live.argv.includes(record.entry) && live.argv.includes(record.marker) : live.command.includes(record.entry) && live.command.includes(record.marker));
+
+function controlUnit(command) {
+  const result = systemctl(command);
+  if (result.status !== 0) throw new Error('systemd 用户服务操作失败；请运行 xon status 查看状态。');
 }
+
 async function stopManaged(record, pidPath) {
   // Recheck identity immediately before signalling, including on restart.
-  if (!(await owned(record))) { await rm(pidPath, { force: true }); return; }
+  if (!(await ownsProcess(record))) { await rm(pidPath, { force: true }); return; }
   try { process.kill(record.pid, 'SIGTERM'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
   for (let count = 0; count < 100; count++) {
-    if (!(await owned(record))) { await rm(pidPath, { force: true }); console.log(`电脑端服务已停止，原 PID：${record.pid}`); return; }
+    if (!(await ownsProcess(record))) { await rm(pidPath, { force: true }); console.log(`电脑端服务已停止，原 PID：${record.pid}`); return; }
     await sleep(200);
   }
   throw new Error(`电脑端服务仍在退出中，未强制终止。请查看日志：${logPath}`);
@@ -83,7 +88,12 @@ async function main() {
   if (args.includes('--help')) {
     console.log('scripts/start.sh [--foreground]：未运行时启动，已运行时重启电脑端服务；stop.sh：停止脚本启动的电脑端服务；status.sh：查看状态。'); return;
   }
-  if (!['start', 'ensure', 'stop', 'status', 'inspect'].includes(action) || args.some(arg => arg !== '--foreground') || (foreground && !['start', 'ensure'].includes(action))) throw new Error('用法：start.sh [--foreground] / stop.sh / status.sh');
+  if (!['start', 'ensure', 'stop', 'status', 'inspect'].includes(action) ||
+      args.some(arg => !['--foreground', '--supervised', '--systemd'].includes(arg)) ||
+      (foreground && (!['start', 'ensure'].includes(action) || useSystemd)) ||
+      (supervised && !foreground)) {
+    throw new Error('用法：start.sh [--foreground] / stop.sh / status.sh');
+  }
   const configFile = resolve(process.env.XON_CONFIG ?? join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'xon/config.json'));
   const configPath = await realpath(configFile).catch(error => {
     if (error.code === 'ENOENT') throw new Error(`未找到配置：${configFile}。请先部署电脑端服务或运行初始化命令。`);
@@ -91,8 +101,7 @@ async function main() {
   });
   const config = await json(configPath);
   if (!config || typeof config.host !== 'string' || !Number.isInteger(config.port) || !config.tls?.cert) throw new Error('电脑端服务配置无效。');
-  const hash = createHash('sha256').update(configPath).digest('hex').slice(0, 16);
-  const runtime = process.env.XON_RUNTIME_DIR ?? join(process.env.XDG_STATE_HOME ?? join(homedir(), '.local/state'), 'xon/manual', hash);
+  const runtime = serviceRuntime(configPath);
   await mkdir(runtime, { recursive: true, mode: 0o700 });
   const pidPath = join(runtime, 'server.pid.json');
   const legacyPidPath = join(runtime, 'host.pid.json');
@@ -100,21 +109,34 @@ async function main() {
   const lockPath = join(runtime, 'control.lock');
   let locked = false;
   if (!['status', 'inspect'].includes(action)) {
-    for (let attempt = 0; attempt < 2; attempt++) {
+    const deadline = Date.now() + 35000;
+    while (true) {
       try {
         await mkdir(lockPath, { mode: 0o700 }); locked = true;
-        await writeFile(join(lockPath, 'owner.json'), JSON.stringify({ pid: process.pid, ...(await identity(process.pid)) }), { mode: 0o600 });
+        await writeFile(join(lockPath, 'owner.json'), JSON.stringify({ pid: process.pid, ...(await processIdentity(process.pid)) }), { mode: 0o600 });
         break;
       } catch (error) {
         if (error.code !== 'EEXIST') throw error;
         const owner = await json(join(lockPath, 'owner.json'));
-        const live = owner ? await identity(owner.pid) : null;
-        const fresh = Date.now() - (await stat(lockPath)).mtimeMs < 30000;
-        if ((live && live.stamp === owner.stamp) || (!owner && fresh)) throw new Error('另一个启动/停止操作正在执行，请稍后重试。');
+        const live = owner ? await processIdentity(owner.pid) : null;
+        const lock = await stat(lockPath).catch(error => {
+          if (error.code === 'ENOENT') return null;
+          throw error;
+        });
+        if (!lock) continue;
+        const fresh = Date.now() - lock.mtimeMs < 30000;
+        if ((live && live.stamp === owner.stamp) || (!owner && fresh)) {
+          // systemctl start/restart returns when the launcher has executed.
+          // Its supervisor waits for the controller to finish the operation.
+          if (supervised && Date.now() < deadline) {
+            await sleep(100);
+            continue;
+          }
+          throw new Error('另一个启动/停止操作正在执行，请稍后重试。');
+        }
         await rm(lockPath, { recursive: true, force: true });
       }
     }
-    if (!locked) throw new Error('无法获取电脑端服务管理锁。');
   }
   const unlock = async () => { if (locked) { await rm(lockPath, { recursive: true, force: true }); locked = false; } };
   try {
@@ -123,11 +145,19 @@ async function main() {
     const record = currentRecord ?? await json(legacyPidPath);
     const recordPath = currentRecord ? pidPath : legacyPidPath;
     if (action === 'status' && recordPath === legacyPidPath) logPath = join(runtime, 'host.log');
-    const running = await owned(record);
-    const idle = () => {
-      requireIdle(record?.dataDir ? { ...config, dataDir: record.dataDir } : config);
-      if (record?.dataDir && record.dataDir !== config.dataDir) requireIdle(config);
+    const running = await ownsProcess(record);
+    const idle = () => requireIdle(config, record?.dataDir);
+    const unitActive = useSystemd && systemdActive();
+    const verifyUnit = async () => {
+      if (!await unitOwned()) throw new Error('已有其他 xon-server.service 在运行；请使用其原管理方式，未接管。');
+      if (!record?.dataDir || record.config !== configPath ||
+          !await ownsProcess(record) || !await belongsToUnit(record)) {
+        throw new Error('无法核对 systemd 服务的进程和数据目录；请检查 xon status 及服务日志。');
+      }
     };
+    if (unitActive) await verifyUnit();
+    const startUnit = useSystemd && !unitActive && !running && action === 'ensure' &&
+      await unitOwned() && systemctl('is-enabled', ['--quiet']).status === 0;
     if (action === 'inspect') {
       console.log(JSON.stringify({ running, ...(running ? { pid: record.pid, healthy: await healthy(config) } : {}) })); return;
     }
@@ -162,8 +192,15 @@ async function main() {
     }
     if (action === 'stop') {
       if (!running) { await rm(recordPath, { force: true }); console.log('脚本启动的电脑端服务未运行；未停止其他进程或 systemd 服务。'); return; }
-      idle();
-      await stopManaged(record, recordPath); return;
+      if (unitActive) {
+        await verifyUnit();
+        idle();
+        controlUnit('stop');
+      } else {
+        idle();
+        await stopManaged(record, recordPath);
+      }
+      return;
     }
     const envPath = process.env.XON_ENV_FILE ?? join(dirname(configPath), 'runtime.env');
     let saved = {};
@@ -194,6 +231,23 @@ async function main() {
       const build = spawnSync('npm', ['run', 'build'], { cwd: root, env, stdio: 'inherit' });
       if (build.status !== 0) throw new Error('构建失败；请先在项目根目录运行 npm ci，再重新启动。');
     }
+    if (unitActive || startUnit) {
+      if (unitActive) {
+        await verifyUnit();
+        idle();
+      }
+      controlUnit(unitActive ? 'restart' : 'start');
+      await unlock();
+      for (let count = 0; count < 150; count++) {
+        const latest = await json(pidPath);
+        if (latest && latest.marker !== record?.marker && await ownsProcess(latest) && await healthy(config)) {
+          console.log('电脑端服务已启动。');
+          return;
+        }
+        await sleep(200);
+      }
+      throw new Error('服务未在预期时间内就绪；请运行 xon status 查看状态。');
+    }
     // Validate the new environment/build before stopping the old process. Keep
     // the same control lock throughout stop + start to prevent duplicate hosts.
     if (running) {
@@ -215,7 +269,7 @@ async function main() {
       child.once('close', code => { exited = true; exitCode = code ?? 1; resolve(); });
     });
     await log?.close();
-    const stamp = child.pid ? await identity(child.pid) : null;
+    const stamp = child.pid ? await processIdentity(child.pid) : null;
     if (!stamp || exited) throw new Error('电脑端服务启动失败，请查看日志。');
     const current = { pid: child.pid, stamp: stamp.stamp, entry, marker, config: configPath, ...(config.dataDir ? { dataDir: config.dataDir } : {}) };
     const temporary = `${pidPath}.${process.pid}.tmp`;

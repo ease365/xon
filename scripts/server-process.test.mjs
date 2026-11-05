@@ -12,7 +12,7 @@ const repo = fileURLToPath(new URL('../', import.meta.url));
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'xon scripts '));
   for (const path of ['scripts', 'server/dist/src', 'runtime']) await mkdir(join(root, path), { recursive: true });
-  for (const path of ['scripts/start.sh', 'scripts/stop.sh', 'scripts/status.sh', 'scripts/server-process.mjs']) await cp(join(repo, path), join(root, path));
+  for (const path of ['scripts/start.sh', 'scripts/stop.sh', 'scripts/status.sh', 'scripts/server-process.mjs', 'scripts/xon.mjs']) await cp(join(repo, path), join(root, path));
   await cp(join(repo, 'scripts/xon'), join(root, 'scripts/xon'), { recursive: true });
   const key = join(root, 'key.pem'), cert = join(root, 'cert.pem');
   assert.equal(spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=localhost'], { stdio: 'ignore' }).status, 0);
@@ -37,11 +37,16 @@ async function fixture(t) {
     process.on('SIGTERM', stop); process.on('SIGINT', stop);
   `);
   const env = { ...process.env, XON_CONFIG: config, XON_RUNTIME_DIR: join(root, 'runtime'), XON_NODE_BIN: process.execPath };
-  const launch = (action, args = []) => ['ensure','inspect'].includes(action)
-    ? spawn(process.execPath, [join(root, 'scripts/server-process.mjs'), action, ...args], { env, cwd: dirname(root), stdio: ['ignore', 'pipe', 'pipe'] })
-    : spawn('bash', [join(root, `scripts/${action}.sh`), ...args], { env, cwd: dirname(root), stdio: ['ignore', 'pipe', 'pipe'] });
-  const run = async (action, args = []) => {
-    const child = launch(action, args);
+  const launch = (action, args = [], extraEnv = {}) => {
+    const options = { env: { ...env, ...extraEnv }, cwd: dirname(root), stdio: ['ignore', 'pipe', 'pipe'] };
+    if (action === 'xon') return spawn(process.execPath, [join(root, 'scripts/xon.mjs'), ...args], options);
+    if (['ensure', 'inspect'].includes(action)) {
+      return spawn(process.execPath, [join(root, 'scripts/server-process.mjs'), action, ...args], options);
+    }
+    return spawn('bash', [join(root, `scripts/${action}.sh`), ...args], options);
+  };
+  const run = async (action, args = [], extraEnv) => {
+    const child = launch(action, args, extraEnv);
     let stdout = '', stderr = '';
     child.stdout.on('data', chunk => { stdout += chunk; });
     child.stderr.on('data', chunk => { stderr += chunk; });
@@ -194,4 +199,54 @@ test('ensure is idempotent and a read-only activity guard refuses restart/stop w
     await writeFile(f.config, JSON.stringify(config));
     assert.equal((await f.run('stop')).code, 1);
   } finally { db.exec("UPDATE runs SET status='completed'"); db.close(); }
+});
+
+test('systemd stop and restart verify the running instance and guard its original data directory', {
+  skip: process.platform !== 'linux',
+  timeout: 60000,
+}, async t => {
+  const f = await fixture(t);
+  const { DatabaseSync } = await import('node:sqlite');
+  const config = JSON.parse(await readFile(f.config, 'utf8'));
+  config.dataDir = f.root;
+  await writeFile(f.config, JSON.stringify(config));
+  assert.equal((await f.run('ensure')).code, 0);
+  const first = JSON.parse(await readFile(f.pidPath, 'utf8'));
+  const db = new DatabaseSync(join(f.root, 'xon.sqlite'));
+  db.exec("CREATE TABLE runs(status TEXT); INSERT INTO runs VALUES('running')");
+  try {
+    const unitDir = join(f.root, 'config/systemd/user');
+    const bin = join(f.root, 'bin');
+    const calls = join(f.root, 'systemctl-actions');
+    await mkdir(unitDir, { recursive: true });
+    await mkdir(bin);
+    await writeFile(join(unitDir, 'xon-server.service'),
+      '# Managed by Xon installer v1\n# Xon config: ' + JSON.stringify(f.config) + '\n');
+    await writeFile(join(bin, 'systemctl'), `#!${process.execPath}
+const { appendFileSync } = require('node:fs');
+const action = process.argv[3];
+if (action === 'show') console.log(process.env.FIXTURE_MAIN_PID);
+if (['stop', 'restart'].includes(action)) appendFileSync(${JSON.stringify(calls)}, action + '\\n');
+`, { mode: 0o700 });
+    const env = { PATH: bin + ':' + process.env.PATH, XDG_CONFIG_HOME: join(f.root, 'config'), FIXTURE_MAIN_PID: String(first.pid) };
+    config.dataDir = join(f.root, 'other-data');
+    await writeFile(f.config, JSON.stringify(config));
+    for (const command of ['stop', 'restart']) {
+      const result = await f.run('xon', [command], env);
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, /仍有执行中任务/);
+    }
+    await assert.rejects(access(calls), { code: 'ENOENT' });
+    assert.equal(JSON.parse(await readFile(f.pidPath, 'utf8')).pid, first.pid);
+    db.exec("UPDATE runs SET status='completed'");
+    const wrong = await f.run('xon', ['stop'], { ...env, FIXTURE_MAIN_PID: '99999999' });
+    assert.equal(wrong.code, 1);
+    assert.match(wrong.stderr, /无法核对 systemd 服务/);
+    await assert.rejects(access(calls), { code: 'ENOENT' });
+    assert.equal((await f.run('xon', ['stop'], env)).code, 0);
+    assert.equal(await readFile(calls, 'utf8'), 'stop\n');
+  } finally {
+    db.exec("UPDATE runs SET status='completed'");
+    db.close();
+  }
 });

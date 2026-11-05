@@ -65,37 +65,18 @@ async function main() {
     if (args.length > 1) throw new Error('用法：xon pair [https://LAN_IP:PORT]');
     const { requireDatabaseVersion } = await import('./xon/service-state.mjs');
     const { schemaVersion } = await import('../server/dist/src/storage/migrations.js');
-    requireDatabaseVersion(config, schemaVersion);
+    await requireDatabaseVersion(config, schemaVersion);
     if (config.host === '0.0.0.0' || config.host === '::') {
       if (!args[0]) throw new Error('请指定手机可访问的地址：xon pair https://LAN_IP:PORT');
     }
     process.exitCode = await execute(process.execPath, [join(root, 'server/dist/src/main.js'), 'pair', args[0] ?? `https://${config.host}:${config.port}`], { env: { ...process.env, ...await runtimeEnvironment(), XON_CONFIG: configFile() } }); return;
   }
   if (!['start', 'restart', 'stop', 'status', '_supervise'].includes(command) || args.length) throw new Error('未知命令或参数；请运行 xon --help。');
-  const { systemdActive, unitOwned } = await import('./xon/autostart.mjs');
-  const active = systemdActive();
-  if (active && !await unitOwned()) throw new Error('已有其他 xon-server.service 在运行；请使用其原管理方式，未接管。');
-  if (active && ['restart', 'stop'].includes(command)) {
-    const { requireIdle } = await import('./xon/service-state.mjs'); requireIdle(config);
-    process.exitCode = await execute('systemctl', ['--user', command, 'xon-server.service']); return;
-  }
-  if (command === 'start' && !active && await unitOwned()) {
-    const enabled = spawnSync('systemctl', ['--user', 'is-enabled', '--quiet', 'xon-server.service'], { stdio: 'ignore' }).status === 0;
-    const state = spawnSync(process.execPath, [join(root, 'scripts/server-process.mjs'), 'inspect'], { encoding: 'utf8', env: { ...process.env, XON_CONFIG: configFile() } });
-    if (enabled && state.status === 0 && !JSON.parse(state.stdout).running) {
-      const code = await execute('systemctl', ['--user', 'start', 'xon-server.service']);
-      if (code !== 0) { process.exitCode = code; return; }
-      // The foreground manager performs its own bounded health check.
-      for (let n = 0; n < 150; n++) {
-        const result = spawnSync(process.execPath, [join(root, 'scripts/server-process.mjs'), 'inspect'], { encoding: 'utf8' });
-        try { if (JSON.parse(result.stdout).healthy) { console.log('电脑端服务已启动。'); return; } } catch {}
-        await new Promise(r => setTimeout(r, 200));
-      }
-      throw new Error('服务未在预期时间内就绪；请运行 xon status 查看状态。');
-    }
-  }
   const action = { start: 'ensure', restart: 'start', stop: 'stop', status: 'status', _supervise: 'ensure' }[command];
-  process.exitCode = await execute(process.execPath, [join(root, 'scripts/server-process.mjs'), action, ...(command === '_supervise' ? ['--foreground'] : [])], { env: { ...process.env, XON_CONFIG: configFile() } });
+  const options = command === '_supervise' ? ['--foreground', '--supervised'] : ['--systemd'];
+  process.exitCode = await execute(process.execPath, [join(root, 'scripts/server-process.mjs'), action, ...options], {
+    env: { ...process.env, XON_CONFIG: configFile() },
+  });
 }
 try { await main(); }
 catch (error) { console.error(error.message); process.exitCode = 1; }
