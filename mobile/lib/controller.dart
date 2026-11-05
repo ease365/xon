@@ -627,8 +627,6 @@ class ChatController extends ChangeNotifier {
   Json backgroundTasks = {'count': 0, 'state': 'none'};
   Json? get pending => composer.pending;
   set pending(Json? value) => composer.pending = value;
-  int get _seq => conversationSync.seq;
-  set _seq(int value) => conversationSync.seq = value;
   int get _generation => conversationSync.generation;
   bool get _foreground => connection.foreground;
   bool _disposed = false;
@@ -1144,7 +1142,8 @@ class ChatController extends ChangeNotifier {
     _eventsReady = false;
     await conversationSync.cancel();
     if (!conversationSync.current(generation)) return;
-    if (conversationId != id) {
+    final changed = conversationId != id;
+    if (changed) {
       pending = null;
       draft = '';
       draftAttachments = [];
@@ -1175,9 +1174,11 @@ class ChatController extends ChangeNotifier {
     }, CachedConversation(null, {}));
     final cached = local.snapshot;
     if (generation != _generation) return;
-    if (cached != null && !(online && (afterSubmit || preserveDialogue))) {
-      _applySnapshot(Map<String, dynamic>.from(cached));
-    } else if (cached == null && !afterSubmit && !preserveDialogue) {
+    final restored =
+        cached != null &&
+        !(online && (afterSubmit || preserveDialogue)) &&
+        _applySnapshot(ConversationSnapshot.fromJson(cached));
+    if (changed && !restored) {
       messages = [];
       narrations = [];
       runs = [];
@@ -1192,7 +1193,6 @@ class ChatController extends ChangeNotifier {
       executionLoading.clear();
       executionErrors.clear();
       activeRun = null;
-      _seq = 0;
     }
     executionSummaries = local.summaries;
     final pendingKey = '$_prefix:pending:$id', draftKey = _draftKey;
@@ -1231,14 +1231,14 @@ class ChatController extends ChangeNotifier {
       );
       if (generation != _generation) return;
       final decoded = ConversationSnapshot.fromJson(snapshot);
+      if (!_applySnapshot(decoded)) {
+        throw EventConnectionFailure('stale_snapshot');
+      }
       final serverTime = decoded.serverTime;
       if (serverTime != null) {
         _serverOffset = serverTime.difference(DateTime.now().toUtc());
       }
-      if (!_applySnapshot(snapshot)) return;
-      await conversationCache
-          .writeSnapshot(scope, snapshot)
-          .catchError(_cacheFailure);
+      await _cacheSnapshot(scope, snapshot);
       if (!conversationSync.current(generation)) return;
       if (pending != null &&
           decoded.runs.any(
@@ -1277,14 +1277,14 @@ class ChatController extends ChangeNotifier {
   void _mergeProviderSession(Json value) => catalog.mergeProviderSession(value);
 
   Object _historyConnectionEpoch = Object();
-  final _historyRevisions = <String, int>{};
-  bool _applySnapshot(Json snapshot) {
-    final decoded = ConversationSnapshot.fromJson(snapshot);
-    final historyKey = '$_prefix:${decoded.conversation.id}';
-    final historyRevision =
-        (snapshot['history'] as Map?)?['revision'] as int? ?? 0;
-    if (historyRevision < (_historyRevisions[historyKey] ?? 0)) return false;
-    _historyRevisions[historyKey] = historyRevision;
+  bool _applySnapshot(ConversationSnapshot decoded) {
+    if (!conversationSync.acceptSnapshot(
+      '$_prefix:snapshot:$conversationId',
+      decoded,
+    )) {
+      return false;
+    }
+    final snapshot = decoded.toJson();
     final conversation = snapshot['conversation'];
     if (conversation is Map) {
       _mergeConversationTitle(Map<String, dynamic>.from(conversation));
@@ -1328,7 +1328,6 @@ class ChatController extends ChangeNotifier {
         unawaited(voice.cancel());
       }
     }
-    _seq = decoded.seq;
     workspaceId = decoded.conversation.workspaceId!;
     return true;
   }
@@ -1579,6 +1578,7 @@ class ChatController extends ChangeNotifier {
     if (conversationId == null) return;
     final key = '$_prefix:snapshot:$conversationId';
     _cacheTimerKey = key;
+    final historyRevision = conversationSync.historyRevision(key);
     final snapshot = {
       'conversation': {
         ...?conversations.where((c) => c['id'] == conversationId).firstOrNull,
@@ -1592,12 +1592,9 @@ class ChatController extends ChangeNotifier {
         'effectiveMode': effectiveApprovalMode,
       },
       'background': Map<String, dynamic>.from(backgroundTasks),
-      'seq': _seq,
-      if ((_historyRevisions['$_prefix:$conversationId'] ?? 0) > 0)
-        'history': {
-          'origin': 'native_history',
-          'revision': _historyRevisions['$_prefix:$conversationId'],
-        },
+      'seq': conversationSync.seq,
+      if (historyRevision > 0)
+        'history': {'origin': 'native_history', 'revision': historyRevision},
       'messages': messages.map((m) => Map<String, dynamic>.from(m)).toList(),
       'narrations': narrations
           .map((n) => Map<String, dynamic>.from(n))
@@ -1618,39 +1615,54 @@ class ChatController extends ChangeNotifier {
   }
 
   bool _mergeConversationTitle(Json value) => catalog.mergeTitle(value);
+  Future<void> _cacheSnapshot(String scope, Json snapshot) {
+    if (_cacheTimerKey == scope) _cacheTimer?.cancel();
+    return conversationCache.writeSnapshot(scope, snapshot).catchError(
+      _cacheFailure,
+    );
+  }
+
   Future<void> _refreshAfterHistorySync() async {
     final api = _api,
         target = identity,
         provider = selectedAgent,
+        epoch = _historyConnectionEpoch,
         id = conversationId;
     if (!online || api == null) return;
     await catalog.refreshHistoryConversations();
-    if (_disposed ||
-        !identical(api, _api) ||
-        !identical(target, identity) ||
-        selectedAgent != provider) {
-      return;
-    }
-    if (id != null &&
-        id == conversationId &&
-        activeRun == null &&
-        !sending &&
-        pending == null) {
+    bool current() =>
+        !_disposed &&
+        identical(api, _api) &&
+        identical(target, identity) &&
+        selectedAgent == provider &&
+        identical(epoch, _historyConnectionEpoch);
+    if (!current()) return;
+    bool idle() => activeRun == null && !sending && pending == null;
+    if (id != null && id == conversationId && idle()) {
       final generation = _generation;
-      final snapshot = await api.request(
-        'GET',
-        '/v1/conversations/$id/snapshot',
-      );
-      if (generation != _generation ||
-          !identical(api, _api) ||
-          id != conversationId ||
-          activeRun != null ||
-          pending != null) {
-        return;
+      final scope = '$_prefix:snapshot:$id';
+      for (var attempt = 0; attempt < 2; attempt++) {
+        final snapshot = await api.request(
+          'GET',
+          '/v1/conversations/$id/snapshot',
+        );
+        if (!current() ||
+            generation != _generation ||
+            id != conversationId ||
+            !idle()) {
+          break;
+        }
+        final decoded = ConversationSnapshot.fromJson(snapshot);
+        if (_applySnapshot(decoded)) {
+          await _cacheSnapshot(scope, snapshot);
+          break;
+        }
+        // A new import and newer live messages may arrive in either order.
+        // Re-read once to pick up both without rewinding the live cursor.
+        if (decoded.historyRevision <= conversationSync.historyRevision(scope)) {
+          break;
+        }
       }
-      if (!_applySnapshot(snapshot)) return;
-      _cacheTimer?.cancel();
-      await conversationCache.writeSnapshot('$_prefix:snapshot:$id', snapshot);
     }
     _notify();
   }
@@ -1702,7 +1714,6 @@ class ChatController extends ChangeNotifier {
       tools = [];
       interactions = [];
       activeRun = pending = null;
-      _seq = 0;
       draft = '';
       draftAttachments = [];
       draftSource = 'text';
@@ -2076,6 +2087,7 @@ class ChatController extends ChangeNotifier {
     _api?.close();
     await identities.write(null);
     await conversationCache.clear();
+    conversationSync.clearHistoryRevisions();
     identity = null;
     selectedAgent = null;
     agents = [];

@@ -2,13 +2,40 @@ import 'dart:async';
 
 import '../../core/json.dart';
 import '../../core/network/server_api.dart';
+import '../../core/protocol/models.dart';
 
 enum SyncEventAction { ignore, subscribed, resync, apply }
 
 /// Owns the selection epoch, event subscription and sequence cursor.
 class ConversationSync {
-  String? conversationId;
-  int _generation = 0, seq = 0;
+  String? _conversationId;
+  int _generation = 0, _seq = 0;
+  final _historyRevisions = <String, int>{};
+  String? get conversationId => _conversationId;
+  set conversationId(String? value) {
+    if (value == _conversationId) return;
+    _conversationId = value;
+    _seq = 0;
+  }
+
+  int get seq => _seq;
+  int historyRevision(String scope) => _historyRevisions[scope] ?? 0;
+
+  void clearHistoryRevisions() => _historyRevisions.clear();
+
+  /// Cache, HTTP and websocket all advance the same conversation cursor.
+  /// History imports can advance their revision without emitting an event.
+  bool acceptSnapshot(String scope, ConversationSnapshot snapshot) {
+    if (_disposed ||
+        snapshot.conversation.id != conversationId ||
+        snapshot.seq < _seq ||
+        snapshot.historyRevision < historyRevision(scope)) {
+      return false;
+    }
+    _seq = snapshot.seq;
+    _historyRevisions[scope] = snapshot.historyRevision;
+    return true;
+  }
   bool ready = false;
   bool _disposed = false;
   StreamSubscription<Json>? _subscription;
@@ -68,7 +95,7 @@ class ConversationSync {
       return SyncEventAction.ignore;
     }
     if (next != seq + 1) return SyncEventAction.resync;
-    seq = next;
+    _seq = next;
     return SyncEventAction.apply;
   }
 

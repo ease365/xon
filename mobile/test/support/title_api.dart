@@ -8,6 +8,7 @@ class TitleApi extends DeletionApi {
   bool supported = true, conflict = false;
   final renames = <Json>[], creations = <Json>[];
   Json? snapshotOverride;
+  int snapshotSeq = 0;
   TitleApi() {
     for (final c in conversations) {
       c['titleRevision'] = 0;
@@ -62,6 +63,7 @@ class TitleApi extends DeletionApi {
     }
     final result = await super.request(method, path, body);
     if (path.endsWith('/snapshot')) {
+      result['seq'] = snapshotSeq;
       result['conversation'] =
           snapshotOverride ??
           Json.of(

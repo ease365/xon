@@ -108,6 +108,9 @@ class ConversationSnapshot extends WireRecord {
     ),
   );
   int get seq => decodeProtocol(() => _json['seq'] as int);
+  int get historyRevision => decodeProtocol(
+    () => (_json['history'] as Map?)?['revision'] as int? ?? 0,
+  );
   DateTime? get serverTime =>
       DateTime.tryParse(field<String>('serverTime') ?? '');
   List<RunRecord> get runs => RunRecord.list(_json['runs']);

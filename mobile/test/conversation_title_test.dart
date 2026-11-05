@@ -12,7 +12,7 @@ import 'support/title_api.dart';
 
 void main() {
   testWidgets(
-    'title event updates header/cache; stale snapshots and other-conversation notices preserve the selected run',
+    'title event updates header/cache; stale titles and other-conversation notices preserve the selected run',
     (tester) async {
       final api = TitleApi(), c = create(api, MemoryCache());
       addTearDown(c.dispose);
@@ -40,6 +40,7 @@ void main() {
         ) as List).first['title'],
         '聊天布局优化',
       );
+      api.snapshotSeq = 1;
       api.snapshotOverride = {
         'id': 'c1',
         'workspaceId': 'project',
