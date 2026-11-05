@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { AgentEvent, AgentHandle, ApprovalMode, Decision, RunRequest, ToolRequest } from '../../domain/types.js';
+import { wireObject, wireText } from '../native-wire.js';
 import { ClaudeNormalizer } from './normalize.js';
 import { ruleText } from './permissions.js';
 import { ClaudePermissionBridge } from './permission-bridge.js';
@@ -30,7 +31,7 @@ export class ClaudeSession {
   private model: string;
   private lastEmit: Emit;
   private stderrCategories = new Set<string>();
-  private lastResult?: Record<string, any>;
+  private lastResult?: Record<string, unknown>;
   readonly scope?: string;
   readonly cwd: string;
   private constructor(private binary: string, request: RunRequest, emit: Emit,
@@ -137,14 +138,16 @@ export class ClaudeSession {
   }
   private consume(line: string) {
     if (!line.trim() || this.parseFailed) return;
-    let value: Record<string, any>;
-    try { value = JSON.parse(line); } catch { this.fail('stdout_json'); return; }
+    let value: Record<string, unknown>;
+    try { value = wireObject(JSON.parse(line)); } catch { this.fail('stdout_json'); return; }
     try {
       if (value.type === 'control_response') {
-        const pending = this.pending.get(value.response?.request_id);
+        const response = wireObject(value.response);
+        const id = wireText(response.request_id);
+        const pending = this.pending.get(id);
         if (pending) {
-          clearTimeout(pending.timer); this.pending.delete(value.response.request_id);
-          if (value.response.subtype === 'success') pending.resolve(); else pending.reject(new Error('agent_request_failed'));
+          clearTimeout(pending.timer); this.pending.delete(id);
+          if (response.subtype === 'success') pending.resolve(); else pending.reject(new Error('agent_request_failed'));
           return;
         }
       }
@@ -169,7 +172,7 @@ export class ClaudeSession {
       const matched = echoes.includes(turn.uuid);
       const foreign = typeof value.user_message_uuid === 'string' && !matched;
       if (matched) { turn.accepting = true; this.echoed = true; }
-      if (foreign || (!matched && value.origin?.kind === 'task-notification')) return;
+      if (foreign || (!matched && wireObject(value.origin ?? {}).kind === 'task-notification')) return;
       if (turn.accepting) {
         for (const event of turn.normalizer.consume(value)) {
           if (event.type === 'tool.completed') this.bridge.completeTool(event.payload.toolUseId);
@@ -180,7 +183,7 @@ export class ClaudeSession {
       if (value.type === 'result' && (matched || (!this.echoed && !value.origin))) this.finish(turn, value);
     } catch { this.fail('event_processing'); }
   }
-  private finish(turn: Turn, result: Record<string, any>) {
+  private finish(turn: Turn, result: Record<string, unknown>) {
     this.lastResult = result; turn.control.close(); this.active = undefined;
     this.emit(turn.emit, { type: 'run.diagnostic', payload: { stage: 'turn_result', resultReceived: true, resultError: result.is_error === true,
       resultSubtype: typeof result.subtype === 'string' && /^[a-z_]+$/.test(result.subtype) ? result.subtype : null } });
@@ -207,8 +210,8 @@ export class ClaudeSession {
   private onClosed(code: unknown, signal: unknown) {
     this.consume(this.buffer); this.buffer = '';
     this.emit(this.lastEmit, { type: 'run.diagnostic', payload: { stage: 'process_closed', exitCode: code, exitSignal: signal,
-      cancelled: this.lifecycle.cancelled, parseFailed: this.parseFailed, resultReceived: !!this.lastResult, resultError: this.lastResult?.is_error ?? null,
-      resultSubtype: this.lastResult?.subtype && /^[a-z_]+$/.test(this.lastResult.subtype) ? this.lastResult.subtype : null, stderrCategories: [...this.stderrCategories] } });
+      cancelled: this.lifecycle.cancelled, parseFailed: this.parseFailed, resultReceived: !!this.lastResult, resultError: this.lastResult ? this.lastResult.is_error === true : null,
+      resultSubtype: typeof this.lastResult?.subtype === 'string' && /^[a-z_]+$/.test(this.lastResult.subtype) ? this.lastResult.subtype : null, stderrCategories: [...this.stderrCategories] } });
     const turn = this.active; this.active = undefined;
     if (turn) {
       turn.control.close();

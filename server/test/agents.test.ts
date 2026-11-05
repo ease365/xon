@@ -138,3 +138,17 @@ if(m.method==='turn/start'||m.method==='session/prompt')process.exit(4);
     await assert.rejects(started, /agent_process_closed/); clearTimeout(timer);
   });
 }
+
+test('Codex rejects a non-string native thread ID before binding or prompting', async t => {
+  const binary = await fakeBinary(t, prelude + `
+if(m.method==='initialize')reply({});
+if(m.method==='thread/start')reply({thread:{id:42},model:'test'});
+if(m.method==='turn/start')process.exit(3);
+});`);
+  const events: AgentEvent[] = [];
+  await assert.rejects(
+    new CodexAdapter(binary).start({ cwd: '/tmp', prompt: 'Test', sessionId: null }, event => events.push(event), async () => ({ allow: false })),
+    /invalid_cli_output/,
+  );
+  assert.deepEqual(events, []);
+});

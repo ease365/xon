@@ -2,6 +2,9 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { wireList, wireObject, wireText } from './native-wire.js';
+import { codexThread } from './codex/wire.js';
+import { acpCapabilities, acpSession, acpStopReason } from './opencode/wire.js';
 import { RpcProcess } from './rpc-process.js';
 import type { NarratorSession, Provider } from '../domain/types.js';
 
@@ -83,31 +86,41 @@ export async function openCliNarrator(provider: Provider, binary: string, model:
       if (closed) return;
       try {
         if (provider === 'claude') {
-          const value = message as any;
-          if (value.type === 'control_request' || value.type === 'stream_event' && value.event?.content_block?.type === 'tool_use' ||
-              value.type === 'assistant' && value.message?.content?.some((c: any) => c.type === 'tool_use')) throw failure();
-          if (value.type === 'system' && value.subtype === 'init') nativeId = value.session_id;
-          if (value.type === 'stream_event' && value.event?.delta?.type === 'text_delta') active?.emit(value.event.delta.text);
-          if (value.type === 'result' && active) {
-            const echoed = value.user_message_uuid ?? value.user_message_uuids?.[0];
+          if (message.type === 'control_request') throw failure();
+          if (message.type === 'stream_event') {
+            const event = wireObject(message.event);
+            if (wireObject(event.content_block ?? {}).type === 'tool_use') throw failure();
+            const delta = wireObject(event.delta ?? {});
+            if (delta.type === 'text_delta') active?.emit(wireText(delta.text));
+          }
+          if (message.type === 'assistant') {
+            const content = wireList(wireObject(message.message).content);
+            if (content.some(block => wireObject(block).type === 'tool_use')) throw failure();
+          }
+          if (message.type === 'system' && message.subtype === 'init') nativeId = wireText(message.session_id);
+          if (message.type === 'result' && active) {
+            const echoed = message.user_message_uuid ?? wireList(message.user_message_uuids ?? [])[0];
             if (echoed && echoed !== active.uuid) throw failure();
-            finish(value.is_error || value.subtype !== 'success' ? failure() : undefined);
+            finish(message.is_error || message.subtype !== 'success' ? failure() : undefined);
           }
           return;
         }
         if (message.id !== undefined && message.method) {
           rpc!.send({id:message.id,error:{code:-32601,message:'Tools are unavailable'}}); throw failure();
         }
-        const p = message.params ?? {};
+        const p = wireObject(message.params ?? {});
         if (nativeId && ((p.threadId && p.threadId !== nativeId) || (p.sessionId && p.sessionId !== nativeId))) throw failure();
         if (provider === 'codex') {
-          if (message.method === 'item/started' && !['agentMessage','reasoning','userMessage'].includes(p.item?.type)) throw failure();
-          if (message.method === 'item/agentMessage/delta') active?.emit(p.delta);
-          if (message.method === 'turn/completed') finish(p.turn?.status === 'completed' ? undefined : failure());
+          if (message.method === 'item/started' && !['agentMessage','reasoning','userMessage'].includes(wireText(wireObject(p.item).type))) throw failure();
+          if (message.method === 'item/agentMessage/delta') active?.emit(wireText(p.delta));
+          if (message.method === 'turn/completed') finish(wireObject(p.turn).status === 'completed' ? undefined : failure());
         } else if (message.method === 'session/update') {
-          const update = p.update ?? {};
-          if (['tool_call','tool_call_update'].includes(update.sessionUpdate)) throw failure();
-          if (update.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text') active?.emit(update.content.text);
+          const update = wireObject(p.update);
+          if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') throw failure();
+          if (update.sessionUpdate === 'agent_message_chunk') {
+            const content = wireObject(update.content);
+            if (content.type === 'text') active?.emit(wireText(content.text));
+          }
         }
       } catch { finish(failure()); void close(); }
     };
@@ -116,28 +129,27 @@ export async function openCliNarrator(provider: Provider, binary: string, model:
       await rpc.request('initialize',{clientInfo:{name:'xon-narrator',version:'0.1.0'},capabilities:{experimentalApi:true}});
       rpc.send({method:'initialized',params:{}});
       stage = 'codex_thread';
-      const result = await rpc.request('thread/start',{cwd,model,ephemeral:true,approvalPolicy:'never',sandbox:'read-only',
+      const result = codexThread(await rpc.request('thread/start',{cwd,model,ephemeral:true,approvalPolicy:'never',sandbox:'read-only',
         baseInstructions:xonInstructions,developerInstructions:xonInstructions,
-        config:{mcp_servers:{},apps:{_default:{enabled:false}},web_search:'disabled',project_doc_max_bytes:0},dynamicTools:[]});
-      nativeId = result.thread?.id;
+        config:{mcp_servers:{},apps:{_default:{enabled:false}},web_search:'disabled',project_doc_max_bytes:0},dynamicTools:[]}));
+      nativeId = result.id;
       if (!nativeId || result.model && result.model !== model) throw failure();
     } else if (provider === 'opencode') {
       stage = 'opencode_initialize';
       const result = await rpc.request('initialize',{protocolVersion:1,clientCapabilities:{},clientInfo:{name:'xon-narrator',version:'0.1.0'}});
-      if (result.protocolVersion !== 1 || !result.agentCapabilities?.sessionCapabilities?.delete) throw failure();
+      if (!acpCapabilities(result).canDelete) throw failure();
       stage = 'opencode_session';
-      const session = await rpc.request('session/new',{cwd,mcpServers:[]}); nativeId = session.sessionId;
+      const raw = await rpc.request('session/new',{cwd,mcpServers:[]});
+      nativeId = wireText(wireObject(raw).sessionId);
+      const session = acpSession(raw);
       if (!nativeId) throw failure();
       stage = 'opencode_agent';
-      const modes = session.configOptions?.find((c:any) => c.category === 'mode')?.options;
-      const mode = session.modes?.availableModes?.find((m:any) => m.id === 'xon') ?? modes?.find((m:any) => m.value === 'xon');
-      if (!mode) throw failure();
+      if (!session.hasNarratorMode) throw failure();
       stage = 'opencode_mode';
       await rpc.request('session/set_mode',{sessionId:nativeId,modeId:'xon'});
-      const config = session.configOptions?.find((c:any) => c.category === 'model');
       stage = 'opencode_model';
-      await rpc.request(config ? 'session/set_config_option' : 'session/set_model',config
-        ? {sessionId:nativeId,configId:config.id,value:model} : {sessionId:nativeId,modelId:model});
+      await rpc.request(session.modelConfigId ? 'session/set_config_option' : 'session/set_model', session.modelConfigId
+        ? {sessionId:nativeId,configId:session.modelConfigId,value:model} : {sessionId:nativeId,modelId:model});
     }
     signal.throwIfAborted();
     return {
@@ -152,10 +164,11 @@ export async function openCliNarrator(provider: Provider, binary: string, model:
             if (!active || typeof text !== 'string') throw failure();
             active.text += text; if (active.text.length > 12000) throw failure(); onText(text);
           }};
-          if (provider === 'claude') rpc!.send({type:'user',uuid,message:{role:'user',content:prompt},parent_tool_use_id:null,session_id:nativeId} as any);
+          if (provider === 'claude') rpc!.send({type:'user',uuid,message:{role:'user',content:prompt},parent_tool_use_id:null,session_id:nativeId});
           else if (provider === 'codex') void rpc!.request('turn/start',{threadId:nativeId,input:[{type:'text',text:prompt}]}).catch(() => finish(failure()));
           else void rpc!.request('session/prompt',{sessionId:nativeId,prompt:[{type:'text',text:prompt}]},60000)
-            .then(result => finish(result.stopReason === 'end_turn' ? undefined : failure()),() => finish(failure()));
+            .then(result => finish(acpStopReason(result) === 'end_turn' ? undefined : failure()))
+            .catch(() => finish(failure()));
         });
       },
     };

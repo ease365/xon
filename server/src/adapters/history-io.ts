@@ -12,8 +12,12 @@ export async function readHistoryHeader(path: string, signal: AbortSignal) {
     const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
     const text = buffer.subarray(0, bytesRead).toString('utf8'), newline = text.indexOf('\n');
     if (newline < 0 && stat.size > bytesRead) throw new Error('history_invalid');
-    try { return { header: JSON.parse(newline < 0 ? text : text.slice(0, newline)), mtime: stat.mtimeMs }; }
-    catch { throw new Error('history_invalid'); }
+    try {
+      const header: unknown = JSON.parse(newline < 0 ? text : text.slice(0, newline));
+      return { header, mtime: stat.mtimeMs };
+    } catch {
+      throw new Error('history_invalid');
+    }
   } finally { await file.close(); }
 }
 export async function readHistoryFile(path: string, signal: AbortSignal) {
@@ -26,7 +30,7 @@ export async function readHistoryFile(path: string, signal: AbortSignal) {
   if (before.ino !== after.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs) throw new Error('history_changed');
   return { text, stamp: `${after.ino}:${after.size}:${after.mtimeMs}`, mtime: after.mtimeMs };
 }
-export function historyCommand(binary: string, args: string[], cwd: string, signal: AbortSignal): Promise<any> {
+export function historyCommand(binary: string, args: string[], cwd: string, signal: AbortSignal): Promise<unknown> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     execFile(binary, args, { cwd, signal, timeout: 30000, maxBuffer: historyByteLimit, encoding: 'utf8' }, (error, stdout) => {

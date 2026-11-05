@@ -1,13 +1,22 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 
-type Message = { id?: string | number; method?: string; params?: any; result?: any; error?: unknown; [key: string]: any };
+import { wireObject } from './native-wire.js';
+
+type Message = Record<string, unknown> & { id?: string | number; method?: string };
+function decodeMessage(value: unknown): Message {
+  const message = wireObject(value);
+  const { id, method } = message;
+  if (id != null && typeof id !== 'number' && typeof id !== 'string') throw new Error('invalid_cli_output');
+  if (method != null && typeof method !== 'string') throw new Error('invalid_cli_output');
+  return { ...message, id: id ?? undefined, method: method ?? undefined };
+}
 /** Private stdio transport. Never expose native errors, stderr or account metadata. */
 export class RpcProcess {
   readonly child: ChildProcessWithoutNullStreams;
   readonly exited: Promise<void>;
   private resolveExit!: () => void;
   private nextId = 0;
-  private pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void; timer?: NodeJS.Timeout }>();
+  private pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer?: NodeJS.Timeout }>();
   private buffer = '';
   private closed = false;
   private killTimer?: NodeJS.Timeout;
@@ -30,8 +39,7 @@ export class RpcProcess {
         const line = this.buffer.slice(0, end); this.buffer = this.buffer.slice(end + 1);
         if (!line.trim()) continue;
         try {
-          const message = JSON.parse(line) as Message;
-          if (!message || typeof message !== 'object') throw new Error();
+          const message = decodeMessage(JSON.parse(line));
           const piResponse = this.jsonrpc === 'pi' && message.type === 'response' && typeof message.id === 'string' && /^[1-9][0-9]*$/.test(message.id);
           if (piResponse || (this.jsonrpc !== 'pi' && !message.method && typeof message.id === 'number')) {
             const id = Number(message.id);
@@ -59,7 +67,7 @@ export class RpcProcess {
     if (this.closed) return;
     this.child.stdin.write(JSON.stringify({ ...(this.jsonrpc === true ? { jsonrpc: '2.0' } : {}), ...message }) + '\n');
   }
-  request(method: string, params: unknown, timeoutMs = 30000): Promise<any> {
+  request(method: string, params: unknown, timeoutMs = 30000): Promise<unknown> {
     if (this.closed) return Promise.reject(new Error('agent_process_closed'));
     return new Promise((resolve, reject) => {
       const id = ++this.nextId;

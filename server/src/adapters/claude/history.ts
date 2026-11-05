@@ -1,5 +1,6 @@
 import { getSessionInfo, getSessionMessages, listSessions, type SDKSessionInfo } from '@anthropic-ai/claude-agent-sdk';
 import { historySnapshot, historyTime, type HistoryMessage, type HistoryReader, type NativeSession } from '../../domain/history.js';
+import { wireList, wireObject, wireText } from '../native-wire.js';
 import { historyByteLimit } from '../history-io.js';
 
 const metadata = (s: SDKSessionInfo): NativeSession => ({ id: s.sessionId, cwd: s.cwd ?? '', title: s.customTitle ?? s.summary, createdAt: historyTime(s.createdAt), updatedAt: historyTime(s.lastModified) });
@@ -23,9 +24,12 @@ export class ClaudeHistory implements HistoryReader {
       signal.throwIfAborted();
       const page = await getSessionMessages(id, { dir: cwd, offset, limit: 500 });
       for (const item of page) {
-        if (item.session_id !== id || item.parent_tool_use_id || !['user', 'assistant'].includes(item.type)) continue;
-        const m = item.message as any;
-        const text = typeof m?.content === 'string' ? m.content : Array.isArray(m?.content) ? m.content.filter((b: any) => b.type === 'text' && typeof b.text === 'string').map((b: any) => b.text).join('') : '';
+        if (item.session_id !== id || item.parent_tool_use_id || (item.type !== 'user' && item.type !== 'assistant')) continue;
+        const m = wireObject(item.message ?? {}, 'history_invalid');
+        const text = typeof m.content === 'string' ? m.content : wireList(m.content ?? [], 'history_invalid')
+          .map(block => wireObject(block, 'history_invalid'))
+          .filter(block => block.type === 'text')
+          .map(block => wireText(block.text, 'history_invalid')).join('');
         if (!text) continue;
         const key = item.type === 'assistant' && typeof m.id === 'string' ? m.id : item.uuid;
         if (!key) throw new Error('history_invalid');
@@ -37,7 +41,7 @@ export class ClaudeHistory implements HistoryReader {
           else if (!previous.text.startsWith(text)) previous.text += text;
         } else {
           indexes.set(key, messages.length);
-          messages.push({ id: key, role: item.type as 'user' | 'assistant', text, createdAt: historyTime(m.timestamp) });
+          messages.push({ id: key, role: item.type, text, createdAt: historyTime(m.timestamp) });
         }
       }
       if (messages.length > 100000) throw new Error('history_too_large');

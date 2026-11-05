@@ -2,8 +2,18 @@ import { readdir, realpath, lstat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { wireList, wireObject, wireText } from '../native-wire.js';
 import { readHistoryFile, readHistoryHeader } from '../history-io.js';
 import { historySnapshot, historyTime, type HistoryMessage, type HistoryReader, type NativeSession } from '../../domain/history.js';
+
+const historyObject = (value: unknown) => wireObject(value, 'history_invalid');
+const historyText = (value: unknown) => wireText(value, 'history_invalid');
+
+interface PiHistoryEntry {
+  id: string;
+  parentId: string | null;
+  value: Record<string, unknown>;
+}
 
 /** Read-only session tree projection. Never call SessionManager.open: it can migrate files. */
 export class PiHistory implements HistoryReader {
@@ -20,8 +30,9 @@ export class PiHistory implements HistoryReader {
     for (const path of await this.files(cwd)) {
       signal.throwIfAborted();
       try {
-        const { header, mtime } = await readHistoryHeader(path, signal);
-        if (header?.type !== 'session' || typeof header.id !== 'string') throw new Error('history_invalid');
+        const { header: raw, mtime } = await readHistoryHeader(path, signal);
+        const header = historyObject(raw);
+        if (header.type !== 'session' || typeof header.id !== 'string') throw new Error('history_invalid');
         if (header.cwd === cwd) yield { id: header.id, cwd, createdAt: historyTime(header.timestamp), updatedAt: historyTime(mtime) };
       } catch {
         signal.throwIfAborted();
@@ -31,46 +42,60 @@ export class PiHistory implements HistoryReader {
   }
   async read(cwd: string, id: string, signal: AbortSignal) {
     for (const path of await this.files(cwd)) {
-      let candidate: any;
-      try { candidate = (await readHistoryHeader(path, signal)).header; } catch { signal.throwIfAborted(); continue; }
+      let candidate: Record<string, unknown>;
+      try { candidate = historyObject((await readHistoryHeader(path, signal)).header); } catch { signal.throwIfAborted(); continue; }
       if (candidate?.id !== id) continue;
       const raw = await readHistoryFile(path, signal);
       const lines = raw.text.split('\n').filter(line => line.trim());
-      let header: any;
-      try { header = JSON.parse(lines[0] ?? 'null'); } catch { continue; }
-      if (header?.id !== id) continue;
+      const header = historyObject(JSON.parse(lines[0] ?? 'null'));
+      if (header.type !== 'session' || header.id !== id) throw new Error('history_changed');
       if (header.cwd !== cwd) throw new Error('history_project_mismatch');
-      if (![2, 3].includes(header.version)) throw new Error('history_invalid');
-      const entries = new Map<string, any>(); let leaf: string | null = null;
+      if (header.version !== 2 && header.version !== 3) throw new Error('history_invalid');
+      const entries = new Map<string, PiHistoryEntry>();
+      let leaf: string | null = null;
       try {
         for (const line of lines.slice(1)) {
-          const e = JSON.parse(line);
-          if (typeof e.id !== 'string' || entries.has(e.id)) throw new Error();
-          entries.set(e.id, e); leaf = e.id;
+          const value = historyObject(JSON.parse(line));
+          const entryId = historyText(value.id);
+          const parentId = value.parentId == null ? null : historyText(value.parentId);
+          if (!entryId || entries.has(entryId)) throw new Error('history_invalid');
+          entries.set(entryId, { id: entryId, parentId, value });
+          leaf = entryId;
         }
       } catch { throw new Error('history_invalid'); }
-      const branch: any[] = [], seen = new Set<string>();
+      const branch: PiHistoryEntry[] = [], seen = new Set<string>();
       while (leaf) {
         signal.throwIfAborted();
-        if (seen.has(leaf) || !entries.has(leaf)) throw new Error('history_invalid');
-        seen.add(leaf); const e = entries.get(leaf); branch.push(e);
-        leaf = e.parentId;
+        const entry = entries.get(leaf);
+        if (seen.has(leaf) || !entry) throw new Error('history_invalid');
+        seen.add(leaf);
+        branch.push(entry);
+        leaf = entry.parentId;
       }
       branch.reverse();
-      const edits = new Map<string, any>();
-      for (const e of branch) if (e.type === 'context_edit') edits.set(e.targetId, e.replacement);
+      const edits = new Map<string, Record<string, unknown> | null>();
+      for (const { value } of branch) {
+        if (value.type === 'context_edit') {
+          edits.set(historyText(value.targetId), value.replacement === null ? null : historyObject(value.replacement));
+        }
+      }
       const messages: HistoryMessage[] = [];
-      for (const e of branch) {
-        if (e.type !== 'message' || !['user', 'assistant'].includes(e.message?.role)) continue;
-        if (edits.has(e.id) && edits.get(e.id) === null) continue;
-        const content = edits.has(e.id) ? edits.get(e.id)?.content : e.message.content;
-        const text = typeof content === 'string' ? content : Array.isArray(content) ? content.filter((b: any) => b.type === 'text' && typeof b.text === 'string').map((b: any) => b.text).join('') : '';
-        if (text) messages.push({ id: e.id, role: e.message.role, text, createdAt: historyTime(e.timestamp ?? e.message.timestamp) });
+      for (const entry of branch) {
+        if (entry.value.type !== 'message') continue;
+        const message = historyObject(entry.value.message);
+        const role = message.role;
+        if (role !== 'user' && role !== 'assistant') continue;
+        const edit = edits.get(entry.id);
+        if (edit === null) continue;
+        const content = edit ? edit.content : message.content;
+        const text = typeof content === 'string' ? content : wireList(content ?? [], 'history_invalid')
+          .map(historyObject).filter(block => block.type === 'text').map(block => historyText(block.text)).join('');
+        if (text) messages.push({ id: entry.id, role, text, createdAt: historyTime(entry.value.timestamp ?? message.timestamp) });
       }
       const after = await lstat(path);
       if (`${after.ino}:${after.size}:${after.mtimeMs}` !== raw.stamp) throw new Error('history_changed');
-      const name = [...entries.values()].reverse().find(e => e.type === 'session_info' && typeof e.name === 'string')?.name;
-      const session: NativeSession = { id, cwd, title: name, createdAt: historyTime(header.timestamp), updatedAt: historyTime(raw.mtime) };
+      const name = [...entries.values()].reverse().find(e => e.value.type === 'session_info' && typeof e.value.name === 'string')?.value.name;
+      const session: NativeSession = { id, cwd, title: typeof name === 'string' ? name : undefined, createdAt: historyTime(header.timestamp), updatedAt: historyTime(raw.mtime) };
       return historySnapshot(session, messages);
     }
     throw new Error('history_missing');

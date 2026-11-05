@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { wireObject, wireText } from '../native-wire.js';
 import type { ApprovalMode, AgentEvent } from '../../domain/types.js';
 
 type ModeControl = { resolve: () => void; reject: (error: Error) => void; timer: NodeJS.Timeout; reportedMode?: ApprovalMode };
@@ -29,12 +30,13 @@ export class ClaudeControlChannel {
       this.write({ type: 'control_request', request_id: id, request: { subtype: 'set_permission_mode', mode: nativeModes[mode] } });
     });
   }
-  consume(value: Record<string, any>): boolean {
+  consume(value: Record<string, unknown>): boolean {
     if (value.type === 'control_response') {
-      const response = value.response;
-      const control = this.controls.get(response?.request_id);
+      const response = wireObject(value.response);
+      const id = wireText(response.request_id);
+      const control = this.controls.get(id);
       if (control) {
-        clearTimeout(control.timer); this.controls.delete(response.request_id);
+        clearTimeout(control.timer); this.controls.delete(id);
         if (response.subtype === 'success') control.resolve();
         else control.reject(new Error('approval_mode_rejected'));
       }

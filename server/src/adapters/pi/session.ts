@@ -1,12 +1,30 @@
 import { randomUUID } from 'node:crypto';
+import { optionalWireText, wireList, wireObject, wireText } from '../native-wire.js';
 import { RpcProcess } from '../rpc-process.js';
 import { piTools, piToolInput } from './tools.js';
 import type { AgentEvent } from '../../domain/types.js';
 
 export const piIsolation = ['--mode', 'rpc', '--offline', '--no-extensions', '--no-mcp', '--no-approve'];
 export const piEnv = () => ({ ...process.env, PI_OFFLINE: '1', PI_TELEMETRY: '0' });
-export const piModel = (model: any): string | undefined =>
-  typeof model?.provider === 'string' && typeof model?.id === 'string' ? `${model.provider}/${model.id}` : undefined;
+export function readPiModel(value: unknown) {
+  if (value == null) return undefined;
+  const model = wireObject(value);
+  const provider = wireText(model.provider);
+  const id = wireText(model.id);
+  return { provider, id, name: optionalWireText(model.name) ?? id, value: provider + '/' + id };
+}
+
+interface PiInteraction {
+  id: string;
+  method: string;
+  title: unknown;
+  message: unknown;
+}
+
+function piTextBlocks(value: unknown, separator = '') {
+  return wireList(value ?? []).map(block => wireObject(block))
+    .filter(block => block.type === 'text').map(block => wireText(block.text)).join(separator);
+}
 
 /** A single in-flight prompt. Native thinking/account/error payloads never leave this boundary. */
 export class PiSession {
@@ -16,7 +34,7 @@ export class PiSession {
     resolve(): void; reject(error: Error): void; emit(event: AgentEvent): void;
     messageId: string; lastStop?: string; sawAssistant: boolean;
   };
-  interaction: (message: any) => void = message => {
+  interaction: (message: PiInteraction) => void = message => {
     this.rpc.send({ type: 'extension_ui_response', id: message.id, cancelled: true });
     this.fail(new Error('agent_interaction_unsupported'));
   };
@@ -35,36 +53,49 @@ export class PiSession {
     const active = this.active; this.active = undefined;
     active?.reject(error); this.rpc.close();
   }
-  private event(message: any) {
+  private event(message: Record<string, unknown>) {
     if (message.type === 'extension_ui_request') {
-      if (message.method === 'setStatus' && message.statusKey === 'xon-permission-gate' && message.statusText === this.token) this.gateReady = true;
-      else if (!['notify', 'setStatus', 'setWidget', 'setTitle', 'set_editor_text'].includes(message.method)) this.interaction(message);
+      const method = wireText(message.method);
+      if (method === 'setStatus' && this.token && message.statusKey === 'xon-permission-gate' && message.statusText === this.token) this.gateReady = true;
+      else if (!['notify', 'setStatus', 'setWidget', 'setTitle', 'set_editor_text'].includes(method)) {
+        this.interaction({ id: wireText(message.id), method, title: message.title, message: message.message });
+      }
       return;
     }
     if (message.type === 'extension_error') { this.fail(new Error('agent_protocol_failed')); return; }
     const active = this.active;
     if (!active) return;
-    if (message.type === 'message_start' && message.message?.role === 'assistant') {
-      active.messageId = randomUUID();
-      active.lastStop = undefined;
-      active.sawAssistant = false;
+    if (message.type === 'message_start' || message.type === 'message_end') {
+      const value = wireObject(message.message);
+      if (value.role !== 'assistant') return;
+      if (message.type === 'message_start') {
+        active.messageId = randomUUID();
+        active.lastStop = undefined;
+        active.sawAssistant = false;
+      } else {
+        active.sawAssistant = true;
+        active.lastStop = optionalWireText(value.stopReason);
+        const text = piTextBlocks(value.content);
+        if (text) active.emit({ type: 'message.completed', payload: { messageId: active.messageId, text } });
+      }
     }
     if (message.type === 'message_update') {
-      const delta = message.assistantMessageEvent;
-      if (delta?.type === 'text_delta' && typeof delta.delta === 'string') active.emit({ type: 'message.delta', payload: { messageId: active.messageId, text: delta.delta } });
+      const delta = wireObject(message.assistantMessageEvent ?? {});
+      if (delta.type === 'text_delta') active.emit({ type: 'message.delta', payload: { messageId: active.messageId, text: wireText(delta.delta) } });
     }
-    if (message.type === 'message_end' && message.message?.role === 'assistant') {
-      const m = message.message;
-      active.sawAssistant = true; active.lastStop = m.stopReason;
-      const text = (m.content ?? []).filter((block: any) => block.type === 'text' && typeof block.text === 'string').map((block: any) => block.text).join('');
-      if (text) active.emit({ type: 'message.completed', payload: { messageId: active.messageId, text } });
+    if (message.type === 'tool_execution_start') {
+      const toolName = wireText(message.toolName);
+      active.emit({ type: 'tool.started', payload: {
+        toolUseId: wireText(message.toolCallId), toolName: piTools[toolName] ?? toolName,
+        input: piToolInput(wireObject(message.args ?? {})),
+      } });
     }
-    if (message.type === 'tool_execution_start') active.emit({ type: 'tool.started', payload: {
-      toolUseId: message.toolCallId, toolName: piTools[message.toolName] ?? message.toolName, input: piToolInput(message.args ?? {}),
-    } });
-    if (message.type === 'tool_execution_end') active.emit({ type: 'tool.completed', payload: {
-      toolUseId: message.toolCallId, content: (message.result?.content ?? []).filter((b: any) => b.type === 'text').map((b: any) => b.text).join('\n'), isError: message.isError === true,
-    } });
+    if (message.type === 'tool_execution_end') {
+      const result = wireObject(message.result ?? {});
+      active.emit({ type: 'tool.completed', payload: {
+        toolUseId: wireText(message.toolCallId), content: piTextBlocks(result.content, '\n'), isError: message.isError === true,
+      } });
+    }
     // message_end, turn_end and agent_end can all precede retries/compaction.
     if (message.type === 'agent_settled') {
       this.active = undefined;
@@ -81,7 +112,7 @@ export class PiSession {
     this.active = active;
     try {
       const response = await this.rpc.request('prompt', { message });
-      if (response?.disposition !== 'started') throw new Error('agent_request_failed');
+      if (wireObject(response).disposition !== 'started') throw new Error('agent_request_failed');
       await done;
     } catch (error) { if (this.active === active) this.active = undefined; throw error; }
   }
