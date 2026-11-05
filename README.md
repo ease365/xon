@@ -73,18 +73,23 @@ npm run verify:history-local -- pi /absolute/path/to/pi
 
 ### 发布包安装
 
+仓库目前为私有，首个服务端 Release 尚未发布。现在可用有仓库读取权限的 GitHub 账号获取代码，按[源码方式](#源码开发与运行)运行服务。
+
 第一版目标为 Debian 12 / Ubuntu 22.04 及以上的 Linux x64（glibc）。发布包自带 Node.js 22.22.3、编译后的服务和生产依赖，安装机器无需 Git、npm 或系统 Node；需要 curl、tar/gzip、coreutils 和 openssl。所用 Agent CLI 仍需自行安装并登录。
 
-GitHub 仓库确定并发布首个 Release 后，将下面的 `OWNER/REPO` 替换为实际仓库地址：
+仓库转为公开且 [GitHub Releases](https://github.com/ease365/xon/releases) 提供正式发布的服务端安装包后，可直接下载并运行安装器。
 
 ```sh
-curl -fsSL https://github.com/OWNER/REPO/releases/latest/download/install.sh | sh
+curl -fsSLo install-xon.sh https://github.com/ease365/xon/releases/latest/download/install.sh && sh install-xon.sh
+```
+
+安装器校验 SHA-256 和实际运行能力后才切换版本；缺少校验文件、校验失败或运行时不兼容均保留原安装。默认命令为 `~/.local/bin/xon`，版本放在 `~/.local/share/xon/releases/`，`current` 指向已安装版本。安装器会为 bash/zsh/fish 保存命令路径；当前终端尚未包含命令目录时，按输出执行 `export PATH=…`，或直接调用命令的绝对路径。配置、证书、配对和聊天数据保存在原用户目录，安装不初始化或重置它们。
+
+```sh
 xon setup               # 检测 CLI，配置电脑地址、证书和可选语音
 xon start               # 后台启动；重复执行保持现有进程
 xon pair                # 手机扫码配对，再选择 Agent 和项目
 ```
-
-安装器校验 SHA-256 和实际运行能力后才切换版本；缺少校验文件、校验失败或运行时不兼容均保留原安装。默认命令为 `~/.local/bin/xon`，版本放在 `~/.local/share/xon/releases/`，`current` 指向已安装版本。安装器会为 bash/zsh/fish 保存命令路径；当前终端尚未包含命令目录时，按输出执行 `export PATH=…`，或直接调用命令的绝对路径。配置、证书、配对和聊天数据保存在原用户目录，安装不初始化或重置它们。
 
 首次设置默认保留所有已找到的 CLI，Agent 和项目由手机管理；非交互初始化可用 `xon setup --host 192.168.1.10 --port 8765 --no-voice`。已有配置再次 setup 会保留地址、证书、项目和现有环境文件。后台所需的终端环境首次保存到私有 `runtime.env`，之后可显式运行 `xon env` 更新；不输出变量值。可选语音会引导填写火山语音配置并准备本地 LiveKit，不启动服务或改动 Agent 登录配置。
 
@@ -105,13 +110,21 @@ xon autostart disable   # 取消 Xon 自启动，当前进程继续运行
 
 升级程序后，首次显式重启才加载新版并升级数据库；生成配对码不会提前迁移旧数据库。数据库版本比安装包更新时，拒绝安装此旧版本。
 
-下载时可用 `XON_VERSION=0.1.0` 固定版本；`XON_INSTALL_DIR` 和 `XON_BIN_DIR` 调整程序及命令目录，`XON_NO_MODIFY_PATH=1` 禁止修改 shell 路径配置。直接运行源码版 `install.sh` 时必须提供 `XON_REPO=OWNER/REPO`；Release 中的安装器自动包含实际仓库地址。
+下载时可用 `XON_VERSION=0.1.0` 固定版本；`XON_INSTALL_DIR` 和 `XON_BIN_DIR` 调整程序及命令目录，`XON_NO_MODIFY_PATH=1` 禁止修改 shell 路径配置。直接运行源码版 `install.sh` 时需提供 `XON_REPO=ease365/xon`；Release 中的安装器自动包含实际仓库地址。
 
 ### 源码开发与运行
 
-先在电脑登录所用的 Agent CLI，然后从仓库根目录构建并初始化一次配置：
+在电脑上准备 Node.js 22.16 或更新版本，并登录所用的 Agent CLI。首次获取源码时，用有仓库读取权限的 Git 凭据克隆仓库。
 
 ```sh
+git clone https://github.com/ease365/xon.git
+cd xon
+```
+
+在仓库根目录安装依赖、构建并初始化一次配置。
+
+```sh
+ONNXRUNTIME_NODE_INSTALL=skip npm ci
 ./scripts/build.sh
 node server/dist/src/main.js init
 ```
@@ -181,10 +194,10 @@ node scripts/setup-livekit.mjs LAN_IP
 在 Linux x64、已完成 `npm ci` 的源码目录运行：
 
 ```sh
-npm run build:release -- --version 0.1.0 --repository OWNER/REPO
+npm run build:release -- --version 0.1.0 --repository ease365/xon
 node scripts/verify-install-local.mjs artifacts/releases/0.1.0
 ```
 
 构建器下载并校验固定 Node 官方运行时，用锁文件安装生产依赖，执行原生运行能力检查，输出安装包、SHA-256 文件和填入仓库地址的 `install.sh`。产物只含运行所需文件，不打包 `local/`、配置、数据库、环境文件或手机工程。隔离安装验证使用临时配置/端口、仅支持版本与登录状态的假 CLI 和本机下载镜像，不发模型请求，不修改真实用户服务或自启动。
 
-[server-release.yml](.github/workflows/server-release.yml) 支持手动填写版本构建 Actions 产物；推送 `server-v0.1.0` 这样的标签时，构建、回归和实际安装验证通过后创建 **Release 草稿**。检查草稿后手动发布，才会成为公开下载。仓库地址由 GitHub 自动传入，无需在源码中写死个人账号。本仓库尚未确定 GitHub 地址，因此没有现成的公开下载安装链接；仓库和首个 Release 发布后，上述一行安装命令才可供其他人使用。
+[server-release.yml](.github/workflows/server-release.yml) 支持手动填写版本构建 Actions 产物；推送 `server-v0.1.0` 这样的标签时，构建、回归和实际安装验证通过后创建 **Release 草稿**。检查草稿后手动发布。私有期间，发布后的资产仍只对有仓库读取权限的账号可见，安装器的匿名下载需要等仓库公开。自动构建使用 GitHub 传入的仓库地址。
