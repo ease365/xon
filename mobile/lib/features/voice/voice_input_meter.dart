@@ -22,6 +22,8 @@ class VoiceInputFrame {
 /// Separate notifier: meter frames must not notify the chat controller.
 class VoiceInputMeter extends ValueNotifier<VoiceInputFrame> {
   VoiceInputMeter() : super(VoiceInputFrame.quiet);
+  // Display only. The server still decides when a voice turn starts or ends.
+  static const _noiseFloor = .08;
   VoiceLevelSource? _source, _active;
   bool _enabled = false, _dead = false, _failed = false;
   int _generation = 0, _activeGeneration = -1, _age = 0;
@@ -93,8 +95,10 @@ class VoiceInputMeter extends ValueNotifier<VoiceInputFrame> {
         _age = 0;
         _target = List.generate(7, (i) {
           final sample = i < bands.length ? bands[i] : 0.0;
-          if (!sample.isFinite || sample <= .025) return 0.0;
-          return math.sqrt(((sample - .025) / .975).clamp(0.0, 1.0));
+          if (!sample.isFinite || sample <= _noiseFloor) return 0.0;
+          return math.sqrt(
+            ((sample - _noiseFloor) / (1 - _noiseFloor)).clamp(0.0, 1.0),
+          );
         });
       }, fail);
       if (!current()) {

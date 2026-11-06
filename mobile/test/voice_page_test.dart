@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:xon/data.dart';
 import 'package:xon/main.dart';
 import 'package:xon/features/voice/presentation/voice_page.dart';
 import 'package:xon/features/voice/presentation/voice_transcript_view.dart';
@@ -11,6 +12,15 @@ import 'package:xon/features/chat/presentation/user_message_bubble.dart';
 
 import 'support/voice_page.dart';
 import 'support/voice_conversation.dart' show flush;
+
+class _SlowVoiceSubmitApi extends VoicePageApi {
+  final submit = Completer<void>();
+  @override
+  Future<Json> request(String method, String path, [Json? body]) async {
+    if (method == 'POST' && path.endsWith('/runs')) await submit.future;
+    return super.request(method, path, body);
+  }
+}
 
 void main() {
   testWidgets(
@@ -71,6 +81,64 @@ void main() {
       expect(find.byType(TextField), findsOneWidget);
     },
   );
+
+  testWidgets('voice stays fullscreen from sending through resync and reply', (
+    tester,
+  ) async {
+    final api = _SlowVoiceSubmitApi(), room = VoicePageRoom();
+    final c = voicePageChat(api, room);
+    addTearDown(c.dispose);
+    await tester.runAsync(c.restore);
+    await tester.pumpWidget(XonApp(controller: c));
+    await tester.runAsync(c.startVoiceConversation);
+    await tester.pumpAndSettle();
+    final page = find.byKey(const ValueKey('voice-fullscreen'));
+    final pageElement = tester.element(page);
+    final avatar = find.byType(VoiceAvatar);
+    final idleCenter = tester.getCenter(avatar);
+    void expectVoicePage() {
+      expect(tester.element(page), same(pageElement));
+      expect(find.byKey(const ValueKey('conversation-heading')), findsNothing);
+      expect(find.text('待发送补充'), findsNothing);
+      expect(tester.getCenter(avatar).dy, closeTo(idleCenter.dy, 1));
+      expect(room.starts, 1);
+    }
+
+    await tester.runAsync(() async {
+      room.recordings.single.complete('请检查这段代码');
+      await flush();
+    });
+    await tester.pump();
+    expect(c.sending, true);
+    expect(c.draft, '请检查这段代码');
+    expectVoicePage();
+
+    await tester.runAsync(() async {
+      api.submit.complete();
+      await flush();
+    });
+    await tester.pump();
+    expect(c.activeRun?['id'], 'r1');
+    expectVoicePage();
+
+    api.seq++;
+    api.event('message.completed', {'messageId': 'm1', 'text': '已经检查。'});
+    await tester.runAsync(flush);
+    await tester.pump();
+    expect(c.messages.any((m) => m['text'] == '已经检查。'), true);
+    expectVoicePage();
+
+    api.event('run.completed');
+    await tester.runAsync(flush);
+    room.state = 'playing';
+    room.changed();
+    await tester.pump();
+    expect(find.text('Xon 正在讲解'), findsOneWidget);
+    expectVoicePage();
+    await tester.runAsync(c.endVoiceConversation);
+    await tester.pumpAndSettle();
+    expect(page, findsNothing);
+  });
 
   testWidgets(
     'failed connection stays fullscreen with retry and rejects a late cancelled startup',

@@ -98,7 +98,7 @@ class VoiceInputWaveform extends StatelessWidget {
                   style: TextStyle(color: muted, fontSize: 12),
                 )
               : CustomPaint(
-                  size: const Size(112, 32),
+                  size: const Size(132, 32),
                   painter: VoiceWaveformPainter(frame.bands),
                 ),
         ),
@@ -112,22 +112,41 @@ class VoiceWaveformPainter extends CustomPainter {
   VoiceWaveformPainter(this.bands);
   @override
   void paint(Canvas canvas, Size size) {
-    for (var i = 0; i < 7; i++) {
-      final level = bands[i];
-      final height = 4 + level * 24;
-      final x = size.width / 2 + (i - 3) * 12;
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromCenter(
-            center: Offset(x, size.height / 2),
-            width: 6,
-            height: height,
-          ),
-          const Radius.circular(3),
-        ),
-        Paint()..color = level > 0 ? accent : muted.withValues(alpha: .35),
-      );
-    }
+    final level = bands.fold(0.0, math.max);
+    final middle = size.height / 2;
+    final amplitude = middle * .88 * level;
+    final width = size.width;
+    final path = Path()
+      ..moveTo(1, middle)
+      ..lineTo(width * .18, middle)
+      ..quadraticBezierTo(
+        width * .23,
+        middle - amplitude * .32,
+        width * .28,
+        middle,
+      )
+      ..lineTo(width * .38, middle)
+      ..lineTo(width * .43, middle + amplitude * .24)
+      ..lineTo(width * .49, middle - amplitude)
+      ..lineTo(width * .55, middle + amplitude * .66)
+      ..lineTo(width * .62, middle)
+      ..lineTo(width * .69, middle)
+      ..quadraticBezierTo(
+        width * .75,
+        middle - amplitude * .47,
+        width * .81,
+        middle,
+      )
+      ..lineTo(width - 1, middle);
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = level == 0 ? muted : ink
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
   }
 
   @override

@@ -208,6 +208,10 @@ class LiveKitSpeech extends SpeechController {
       case 'speech.empty':
         final waiter = _utterance;
         if (waiter != null) _armNoInput(waiter);
+        if (transcript.isNotEmpty) {
+          transcript = '';
+          _notify();
+        }
       case 'speech.start':
         _noInput?.cancel();
       case 'partial':

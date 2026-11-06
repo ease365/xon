@@ -14,7 +14,7 @@ void main() {
       await meter.attach(source);
       expect(source.starts, 0);
       await meter.setEnabled(true);
-      source.emit(List.filled(7, .01));
+      source.emit([.01, .04, .07, .05, .01, .03, .06]);
       await tester.pump(const Duration(milliseconds: 100));
       expect(meter.value.bands.every((v) => v == 0), true);
       source.emit([.2, .3, .5, .8, .5, .3, .2]);

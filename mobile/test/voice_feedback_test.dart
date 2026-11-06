@@ -68,6 +68,7 @@ void main() {
         find.byKey(const ValueKey('voice-input-waveform')),
         findsOneWidget,
       );
+      expect(find.text('可以说话了'), findsOneWidget);
       final closes = room.closes, starts = room.starts;
       var rebuildNotifications = 0;
       chat.addListener(() => rebuildNotifications++);
@@ -78,6 +79,15 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(room.inputMeter.value.bands[0], greaterThan(0));
       expect(rebuildNotifications, 0);
+      expect(find.text('可以说话了'), findsOneWidget);
+      room.transcript = '你好';
+      room.changed();
+      await tester.pump();
+      expect(find.text('正在识别…'), findsOneWidget);
+      room.transcript = '';
+      room.changed();
+      await tester.pump();
+      expect(find.text('可以说话了'), findsOneWidget);
       room.levels.fail();
       await tester.pump();
       expect(find.text('音量反馈暂不可用'), findsOneWidget);

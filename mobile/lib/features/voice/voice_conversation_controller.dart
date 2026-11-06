@@ -112,7 +112,7 @@ class VoiceConversationController {
   String? _duringSendConversation;
   SpeechController get speech => dialogueActive ? livekit : voice;
   bool queuedVoice = false;
-  bool get queued => dialogueActive && context.hasDraft;
+  bool get queued => dialogueActive && queuedVoice && context.hasDraft;
   void userEditedDraft() {
     if (queuedVoice) {
       queuedVoice = false;
@@ -503,8 +503,8 @@ class VoiceConversationController {
           await endVoiceConversation('语音对话已暂停，点击可继续。');
           return;
         }
-        setVoiceDraft(text);
         _dialogueState('waiting');
+        setVoiceDraft(text);
         final sent = await sendVoiceDraft();
         if (!_dialogueValid(generation)) return;
         if (!sent) {

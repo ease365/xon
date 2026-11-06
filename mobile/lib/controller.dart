@@ -1320,6 +1320,7 @@ class ChatController extends ChangeNotifier {
         .where((i) => i['status'] == 'pending')
         .toList();
     tools = decoded.toolEvents;
+    final previousRun = runs.lastOrNull;
     runs = decoded.runs.map((run) => run.toJson()).toList();
     activeRun = runs
         .where((r) => activeStatuses.contains(r['status']))
@@ -1329,7 +1330,9 @@ class ChatController extends ChangeNotifier {
             runs.last['status'] == 'interrupted')) {
       error =
           '上一次任务${runs.last['status'] == 'failed' ? '失败' : '中断'}，可以检查已有结果后继续对话。';
-      if (dialogueActive) {
+      if (dialogueActive &&
+          (previousRun?['id'] != runs.last['id'] ||
+              previousRun?['status'] != runs.last['status'])) {
         voiceConversation.taskFailure = {
           'runId': runs.last['id'],
           'text': '电脑任务未正常完成，屏幕上的文字可能不完整。请查看提示后重试。',
@@ -1358,7 +1361,7 @@ class ChatController extends ChangeNotifier {
         _notify();
         return;
       case SyncEventAction.resync:
-        unawaited(select(conversationId!));
+        unawaited(select(conversationId!, preserveDialogue: dialogueActive));
         return;
       case SyncEventAction.ignore:
         return;

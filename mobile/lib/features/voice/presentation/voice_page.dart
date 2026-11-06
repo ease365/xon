@@ -55,7 +55,7 @@ String voiceStatus(ChatController c) {
   if (c.queuedVoiceDraft) return '补充已记下，等当前任务完成后发送';
   if (c.activeRun != null) return '正在处理，你也可以继续补充';
   if (c.dialoguePhase == 'waiting') return '正在等待回复…';
-  return '正在听，请直接说话';
+  return c.dialogueSpeech.transcript.trim().isEmpty ? '可以说话了' : '正在识别…';
 }
 
 /// Offstage keeps transcript position alive; neither view owns the room.
@@ -240,7 +240,10 @@ class VoicePage extends StatelessWidget {
                                     child: const Text('重试连接'),
                                   ),
                                 ),
-                              VoiceLivePanels(controller: c),
+                              VoiceLivePanels(
+                                controller: c,
+                                reserveStopSpace: true,
+                              ),
                               const SizedBox(height: 20),
                             ],
                           ),
@@ -444,10 +447,12 @@ class VoiceMiniBar extends StatelessWidget {
 class VoiceLivePanels extends StatelessWidget {
   final ChatController controller;
   final bool interactions;
+  final bool reserveStopSpace;
   const VoiceLivePanels({
     super.key,
     required this.controller,
     this.interactions = true,
+    this.reserveStopSpace = false,
   });
   Future<void> edit(BuildContext context) async {
     final c = controller,
@@ -513,12 +518,18 @@ class VoiceLivePanels extends StatelessWidget {
               identity: c.identity,
             ),
           ),
-        if (c.activeRun != null)
-          TextButton(
-            onPressed: c.online ? c.stop : null,
-            child: const Text(
-              '停止电脑任务',
-              style: TextStyle(color: muted, fontSize: 12),
+        if (c.activeRun != null || reserveStopSpace)
+          Visibility(
+            visible: c.activeRun != null,
+            maintainState: true,
+            maintainAnimation: true,
+            maintainSize: true,
+            child: TextButton(
+              onPressed: c.online && c.activeRun != null ? c.stop : null,
+              child: const Text(
+                '停止电脑任务',
+                style: TextStyle(color: muted, fontSize: 12),
+              ),
             ),
           ),
       ],
