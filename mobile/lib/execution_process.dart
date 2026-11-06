@@ -8,8 +8,9 @@ import 'answer_markdown.dart';
 import 'controller.dart';
 import 'data.dart';
 import 'execution_timeline.dart';
+import 'features/chat/presentation/chat_palette.dart' show muted;
 
-const _muted = Color(0xff77777d), _accent = Color(0xff147d64);
+const _accent = Color(0xff147d64);
 
 // Style a short plain-text caption before a list without rewriting the source.
 // Fenced and indented code must remain untouched, including while streaming.
@@ -148,7 +149,7 @@ class ExecutionProcessButton extends StatelessWidget {
                   const Icon(
                     Icons.account_tree_outlined,
                     size: 17,
-                    color: _muted,
+                    color: muted,
                   ),
                   const SizedBox(width: 8),
                   Expanded(
@@ -159,11 +160,11 @@ class ExecutionProcessButton extends StatelessWidget {
                       children: [
                         const Text(
                           '执行过程',
-                          style: TextStyle(fontSize: 13, color: _muted),
+                          style: TextStyle(fontSize: 13, color: muted),
                         ),
                         Text(
                           summary,
-                          style: const TextStyle(fontSize: 11, color: _muted),
+                          style: const TextStyle(fontSize: 11, color: muted),
                         ),
                       ],
                     ),
@@ -172,7 +173,7 @@ class ExecutionProcessButton extends StatelessWidget {
                   const Icon(
                     Icons.expand_more_rounded,
                     size: 18,
-                    color: _muted,
+                    color: muted,
                   ),
                 ],
               ),
@@ -268,7 +269,7 @@ class _ExecutionProcessSheetState extends State<ExecutionProcessSheet> {
                           ),
                           Text(
                             '${_status(c, widget.runId, steps)} · ${steps.length} 步 · 按发生顺序',
-                            style: const TextStyle(fontSize: 11, color: _muted),
+                            style: const TextStyle(fontSize: 11, color: muted),
                           ),
                         ],
                       ),
@@ -321,7 +322,7 @@ class _ExecutionProcessSheetState extends State<ExecutionProcessSheet> {
                                     notice,
                                     style: const TextStyle(
                                       fontSize: 12,
-                                      color: _muted,
+                                      color: muted,
                                     ),
                                   ),
                                 )
@@ -414,7 +415,7 @@ class _ProcessStep extends StatelessWidget {
               '$status$time${preview.isEmpty ? '' : '\n$preview'}',
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 11, color: _muted),
+              style: const TextStyle(fontSize: 11, color: muted),
             ),
             children: [
               if (kind == 'thinking' || kind == 'reply')
@@ -430,7 +431,7 @@ class _ProcessStep extends StatelessWidget {
                   },
                   imageBuilder: (_, title, alt) => Text(
                     alt ?? title ?? '图片',
-                    style: const TextStyle(color: _muted),
+                    style: const TextStyle(color: muted),
                   ),
                   styleSheet: MarkdownStyleSheet(
                     p: const TextStyle(fontSize: 14, height: 1.7),

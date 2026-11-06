@@ -91,14 +91,15 @@ void main() {
       final text = find.descendant(of: box, matching: find.byType(TextField));
       final emptyHeight = tester.getSize(box).height;
       expect(emptyHeight, lessThanOrEqualTo(92));
-      expect(
-        tester.getSize(find.byTooltip('语音输入')).width,
-        greaterThanOrEqualTo(44),
-      );
-      expect(
-        tester.getSize(find.byTooltip('语音输入')).height,
-        greaterThanOrEqualTo(44),
-      );
+      for (final control in [
+        find.byTooltip('添加附件'),
+        find.byKey(const ValueKey('composer-approval')),
+        find.byTooltip('语音输入'),
+        find.byTooltip('语音对话'),
+      ]) {
+        expect(tester.getSize(control).width, greaterThanOrEqualTo(48));
+        expect(tester.getSize(control).height, greaterThanOrEqualTo(48));
+      }
       expect(
         tester.getBottomLeft(text).dy,
         lessThanOrEqualTo(tester.getTopLeft(actions).dy),

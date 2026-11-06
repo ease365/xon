@@ -4,8 +4,9 @@ import 'package:flutter/material.dart';
 
 import 'controller.dart';
 import 'features/chat/presentation/agent_logo.dart';
+import 'features/chat/presentation/chat_palette.dart' show dangerText, muted;
 
-const _muted = Color(0xff77777d), _soft = Color(0xfff3f3f5);
+const _soft = Color(0xfff3f3f5);
 
 enum ConnectionAction { reconnect, diagnostics, pair, forget, agent }
 
@@ -81,7 +82,7 @@ class ComputerConnectionSheet extends StatelessWidget {
                                 fontSize: 13,
                                 color: c.online
                                     ? const Color(0xff147d64)
-                                    : _muted,
+                                    : muted,
                               ),
                             ),
                             if (c.identity != null) ...[
@@ -91,7 +92,7 @@ class ComputerConnectionSheet extends StatelessWidget {
                                 style: const TextStyle(
                                   fontSize: 12,
                                   height: 1.5,
-                                  color: _muted,
+                                  color: muted,
                                 ),
                               ),
                             ],
@@ -170,13 +171,13 @@ class ComputerConnectionSheet extends StatelessWidget {
       label,
       style: TextStyle(
         fontSize: 14,
-        color: destructive ? destructiveColor : null,
+        color: destructive ? dangerText : null,
       ),
     ),
     subtitle: subtitle == null
         ? null
-        : Text(subtitle, style: const TextStyle(fontSize: 11, color: _muted)),
-    trailing: const Icon(Icons.chevron_right_rounded, size: 18, color: _muted),
+        : Text(subtitle, style: const TextStyle(fontSize: 11, color: muted)),
+    trailing: const Icon(Icons.chevron_right_rounded, size: 18, color: muted),
     onTap: enabled ? () => Navigator.pop(context, action) : null,
   );
 }
@@ -188,10 +189,7 @@ class AppSettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: const Text(
-        '设置',
-        style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
-      ),
+      title: const Text('设置'),
     ),
     body: SafeArea(
       child: ListenableBuilder(
@@ -214,7 +212,7 @@ class AppSettingsScreen extends StatelessWidget {
                 title: const Text('自动播报新回复和问题', style: TextStyle(fontSize: 14)),
                 subtitle: const Text(
                   '手动开启后生效',
-                  style: TextStyle(fontSize: 12, color: _muted),
+                  style: TextStyle(fontSize: 12, color: muted),
                 ),
                 value: controller.autoRead,
                 onChanged: controller.voiceConfigured
@@ -231,7 +229,7 @@ class AppSettingsScreen extends StatelessWidget {
                   style: const TextStyle(
                     fontSize: 12,
                     height: 1.6,
-                    color: _muted,
+                    color: muted,
                   ),
                 ),
               ),
@@ -243,7 +241,7 @@ class AppSettingsScreen extends StatelessWidget {
                 title: const Text('Xon 版本', style: TextStyle(fontSize: 14)),
                 trailing: Text(
                   controller.diagnostics.appVersion ?? '版本未知',
-                  style: const TextStyle(fontSize: 13, color: _muted),
+                  style: const TextStyle(fontSize: 13, color: muted),
                 ),
               ),
             ]),
@@ -260,7 +258,7 @@ class AppSettingsScreen extends StatelessWidget {
       style: const TextStyle(
         fontSize: 13,
         fontWeight: FontWeight.w600,
-        color: _muted,
+        color: muted,
       ),
     ),
   );

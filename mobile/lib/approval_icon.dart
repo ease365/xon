@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'features/chat/presentation/chat_palette.dart' show muted;
 
 class ApprovalModeIcon extends StatelessWidget {
   final String mode;
@@ -11,7 +12,7 @@ class ApprovalModeIcon extends StatelessWidget {
       : CustomPaint(
           size: Size.square(size),
           painter: _ShieldPainter(
-            IconTheme.of(context).color ?? const Color(0xff77777d),
+            IconTheme.of(context).color ?? muted,
             mode == 'assist',
           ),
         );

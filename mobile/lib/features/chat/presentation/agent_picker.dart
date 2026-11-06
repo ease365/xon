@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../controller.dart';
 import '../../../data.dart';
 import 'agent_logo.dart';
+import 'chat_palette.dart' show dangerText, muted;
 
 class AgentPicker extends StatefulWidget {
   final ChatController controller;
@@ -62,7 +63,7 @@ class _AgentPickerState extends State<AgentPicker> {
                   : c.connecting
                   ? '正在连接 ${c.computerLabel}，连接后即可选择 Agent。'
                   : '${c.connectionLabel}，请恢复与电脑的连接后再选择 Agent。',
-              style: const TextStyle(color: Color(0xff77777d), height: 1.5),
+              style: const TextStyle(color: muted, height: 1.5),
             ),
             const SizedBox(height: 20),
             for (final agent in c.agents)
@@ -99,7 +100,7 @@ class _AgentPickerState extends State<AgentPicker> {
                 ),
               ),
             if (error != null)
-              Text(error!, style: const TextStyle(color: Color(0xffff3b30))),
+              Text(error!, style: const TextStyle(color: dangerText)),
           ],
         ),
       );

@@ -177,12 +177,12 @@ class _ChatComposerState extends State<ChatComposer> {
       ? IconButton(
           key: const ValueKey('composer-approval'),
           style: IconButton.styleFrom(
-            fixedSize: const Size.square(44),
+            fixedSize: const Size.square(48),
             foregroundColor: muted,
             padding: EdgeInsets.zero,
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
-          constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+          constraints: const BoxConstraints.tightFor(width: 48, height: 48),
           tooltip: '当前对话权限：${approvalModeLabel(c.approvalMode)}',
           onPressed:
               !c.sending &&
@@ -412,7 +412,7 @@ class _ChatComposerState extends State<ChatComposer> {
                 style: const TextStyle(fontSize: 15, height: 1.5),
                 decoration: const InputDecoration(
                   hintText: '发消息给 Xon',
-                  hintStyle: TextStyle(color: Color(0xff8e8e95)),
+                  hintStyle: TextStyle(color: muted),
                   contentPadding: EdgeInsets.fromLTRB(0, 4, 0, 3),
                   isDense: true,
                 ),
@@ -424,12 +424,12 @@ class _ChatComposerState extends State<ChatComposer> {
                 IconButton(
                   tooltip: attachmentPanelOpen ? '收起附件' : '添加附件',
                   style: IconButton.styleFrom(
-                    fixedSize: const Size.square(44),
+                    fixedSize: const Size.square(48),
                     padding: EdgeInsets.zero,
                   ),
                   constraints: const BoxConstraints.tightFor(
-                    width: 44,
-                    height: 44,
+                    width: 48,
+                    height: 48,
                   ),
                   onPressed:
                       !pickingAttachment &&
@@ -458,13 +458,13 @@ class _ChatComposerState extends State<ChatComposer> {
                       ? '结束录音'
                       : '语音输入',
                   style: IconButton.styleFrom(
-                    fixedSize: const Size.square(44),
+                    fixedSize: const Size.square(48),
                     foregroundColor: muted,
                     disabledForegroundColor: muted.withValues(alpha: .4),
                   ),
                   constraints: const BoxConstraints.tightFor(
-                    width: 44,
-                    height: 44,
+                    width: 48,
+                    height: 48,
                   ),
                   onPressed:
                       c.online &&
@@ -486,8 +486,8 @@ class _ChatComposerState extends State<ChatComposer> {
                 ),
                 const SizedBox(width: 6),
                 SizedBox(
-                  width: 44,
-                  height: 44,
+                  width: 48,
+                  height: 48,
                   child: IconButton.filled(
                     tooltip: waiting
                         ? '停止任务'

@@ -7,7 +7,8 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'controller.dart';
 import 'connection_diagnostics.dart';
 import 'data.dart';
-import 'screens.dart';
+import 'features/chat/presentation/chat_palette.dart';
+import 'screens.dart' show ChatScreen;
 
 Future<String?> readInstalledAppVersion() async {
   try {
@@ -63,11 +64,17 @@ class XonApp extends StatelessWidget {
         seedColor: const Color(0xff202123),
         primary: const Color(0xff202123),
         surface: Colors.white,
+        onSurfaceVariant: muted,
       ),
       appBarTheme: const AppBarTheme(
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
         centerTitle: false,
+        titleTextStyle: TextStyle(
+          color: ink,
+          fontSize: 20,
+          fontWeight: FontWeight.w600,
+        ),
       ),
       inputDecorationTheme: const InputDecorationTheme(
         border: InputBorder.none,

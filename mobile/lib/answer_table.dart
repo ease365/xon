@@ -5,6 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import 'answer_block_toolbar.dart';
+import 'features/chat/presentation/chat_palette.dart' show muted;
+
 // Keep the native table node in the document so inline markup and reference
 // links are resolved by the original Markdown parser, including in nested blocks.
 class AnswerTableSyntax extends md.TableSyntax {
@@ -93,65 +96,49 @@ class _TableCard extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Container(
-          padding: const EdgeInsets.only(left: 14, right: 2),
-          decoration: const BoxDecoration(
-            color: Color(0xffeeeef0),
-            border: Border(bottom: BorderSide(color: Color(0xffdcdcdf))),
-          ),
-          child: Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  '表格',
-                  style: TextStyle(fontSize: 12, color: Color(0xff686870)),
-                ),
-              ),
-              IconButton(
-                tooltip: '复制表格',
-                onPressed: () => onCopy(context, node.source),
-                icon: const Icon(
-                  Icons.copy_outlined,
-                  size: 17,
-                  color: Color(0xff77777d),
-                ),
-              ),
-              IconButton(
-                tooltip: '放大表格',
-                onPressed: () => Navigator.of(context).push<void>(
-                  MaterialPageRoute(
-                    builder: (context) => Scaffold(
-                      appBar: AppBar(
-                        title: const Text('表格'),
-                        actions: [
-                          IconButton(
-                            tooltip: '复制表格',
-                            onPressed: () => onCopy(context, node.source),
-                            icon: const Icon(Icons.copy_outlined, size: 20),
-                          ),
-                        ],
-                      ),
-                      body: SafeArea(
-                        child: SingleChildScrollView(
-                          padding: const EdgeInsets.all(16),
-                          child: _TableContent(
-                            node: node.table,
-                            style: style,
-                            storageId: '$storageId:expanded',
-                          ),
+        AnswerBlockToolbar(
+          label: '表格',
+          actions: [
+            IconButton(
+              tooltip: '放大表格',
+              onPressed: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (context) => Scaffold(
+                    appBar: AppBar(
+                      title: const Text('表格'),
+                      actions: [
+                        IconButton(
+                          tooltip: '复制表格',
+                          onPressed: () => onCopy(context, node.source),
+                          icon: const Icon(Icons.copy_outlined, size: 20),
+                        ),
+                      ],
+                    ),
+                    body: SafeArea(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.all(16),
+                        child: _TableContent(
+                          node: node.table,
+                          style: style,
+                          storageId: '$storageId:expanded',
                         ),
                       ),
                     ),
                   ),
                 ),
-                icon: const Icon(
-                  Icons.open_in_full_rounded,
-                  size: 16,
-                  color: Color(0xff77777d),
-                ),
               ),
-            ],
-          ),
+              icon: const Icon(
+                Icons.open_in_full_rounded,
+                size: 18,
+                color: muted,
+              ),
+            ),
+            IconButton(
+              tooltip: '复制表格',
+              onPressed: () => onCopy(context, node.source),
+              icon: const Icon(Icons.copy_outlined, size: 18, color: muted),
+            ),
+          ],
         ),
         _TableContent(node: node.table, style: style, storageId: storageId),
       ],

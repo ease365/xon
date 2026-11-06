@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import 'data.dart';
+import 'features/chat/presentation/chat_palette.dart' show muted;
 
 class ConversationTitleDialog extends StatefulWidget {
   final String title;
@@ -168,7 +169,7 @@ class _ConversationTitleDialogState extends State<ConversationTitleDialog> {
               style: const TextStyle(
                 fontSize: 12,
                 height: 1.5,
-                color: Color(0xff77777d),
+                color: muted,
               ),
             ),
           ],

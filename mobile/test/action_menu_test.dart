@@ -4,6 +4,7 @@ import 'package:xon/action_menu.dart';
 import 'package:xon/data.dart';
 import 'package:xon/main.dart';
 import 'package:xon/features/chat/presentation/chat_timeline.dart';
+import 'package:xon/features/chat/presentation/chat_palette.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -311,7 +312,13 @@ void main() {
       expect(find.text('删除对话'), findsOneWidget);
       expect(find.text('编辑项目'), findsNothing);
       final deleteText = tester.widget<Text>(find.text('删除对话'));
-      expect(deleteText.style!.color, destructiveColor);
+      expect(deleteText.style!.color, dangerText);
+      final deleteItem = find.widgetWithText(PopupMenuItem<String>, '删除对话');
+      final deleteIcon = find.descendant(
+        of: deleteItem,
+        matching: find.byType(Icon),
+      );
+      expect(tester.widget<Icon>(deleteIcon).color, destructiveColor);
     },
   );
 

@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 
 import 'controller.dart';
 import 'data.dart';
+import 'features/chat/presentation/chat_palette.dart' show muted;
 
-const _muted = Color(0xff77777d), _accent = Color(0xff147d64);
+const _accent = Color(0xff147d64);
 
 int _count(Json background) =>
     background['count'] is int && (background['count'] as int) > 0
@@ -32,20 +33,20 @@ class BackgroundTaskNotice extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
             child: Row(
               children: [
-                const Icon(Icons.terminal_rounded, size: 16, color: _muted),
+                const Icon(Icons.terminal_rounded, size: 16, color: muted),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
                     live
                         ? '有 $count 项后台任务在运行${c.activeRun == null ? '，可继续发送消息' : ''}'
                         : '后台任务状态待确认（上次 $count 项）',
-                    style: const TextStyle(fontSize: 11, color: _muted),
+                    style: const TextStyle(fontSize: 11, color: muted),
                   ),
                 ),
                 const Icon(
                   Icons.chevron_right_rounded,
                   size: 17,
-                  color: _muted,
+                  color: muted,
                 ),
               ],
             ),
@@ -113,7 +114,7 @@ Future<void> showBackgroundTasks(BuildContext context, ChatController c) {
                                   : '当前没有后台任务',
                               style: const TextStyle(
                                 fontSize: 12,
-                                color: _muted,
+                                color: muted,
                               ),
                             ),
                           ],
@@ -139,7 +140,7 @@ Future<void> showBackgroundTasks(BuildContext context, ChatController c) {
                                   : count == 0
                                   ? '当前没有后台任务'
                                   : '暂未收到具体任务名称',
-                              style: const TextStyle(color: _muted),
+                              style: const TextStyle(color: muted),
                             ),
                           ),
                         )
@@ -155,7 +156,7 @@ Future<void> showBackgroundTasks(BuildContext context, ChatController c) {
                                 task['kind'] == 'agent'
                                     ? Icons.smart_toy_outlined
                                     : Icons.terminal_rounded,
-                                color: _muted,
+                                color: muted,
                                 size: 21,
                               ),
                               title: Text(
@@ -171,7 +172,7 @@ Future<void> showBackgroundTasks(BuildContext context, ChatController c) {
                                 live ? '运行中' : '状态待确认',
                                 style: TextStyle(
                                   fontSize: 12,
-                                  color: live ? _accent : _muted,
+                                  color: live ? _accent : muted,
                                 ),
                               ),
                             );
@@ -182,7 +183,7 @@ Future<void> showBackgroundTasks(BuildContext context, ChatController c) {
                   padding: EdgeInsets.fromLTRB(20, 12, 20, 20),
                   child: Text(
                     '后台任务独立运行，不影响继续发送消息。',
-                    style: TextStyle(fontSize: 12, color: _muted),
+                    style: TextStyle(fontSize: 12, color: muted),
                   ),
                 ),
               ],

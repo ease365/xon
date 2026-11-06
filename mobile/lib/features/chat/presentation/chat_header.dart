@@ -15,8 +15,7 @@ import '../../voice/presentation/voice_transcript_view.dart';
 class ChatHeader extends StatefulWidget {
   final ChatController controller;
   final ChatReadingState reading;
-  final Future<void> Function() pair,
-      project,
+  final Future<void> Function() project,
       connectionSettings,
       claudeSessionInfo,
       permissions;
@@ -26,7 +25,6 @@ class ChatHeader extends StatefulWidget {
     super.key,
     required this.controller,
     required this.reading,
-    required this.pair,
     required this.project,
     required this.connectionSettings,
     required this.claudeSessionInfo,
@@ -34,6 +32,9 @@ class ChatHeader extends StatefulWidget {
     required this.renameConversation,
     required this.confirmDeleteConversation,
   });
+  static double toolbarHeightOf(BuildContext context) =>
+      MediaQuery.textScalerOf(context).scale(18) * 1.2 + 56;
+
   @override
   State<ChatHeader> createState() => _ChatHeaderState();
 }
@@ -43,7 +44,6 @@ class _ChatHeaderState extends State<ChatHeader> {
   bool get _showChat => c.identity != null && !c.agentSelectionRequired;
   bool get collapseAllAnswers => widget.reading.collapseAll;
   void toggleAllAnswers() => widget.reading.toggleAll();
-  Future<void> pair() => widget.pair();
   Future<void> project() => widget.project();
   Future<void> connectionSettings() => widget.connectionSettings();
   Future<void> claudeSessionInfo() => widget.claudeSessionInfo();
@@ -74,12 +74,7 @@ class _ChatHeaderState extends State<ChatHeader> {
     builder: (context) => AppBar(
       leadingWidth: 48,
       titleSpacing: 8,
-      toolbarHeight:
-          (MediaQuery.textScalerOf(context).scale(18) * 1.2 +
-                  MediaQuery.textScalerOf(context).scale(11) * 1.2 +
-                  8)
-              .clamp(56.0, double.infinity)
-              .toDouble(),
+      toolbarHeight: ChatHeader.toolbarHeightOf(context),
       title: conversationHeading(_showChat),
       actions: [
         if (_showChat) ...[
@@ -94,6 +89,12 @@ class _ChatHeaderState extends State<ChatHeader> {
       ],
     ),
   );
+  static const _contextStyle = TextStyle(
+    color: muted,
+    fontSize: 11,
+    height: 1.2,
+  );
+
   Widget conversationHeading(bool showChat) {
     final title = !showChat
         ? 'Xon'
@@ -120,90 +121,97 @@ class _ChatHeaderState extends State<ChatHeader> {
           ),
         ),
         const SizedBox(height: 2),
-        Row(
-          key: const ValueKey('conversation-context'),
-          children: [
-            if (showChat)
-              Expanded(
-                flex: 3,
-                child: Tooltip(
-                  message: '选择项目',
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(5),
-                    onTap: c.identity == null ? pair : project,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.folder_outlined,
-                          key: ValueKey('header-project-icon'),
-                          size: 13,
-                          color: muted,
-                        ),
-                        const SizedBox(width: 4),
-                        Flexible(
-                          child: Text(
-                            c.projectName,
-                            key: const ValueKey('header-project'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
+        LayoutBuilder(
+          builder: (context, box) => Row(
+            key: const ValueKey('conversation-context'),
+            children: [
+              if (showChat) ...[
+                Expanded(
+                  child: Tooltip(
+                    message: '选择项目 · ${c.projectName}',
+                    child: InkWell(
+                      key: const ValueKey('header-project-control'),
+                      borderRadius: BorderRadius.circular(5),
+                      onTap: project,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 48),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.folder_outlined,
+                              key: ValueKey('header-project-icon'),
+                              size: 13,
                               color: muted,
-                              fontSize: 11,
-                              height: 1.2,
+                            ),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                c.projectName,
+                                key: const ValueKey('header-project'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: _contextStyle,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: showChat
+                      ? (box.maxWidth - 54).clamp(0.0, box.maxWidth)
+                      : box.maxWidth,
+                ),
+                child: Tooltip(
+                  message: c.online
+                      ? '电脑已连接，点击查看连接设置'
+                      : '${c.identity == null ? connection : c.connectionStatus}，点击查看连接设置',
+                  child: InkWell(
+                    key: const ValueKey('header-connection'),
+                    borderRadius: BorderRadius.circular(5),
+                    onTap: connectionSettings,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minWidth: 48,
+                        minHeight: 48,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 5,
+                            height: 5,
+                            decoration: BoxDecoration(
+                              color: c.online
+                                  ? accent
+                                  : c.connectionFailed
+                                  ? dangerText
+                                  : muted,
+                              shape: BoxShape.circle,
                             ),
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              connection,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: _contextStyle,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            if (showChat) const SizedBox(width: 6),
-            Flexible(
-              flex: 2,
-              child: Tooltip(
-                message: c.online
-                    ? '电脑已连接，点击查看连接设置'
-                    : '${c.identity == null ? connection : c.connectionStatus}，点击查看连接设置',
-                child: InkWell(
-                  key: const ValueKey('header-connection'),
-                  borderRadius: BorderRadius.circular(5),
-                  onTap: connectionSettings,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 5,
-                        height: 5,
-                        decoration: BoxDecoration(
-                          color: c.online
-                              ? accent
-                              : c.connectionFailed
-                              ? const Color(0xffa34232)
-                              : muted,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Flexible(
-                        child: Text(
-                          connection,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: muted,
-                            fontSize: 11,
-                            height: 1.2,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ],
     );

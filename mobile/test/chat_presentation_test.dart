@@ -211,6 +211,15 @@ void main() {
         lessThan(tester.getTopLeft(context).dy),
       );
       expect(tester.getSize(title).width, greaterThan(0));
+      for (final key in ['header-project-control', 'header-connection']) {
+        final hitArea = tester.getSize(find.byKey(ValueKey(key)));
+        expect(hitArea.width, greaterThanOrEqualTo(48));
+        expect(hitArea.height, greaterThanOrEqualTo(48));
+      }
+      expect(
+        find.byTooltip('选择项目 · 很长的项目名称用于验证顶部可用空间'),
+        findsOneWidget,
+      );
       expect(find.byKey(const ValueKey('toggle-all-answers')), findsNothing);
       expect(find.byTooltip('收起全部回答'), findsNothing);
       expect(find.byTooltip('新对话'), findsOneWidget);

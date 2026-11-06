@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'controller.dart';
+import 'features/chat/presentation/chat_palette.dart' show muted;
 
 Future<void> showModelPicker(BuildContext context, ChatController controller) =>
     showModalBottomSheet<void>(
@@ -208,7 +209,7 @@ class _ModelPickerState extends State<ModelPicker> {
                         style: const TextStyle(
                           fontSize: 11,
                           height: 1.4,
-                          color: Color(0xff77777d),
+                          color: muted,
                         ),
                       ),
                     ],
@@ -222,7 +223,7 @@ class _ModelPickerState extends State<ModelPicker> {
                   icon: const Icon(
                     Icons.info_outline_rounded,
                     size: 18,
-                    color: Color(0xff8e8e95),
+                    color: muted,
                   ),
                 ),
               ],
@@ -306,7 +307,7 @@ class _ModelPickerState extends State<ModelPicker> {
                       icon: const Icon(
                         Icons.refresh_rounded,
                         size: 21,
-                        color: Color(0xff77777d),
+                        color: muted,
                       ),
                     ),
                   IconButton(
@@ -315,7 +316,7 @@ class _ModelPickerState extends State<ModelPicker> {
                     icon: const Icon(
                       Icons.close_rounded,
                       size: 21,
-                      color: Color(0xff77777d),
+                      color: muted,
                     ),
                   ),
                 ],
@@ -328,7 +329,7 @@ class _ModelPickerState extends State<ModelPicker> {
                 style: const TextStyle(
                   fontSize: 12,
                   height: 1.5,
-                  color: Color(0xff77777d),
+                  color: muted,
                 ),
               ),
             ),

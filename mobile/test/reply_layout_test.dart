@@ -1,12 +1,54 @@
 import 'package:xon/data.dart';
 import 'package:xon/main.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/reply_controller.dart';
 
 void main() {
+  testWidgets(
+    'history, completed and failed answers align collapse with copy',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 1200);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.7;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final c = RecordingReplyController()
+        ..messages = [
+          {'id': 'u1', 'role': 'user', 'text': '历史提问'},
+          {'id': 'a1', 'role': 'assistant', 'text': '历史回答'},
+          for (final id in ['r1', 'r2']) ...[
+            {'id': 'u-$id', 'runId': id, 'role': 'user', 'text': '问题'},
+            {'id': 'a-$id', 'runId': id, 'role': 'assistant', 'text': '回答'},
+          ],
+        ]
+        ..runs = [
+          {'id': 'r1', 'status': 'completed'},
+          {'id': 'r2', 'status': 'failed'},
+        ];
+      addTearDown(c.dispose);
+      await tester.pumpWidget(XonApp(controller: c));
+      final copies = find.byTooltip('复制回答');
+      final collapses = find.byTooltip('收起回答');
+      expect(copies, findsNWidgets(3));
+      expect(collapses, findsNWidgets(3));
+      final collapseX = tester.getCenter(collapses.first).dx;
+      for (var i = 0; i < 3; i++) {
+        expect(tester.getCenter(collapses.at(i)).dx, closeTo(collapseX, 0.1));
+        expect(
+          tester.getCenter(collapses.at(i)).dx,
+          greaterThan(tester.getCenter(copies.at(i)).dx),
+        );
+      }
+      expect(find.byKey(const ValueKey('task-result:r2')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     'one turn has a compact reply, one playback action and stable streaming/snapshot updates',
     (tester) async {

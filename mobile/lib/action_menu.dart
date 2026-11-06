@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'features/chat/presentation/chat_palette.dart';
 
 const destructiveColor = Color(0xffff3b30);
 
@@ -15,14 +16,18 @@ PopupMenuItem<String> actionMenuItem(
   final color = !enabled
       ? const Color(0xffb5b5ba)
       : destructive
-      ? destructiveColor
-      : const Color(0xff242428);
+      ? dangerText
+      : ink;
   return PopupMenuItem<String>(
     value: value,
     enabled: enabled,
     child: Row(
       children: [
-        Icon(icon, size: 20, color: color),
+        Icon(
+          icon,
+          size: 20,
+          color: enabled && destructive ? destructiveColor : color,
+        ),
         const SizedBox(width: 12),
         Flexible(
           child: Text(label, style: TextStyle(fontSize: 14, color: color)),

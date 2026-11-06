@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'data.dart';
+import 'features/chat/presentation/chat_palette.dart' show muted;
 
 class WorkspaceNameDialog extends StatefulWidget {
   final String name, path;
@@ -78,14 +79,14 @@ class _WorkspaceNameDialogState extends State<WorkspaceNameDialog> {
           const SizedBox(height: 14),
           const Text(
             '项目文件夹',
-            style: TextStyle(fontSize: 12, color: Color(0xff77777d)),
+            style: TextStyle(fontSize: 12, color: muted),
           ),
           const SizedBox(height: 6),
           SelectableText(widget.path, style: const TextStyle(fontSize: 13)),
           const SizedBox(height: 8),
           const Text(
             '仅修改显示名称，文件夹路径保持不变。',
-            style: TextStyle(fontSize: 12, color: Color(0xff77777d)),
+            style: TextStyle(fontSize: 12, color: muted),
           ),
         ],
       ),

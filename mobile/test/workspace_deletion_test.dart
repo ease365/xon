@@ -103,7 +103,7 @@ void main() {
       await c.restore();
       await tester.pumpWidget(XonApp(controller: c));
       Future<void> openDelete() async {
-        await tester.tap(find.byTooltip('选择项目'));
+        await tester.tap(find.byKey(const ValueKey('header-project-control')));
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('项目操作').first);
         await tester.pumpAndSettle();

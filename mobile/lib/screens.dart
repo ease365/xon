@@ -800,16 +800,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         conversationMenu: sidebarConversationMenu,
       ),
       appBar: PreferredSize(
-        preferredSize: Size.fromHeight(
-          (MediaQuery.textScalerOf(context).scale(18) * 1.2 +
-                  MediaQuery.textScalerOf(context).scale(11) * 1.2 +
-                  8)
-              .clamp(56.0, double.infinity),
-        ),
+        preferredSize: Size.fromHeight(ChatHeader.toolbarHeightOf(context)),
         child: ChatHeader(
           controller: c,
           reading: reading,
-          pair: pair,
           project: project,
           connectionSettings: connectionSettings,
           claudeSessionInfo: claudeSessionInfo,

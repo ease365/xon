@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'controller.dart' show activeStatuses;
 import 'data.dart';
 import 'file_changes.dart';
+import 'features/chat/presentation/chat_palette.dart' show muted;
 
 String taskDuration(Duration value) {
   final seconds = value.inSeconds < 0 ? 0 : value.inSeconds;
@@ -42,7 +43,6 @@ String taskFailure(Json run) => switch (run['failureReason'] ?? run['error']) {
 }) {
   final status = run['status'];
   final active = activeStatuses.contains(status);
-  const muted = Color(0xff77777d);
   if (active && !confirmed) {
     return (
       title: '连接中断，任务状态待确认',
@@ -231,7 +231,7 @@ class _RunStatusBarState extends State<RunStatusBar> {
                       style: TextStyle(
                         fontSize: 12,
                         height: 1.4,
-                        color: attention ? p.color : const Color(0xff77777d),
+                        color: attention ? p.color : muted,
                         fontWeight: attention
                             ? FontWeight.w500
                             : FontWeight.w400,
@@ -247,7 +247,7 @@ class _RunStatusBarState extends State<RunStatusBar> {
                         style: const TextStyle(
                           fontSize: 11,
                           height: 1.5,
-                          color: Color(0xff77777d),
+                          color: muted,
                         ),
                       ),
                   ],

@@ -3,6 +3,7 @@ import 'action_menu.dart';
 import 'package:flutter/material.dart';
 
 import 'data.dart';
+import 'features/chat/presentation/chat_palette.dart' show muted;
 
 String fileChangesLabel(Json changes) {
   final total = changes['total'] as int? ?? 0;
@@ -42,7 +43,7 @@ class FileChangesSummary extends StatelessWidget {
               const Icon(
                 Icons.description_outlined,
                 size: 19,
-                color: Color(0xff77777d),
+                color: muted,
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -67,7 +68,7 @@ class FileChangesSummary extends StatelessWidget {
                       style: const TextStyle(
                         fontSize: 11,
                         height: 1.4,
-                        color: Color(0xff77777d),
+                        color: muted,
                       ),
                     ),
                   ],
@@ -77,7 +78,7 @@ class FileChangesSummary extends StatelessWidget {
               const Icon(
                 Icons.chevron_right_rounded,
                 size: 19,
-                color: Color(0xff77777d),
+                color: muted,
               ),
             ],
           ),
@@ -160,7 +161,7 @@ class FileChangesDetails extends StatelessWidget {
         const SizedBox(height: 16),
         const Text(
           '按执行前后的文件大小、修改时间及权限等信息核对，包含时间或权限变化；可能计入同时运行的其他程序改动。忽略常见依赖、缓存和构建目录，不跟随符号链接目标；不读取文件内容或生成代码差异。',
-          style: TextStyle(fontSize: 11, height: 1.5, color: Color(0xff77777d)),
+          style: TextStyle(fontSize: 11, height: 1.5, color: muted),
         ),
       ],
     );

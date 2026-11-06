@@ -3,11 +3,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import 'answer_block_toolbar.dart';
 import 'answer_table.dart';
+import 'features/chat/presentation/chat_palette.dart' show muted;
 
-const _ink = Color(0xff242428),
-    _muted = Color(0xff77777d),
-    _soft = Color(0xfff3f3f4);
+const _ink = Color(0xff242428), _soft = Color(0xfff3f3f4);
 
 Future<void> copyAnswerText(
   BuildContext context,
@@ -92,7 +92,7 @@ class AnswerMarkdown extends StatelessWidget {
       fontSize: 15,
       height: 1.5,
       fontWeight: FontWeight.w600,
-      color: _muted,
+      color: muted,
     ),
     h1Padding: const EdgeInsets.only(top: 8, bottom: 4),
     h2Padding: const EdgeInsets.only(top: 8, bottom: 4),
@@ -111,7 +111,7 @@ class AnswerMarkdown extends StatelessWidget {
       borderRadius: BorderRadius.circular(12),
     ),
     codeblockPadding: EdgeInsets.zero,
-    blockquote: const TextStyle(fontSize: 14, height: 1.6, color: _muted),
+    blockquote: const TextStyle(fontSize: 14, height: 1.6, color: muted),
     blockquotePadding: const EdgeInsets.only(left: 12, top: 3, bottom: 3),
     blockquoteDecoration: const BoxDecoration(
       border: Border(left: BorderSide(color: Color(0xffd9d9de), width: 3)),
@@ -222,42 +222,27 @@ class _AnswerCodeBlockState extends State<AnswerCodeBlock> {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      Padding(
-        padding: const EdgeInsets.only(left: 14, right: 4),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                widget.language.isEmpty ? '代码' : widget.language,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 11, color: _muted),
-              ),
+      AnswerBlockToolbar(
+        label: widget.language.isEmpty ? '代码' : widget.language,
+        actions: [
+          IconButton(
+            tooltip: _wrap ? '关闭自动换行' : '开启自动换行',
+            isSelected: _wrap,
+            onPressed: toggleWrap,
+            icon: const Icon(Icons.wrap_text_rounded, size: 18, color: muted),
+            selectedIcon: const Icon(
+              Icons.wrap_text_rounded,
+              size: 18,
+              color: _ink,
             ),
-            IconButton(
-              tooltip: _wrap ? '关闭自动换行' : '开启自动换行',
-              isSelected: _wrap,
-              onPressed: toggleWrap,
-              icon: const Icon(
-                Icons.wrap_text_rounded,
-                size: 18,
-                color: _muted,
-              ),
-              selectedIcon: const Icon(
-                Icons.wrap_text_rounded,
-                size: 18,
-                color: _ink,
-              ),
-            ),
-            IconButton(
-              tooltip: '复制代码',
-              onPressed: () => copyAnswerText(context, widget.code, '代码'),
-              icon: const Icon(Icons.copy_outlined, size: 16, color: _muted),
-            ),
-          ],
-        ),
+          ),
+          IconButton(
+            tooltip: '复制代码',
+            onPressed: () => copyAnswerText(context, widget.code, '代码'),
+            icon: const Icon(Icons.copy_outlined, size: 18, color: muted),
+          ),
+        ],
       ),
-      const Divider(height: 1, color: Color(0xffe5e5e8)),
       // Keep selection outside the scroller so normal horizontal drags scroll;
       // a selection region inside it can win the same gesture on Android.
       SelectionArea(

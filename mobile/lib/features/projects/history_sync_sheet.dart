@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'history_sync_controller.dart';
+import '../chat/presentation/chat_palette.dart' show muted;
 
 class HistorySyncSheet extends StatefulWidget {
   final HistorySyncController controller;
@@ -71,7 +72,7 @@ class _HistorySyncSheetState extends State<HistorySyncSheet> {
               ),
               Text(
                 widget.workspaceName,
-                style: const TextStyle(color: Color(0xff77777d)),
+                style: const TextStyle(color: muted),
               ),
               const SizedBox(height: 20),
               if ((c.active || c.loading) && c.error == null)
@@ -102,7 +103,7 @@ class _HistorySyncSheetState extends State<HistorySyncSheet> {
                           )
                           .toSet()
                           .join('\n'),
-                      style: const TextStyle(color: Color(0xff77777d)),
+                      style: const TextStyle(color: muted),
                     ),
                   ),
               ],

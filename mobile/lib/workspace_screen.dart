@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'controller.dart';
 import 'data.dart';
+import 'features/chat/presentation/chat_palette.dart' show muted;
 
 class WorkspaceScreen extends StatefulWidget {
   final ChatController controller;
@@ -25,7 +26,6 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   bool loading = true, saving = false, named = false, editingPath = false;
   bool get locked => saving || submission != null;
   static const ink = Color(0xff242428),
-      muted = Color(0xff77777d),
       soft = Color(0xfff5f5f6),
       line = Color(0xffeeeeef),
       newInk = Color(0xff9a5700),
@@ -418,10 +418,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       canPop: !locked,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text(
-            '新建项目',
-            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
-          ),
+          title: const Text('新建项目'),
         ),
         body: SafeArea(
           child: Column(

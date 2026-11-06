@@ -391,7 +391,7 @@ class _ChatTimelineState extends State<ChatTimeline> {
                   number.toString().padLeft(2, '0'),
                   style: const TextStyle(
                     fontSize: 11,
-                    color: Color(0xffa0a0a8),
+                    color: muted,
                   ),
                 ),
               ),
@@ -457,12 +457,7 @@ class _ChatTimelineState extends State<ChatTimeline> {
                 ? answerActions(parts, text, answerId)
                 : runStatus(
                     result,
-                    actions: answerActions(
-                      parts,
-                      text,
-                      answerId,
-                      compact: true,
-                    ),
+                    actions: answerActions(parts, text, answerId),
                   ),
           ),
         ],
@@ -470,14 +465,9 @@ class _ChatTimelineState extends State<ChatTimeline> {
     );
   }
 
-  Widget answerActions(
-    List<Json> parts,
-    String text,
-    String answerId, {
-    bool compact = false,
-  }) {
+  Widget answerActions(List<Json> parts, String text, String answerId) {
     return Row(
-      mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
+      mainAxisSize: MainAxisSize.min,
       children: [
         if (text.isNotEmpty)
           IconButton(
@@ -497,7 +487,6 @@ class _ChatTimelineState extends State<ChatTimeline> {
                 : null,
             icon: const Icon(Icons.volume_up_outlined, size: 19, color: muted),
           ),
-        if (!compact) const Spacer(),
         IconButton(
           key: ValueKey('toggle-answer:$answerId'),
           tooltip: '收起回答',
