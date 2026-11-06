@@ -90,7 +90,7 @@ class VoiceInputWaveform extends StatelessWidget {
       image: true,
       child: SizedBox(
         key: const ValueKey('voice-input-waveform'),
-        height: 32,
+        height: 40,
         child: Center(
           child: frame.unavailable
               ? const Text(
@@ -98,7 +98,7 @@ class VoiceInputWaveform extends StatelessWidget {
                   style: TextStyle(color: muted, fontSize: 12),
                 )
               : CustomPaint(
-                  size: const Size(132, 32),
+                  size: const Size(124, 40),
                   painter: VoiceWaveformPainter(frame.bands),
                 ),
         ),
@@ -114,36 +114,28 @@ class VoiceWaveformPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final level = bands.fold(0.0, math.max);
     final middle = size.height / 2;
-    final amplitude = middle * .88 * level;
-    final width = size.width;
-    final path = Path()
-      ..moveTo(1, middle)
-      ..lineTo(width * .18, middle)
-      ..quadraticBezierTo(
-        width * .23,
-        middle - amplitude * .32,
-        width * .28,
-        middle,
-      )
-      ..lineTo(width * .38, middle)
-      ..lineTo(width * .43, middle + amplitude * .24)
-      ..lineTo(width * .49, middle - amplitude)
-      ..lineTo(width * .55, middle + amplitude * .66)
-      ..lineTo(width * .62, middle)
-      ..lineTo(width * .69, middle)
-      ..quadraticBezierTo(
-        width * .75,
-        middle - amplitude * .47,
-        width * .81,
-        middle,
-      )
-      ..lineTo(width - 1, middle);
+    final inset = size.width * .045;
+    final span = size.width - inset * 2;
+    final amplitude = size.height * .4 * level;
+    final path = Path()..moveTo(inset, middle);
+    if (level == 0) {
+      path.lineTo(inset + span, middle);
+    } else {
+      const segments = 64;
+      for (var step = 1; step <= segments; step++) {
+        final position = step / segments;
+        path.lineTo(
+          inset + position * span,
+          middle - amplitude * math.sin(position * 4 * math.pi),
+        );
+      }
+    }
     canvas.drawPath(
       path,
       Paint()
-        ..color = level == 0 ? muted : ink
+        ..color = level == 0 ? const Color(0xffa7b2ac) : const Color(0xff373a3d)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.6
+        ..strokeWidth = 4
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round,
     );

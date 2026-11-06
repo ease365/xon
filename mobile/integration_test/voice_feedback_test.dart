@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:xon/features/voice/presentation/voice_feedback.dart';
 import 'package:xon/main.dart';
@@ -46,19 +45,20 @@ void main() {
         );
         expect(room.inputMeter.enabled, true);
         await preview('IDLE', 3);
+        var loudness = .2;
         await tester.runAsync(() async {
-          var tick = 0;
           input = Timer.periodic(const Duration(milliseconds: 40), (_) {
-            final loudness = .25 + .65 * (1 + math.sin(tick++ * .3)) / 2;
             room.levels.emit(
               [.25, .5, .75, 1, .7, .45, .2].map((v) => v * loudness).toList(),
             );
           });
-          await Future<void>.delayed(const Duration(milliseconds: 150));
         });
-        await tester.pump();
-        expect(room.inputMeter.value.bands[3], greaterThan(0));
-        await preview('INPUT', 5);
+        await preview('SOFT', 3);
+        final soft = room.inputMeter.value.bands[3];
+        expect(soft, greaterThan(0));
+        loudness = .9;
+        await preview('LOUD', 3);
+        expect(room.inputMeter.value.bands[3], greaterThan(soft));
         input!.cancel();
         await preview('SILENCE', 2);
         expect(room.inputMeter.value.bands.every((v) => v == 0), true);
