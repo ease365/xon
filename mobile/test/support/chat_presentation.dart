@@ -5,12 +5,8 @@ import 'package:xon/data.dart';
 import 'memory.dart';
 
 class PresentationController extends ChatController {
-  PresentationController({ConnectionDiagnostics? diagnostics})
-    : super(
-        cache: MemoryCache(),
-        identities: MemoryIdentity(),
-        diagnostics: diagnostics,
-      ) {
+  PresentationController({super.diagnostics})
+    : super(cache: MemoryCache(), identities: MemoryIdentity()) {
     identity = presentationIdentity;
   }
   void refresh() => notifyListeners();

@@ -184,6 +184,7 @@ void main() {
   testWidgets('long header fits narrow screens with enlarged text', (
     tester,
   ) async {
+    final semantics = tester.ensureSemantics();
     tester.view.devicePixelRatio = 1;
     tester.platformDispatcher.textScaleFactorTestValue = 1.7;
     addTearDown(tester.view.resetPhysicalSize);
@@ -199,30 +200,33 @@ void main() {
       ]
       ..connectionFailed = true;
     addTearDown(c.dispose);
-    for (final width in [320.0, 360.0]) {
-      tester.view.physicalSize = Size(width, 1600);
-      await tester.pumpWidget(XonApp(controller: c));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-      final title = find.byKey(const ValueKey('conversation-heading'));
-      final context = find.byKey(const ValueKey('conversation-context'));
-      expect(
-        tester.getBottomLeft(title).dy,
-        lessThan(tester.getTopLeft(context).dy),
-      );
-      expect(tester.getSize(title).width, greaterThan(0));
-      for (final key in ['header-project-control', 'header-connection']) {
-        final hitArea = tester.getSize(find.byKey(ValueKey(key)));
-        expect(hitArea.width, greaterThanOrEqualTo(48));
-        expect(hitArea.height, greaterThanOrEqualTo(48));
+    try {
+      for (final width in [320.0, 360.0]) {
+        tester.view.physicalSize = Size(width, 1600);
+        await tester.pumpWidget(XonApp(controller: c));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        final title = find.byKey(const ValueKey('conversation-heading'));
+        final context = find.byKey(const ValueKey('conversation-context'));
+        expect(
+          tester.getBottomLeft(title).dy,
+          lessThan(tester.getTopLeft(context).dy),
+        );
+        expect(tester.getSize(title).width, greaterThan(0));
+        for (final key in ['header-project-control', 'header-connection']) {
+          final hitArea = tester.getSize(find.byKey(ValueKey(key)));
+          expect(hitArea.width, greaterThanOrEqualTo(48));
+          expect(hitArea.height, greaterThanOrEqualTo(48));
+        }
+        expect(find.byTooltip('选择项目 · 很长的项目名称用于验证顶部可用空间'), findsOneWidget);
+        expect(find.bySemanticsLabel('选择项目 · 很长的项目名称用于验证顶部可用空间'), findsOneWidget);
+        expect(find.bySemanticsLabel('连接失败，点击查看连接设置'), findsOneWidget);
+        expect(find.byKey(const ValueKey('toggle-all-answers')), findsNothing);
+        expect(find.byTooltip('收起全部回答'), findsNothing);
+        expect(find.byTooltip('新对话'), findsOneWidget);
       }
-      expect(
-        find.byTooltip('选择项目 · 很长的项目名称用于验证顶部可用空间'),
-        findsOneWidget,
-      );
-      expect(find.byKey(const ValueKey('toggle-all-answers')), findsNothing);
-      expect(find.byTooltip('收起全部回答'), findsNothing);
-      expect(find.byTooltip('新对话'), findsOneWidget);
+    } finally {
+      semantics.dispose();
     }
   });
   testWidgets(

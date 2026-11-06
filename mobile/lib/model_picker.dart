@@ -4,17 +4,11 @@ import 'package:flutter/material.dart';
 
 import 'controller.dart';
 import 'features/chat/presentation/chat_palette.dart' show muted;
+import 'xon_bottom_sheet.dart';
 
 Future<void> showModelPicker(BuildContext context, ChatController controller) =>
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: false,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
+    showXonBottomSheet<void>(
+      context,
       builder: (_) => ModelPicker(controller: controller),
     );
 
@@ -267,30 +261,12 @@ class _ModelPickerState extends State<ModelPicker> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Center(
-              child: Container(
-                width: 34,
-                height: 4,
-                margin: const EdgeInsets.only(top: 10, bottom: 12),
-                decoration: BoxDecoration(
-                  color: const Color(0xffdedee3),
-                  borderRadius: BorderRadius.circular(4),
-                ),
-              ),
-            ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 12, 4),
-              child: Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      '选择模型',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 4),
+              child: XonSheetHeader(
+                title: '选择模型',
+                closeTooltip: '关闭模型选择',
+                actions: [
                   if (loading)
                     const Padding(
                       padding: EdgeInsets.all(12),
@@ -310,15 +286,6 @@ class _ModelPickerState extends State<ModelPicker> {
                         color: muted,
                       ),
                     ),
-                  IconButton(
-                    tooltip: '关闭模型选择',
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(
-                      Icons.close_rounded,
-                      size: 21,
-                      color: muted,
-                    ),
-                  ),
                 ],
               ),
             ),

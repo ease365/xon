@@ -13,6 +13,7 @@ import 'answer_markdown.dart';
 import 'conversation_title_dialog.dart';
 import 'action_menu.dart';
 import 'workspace_name_dialog.dart';
+import 'xon_bottom_sheet.dart';
 import 'features/chat/presentation/agent_picker.dart';
 import 'features/projects/history_sync_sheet.dart';
 
@@ -230,15 +231,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   Future<void> connectionSettings() async {
     FocusManager.instance.primaryFocus?.unfocus();
-    final action = await showModalBottomSheet<ConnectionAction>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
+    final action = await showXonBottomSheet<ConnectionAction>(
+      context,
       builder: (_) => ComputerConnectionSheet(controller: c),
     );
     if (!mounted || action == null) return;
@@ -539,7 +533,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             child: const Text('取消'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: destructiveColor),
+            style: destructiveConfirmStyle,
             onPressed: () => Navigator.pop(context, true),
             child: const Text('删除'),
           ),
@@ -645,11 +639,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Future<void> syncProjectHistory(Json workspace) async {
     if (!c.online || !c.historySyncAvailable || c.sending) return;
     FocusManager.instance.primaryFocus?.unfocus();
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      backgroundColor: Colors.white,
+    await showXonBottomSheet<void>(
+      context,
       builder: (_) => HistorySyncSheet(
         controller: c.historySync,
         workspaceId: workspace['id'] as String,
@@ -748,9 +739,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             onPressed: () => Navigator.pop(context, false),
             child: const Text('取消'),
           ),
-          TextButton(
+          FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            style: TextButton.styleFrom(foregroundColor: destructiveColor),
+            style: destructiveConfirmStyle,
             child: const Text('删除项目'),
           ),
         ],

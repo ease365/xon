@@ -58,7 +58,7 @@ void main() {
         await flush();
         await tester.pumpAndSettle();
         expect(audio.recordings.length, 2);
-        await tester.tap(find.byTooltip('退出语音对话'));
+        await tester.tap(find.byTooltip('结束语音'));
         await tester.pumpAndSettle();
         expect(c.dialogueActive, isFalse);
         expect(api.submissions.length, 1);

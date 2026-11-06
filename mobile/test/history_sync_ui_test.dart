@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xon/main.dart';
+import 'package:xon/features/chat/presentation/chat_palette.dart';
+import 'package:xon/xon_bottom_sheet.dart';
 
 import 'support/history_api.dart';
 import 'support/server_api.dart' show create;
@@ -27,6 +29,13 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(api.syncRequests.single['provider'], 'claude');
       expect(find.text('正在同步历史'), findsOneWidget);
+      expect(find.widgetWithText(XonSheetHeader, '同步历史对话'), findsOneWidget);
+      expect(find.text('取消同步'), findsOneWidget);
+      final progress = tester.widget<LinearProgressIndicator>(
+        find.byType(LinearProgressIndicator),
+      );
+      expect(progress.color, ink);
+      expect(progress.backgroundColor, soft);
       api.status = 'completed';
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpAndSettle();

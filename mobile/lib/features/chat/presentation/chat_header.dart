@@ -127,35 +127,29 @@ class _ChatHeaderState extends State<ChatHeader> {
             children: [
               if (showChat) ...[
                 Expanded(
-                  child: Tooltip(
-                    message: '选择项目 · ${c.projectName}',
-                    child: InkWell(
-                      key: const ValueKey('header-project-control'),
-                      borderRadius: BorderRadius.circular(5),
-                      onTap: project,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(minHeight: 48),
-                        child: Row(
-                          children: [
-                            const Icon(
-                              Icons.folder_outlined,
-                              key: ValueKey('header-project-icon'),
-                              size: 13,
-                              color: muted,
-                            ),
-                            const SizedBox(width: 4),
-                            Flexible(
-                              child: Text(
-                                c.projectName,
-                                key: const ValueKey('header-project'),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: _contextStyle,
-                              ),
-                            ),
-                          ],
+                  child: _contextAction(
+                    key: const ValueKey('header-project-control'),
+                    label: '选择项目 · ${c.projectName}',
+                    onTap: project,
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.folder_outlined,
+                          key: ValueKey('header-project-icon'),
+                          size: 13,
+                          color: muted,
                         ),
-                      ),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            c.projectName,
+                            key: const ValueKey('header-project'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: _contextStyle,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -167,46 +161,37 @@ class _ChatHeaderState extends State<ChatHeader> {
                       ? (box.maxWidth - 54).clamp(0.0, box.maxWidth)
                       : box.maxWidth,
                 ),
-                child: Tooltip(
-                  message: c.online
+                child: _contextAction(
+                  key: const ValueKey('header-connection'),
+                  label: c.online
                       ? '电脑已连接，点击查看连接设置'
                       : '${c.identity == null ? connection : c.connectionStatus}，点击查看连接设置',
-                  child: InkWell(
-                    key: const ValueKey('header-connection'),
-                    borderRadius: BorderRadius.circular(5),
-                    onTap: connectionSettings,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        minWidth: 48,
-                        minHeight: 48,
+                  onTap: connectionSettings,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 5,
+                        height: 5,
+                        decoration: BoxDecoration(
+                          color: c.online
+                              ? accent
+                              : c.connectionFailed
+                              ? dangerText
+                              : muted,
+                          shape: BoxShape.circle,
+                        ),
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 5,
-                            height: 5,
-                            decoration: BoxDecoration(
-                              color: c.online
-                                  ? accent
-                                  : c.connectionFailed
-                                  ? dangerText
-                                  : muted,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Flexible(
-                            child: Text(
-                              connection,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: _contextStyle,
-                            ),
-                          ),
-                        ],
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          connection,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: _contextStyle,
+                        ),
                       ),
-                    ),
+                    ],
                   ),
                 ),
               ),
@@ -216,6 +201,31 @@ class _ChatHeaderState extends State<ChatHeader> {
       ],
     );
   }
+
+  Widget _contextAction({
+    required Key key,
+    required String label,
+    required VoidCallback onTap,
+    required Widget child,
+  }) => Tooltip(
+    message: label,
+    excludeFromSemantics: true,
+    child: Semantics(
+      label: label,
+      button: true,
+      onTap: onTap,
+      excludeSemantics: true,
+      child: InkWell(
+        key: key,
+        borderRadius: BorderRadius.circular(5),
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          child: child,
+        ),
+      ),
+    ),
+  );
 
   Widget conversationActions() {
     final conversationId = c.conversationId;

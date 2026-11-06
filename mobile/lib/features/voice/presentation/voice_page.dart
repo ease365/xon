@@ -128,13 +128,15 @@ class VoicePage extends StatelessWidget {
                   child: NavigationToolbar(
                     centerMiddle: true,
                     leading: IconButton(
-                      tooltip: '最小化语音',
+                      tooltip: failed ? '返回聊天' : '最小化语音',
                       onPressed: failed
                           ? c.endVoiceConversation
                           : voice.minimize,
-                      icon: const Icon(
-                        Icons.keyboard_arrow_down_rounded,
-                        size: 30,
+                      icon: Icon(
+                        failed
+                            ? Icons.arrow_back_rounded
+                            : Icons.keyboard_arrow_down_rounded,
+                        size: failed ? 24 : 30,
                       ),
                     ),
                     middle: const Text(
@@ -287,22 +289,27 @@ class VoicePage extends StatelessWidget {
                           ? TextButton.icon(
                               onPressed: c.dialogueSpeech.cancel,
                               icon: const Icon(Icons.skip_next_rounded),
-                              label: const Text('跳过'),
+                              label: const Text('跳过播报'),
                             )
                           : null,
                     ),
                     Tooltip(
-                      message: '退出语音对话',
+                      message: failed ? '返回聊天' : '结束语音',
+                      excludeFromSemantics: true,
                       child: FilledButton.icon(
                         key: const ValueKey('voice-end'),
                         onPressed: c.endVoiceConversation,
                         style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xffc54039),
+                          backgroundColor: failed
+                              ? null
+                              : const Color(0xffc54039),
                           foregroundColor: Colors.white,
                           minimumSize: const Size(176, 56),
                         ),
                         icon: Icon(
-                          failed ? Icons.close_rounded : Icons.call_end_rounded,
+                          failed
+                              ? Icons.arrow_back_rounded
+                              : Icons.call_end_rounded,
                         ),
                         label: Text(failed ? '返回聊天' : '结束语音'),
                       ),
@@ -421,7 +428,7 @@ class VoiceMiniBar extends StatelessWidget {
                 icon: const Icon(Icons.open_in_full_rounded, size: 19),
               ),
               IconButton(
-                tooltip: '退出语音对话',
+                tooltip: '结束语音',
                 onPressed: c.endVoiceConversation,
                 icon: const Icon(Icons.close_rounded, size: 21),
               ),

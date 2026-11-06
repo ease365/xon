@@ -70,11 +70,11 @@ class XonApp extends StatelessWidget {
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
         centerTitle: false,
-        titleTextStyle: TextStyle(
-          color: ink,
-          fontSize: 20,
-          fontWeight: FontWeight.w600,
-        ),
+        titleTextStyle: pageTitleStyle,
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        dragHandleColor: Color(0xffdedee3),
+        dragHandleSize: Size(34, 4),
       ),
       inputDecorationTheme: const InputDecorationTheme(
         border: InputBorder.none,

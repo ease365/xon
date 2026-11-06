@@ -224,6 +224,19 @@ void main() {
       await tester.pumpWidget(XonApp(controller: controller));
       expect(find.text('今天想做点什么？'), findsOneWidget);
       expect(find.text('连接电脑'), findsOneWidget);
+      expect(
+        tester
+            .getCenter(
+              find.ancestor(
+                of: find.text('连接电脑'),
+                matching: find.byWidgetPredicate(
+                  (widget) => widget is FilledButton,
+                ),
+              ),
+            )
+            .dx,
+        closeTo(195, 1),
+      );
       expect(find.text('尚未配对'), findsOneWidget);
       expect(find.byKey(const ValueKey('message-composer')), findsNothing);
       expect(find.byTooltip('新对话'), findsNothing);

@@ -5,6 +5,7 @@ import 'package:xon/data.dart';
 import 'package:xon/main.dart';
 import 'package:xon/settings_screens.dart';
 import 'package:xon/connection_diagnostics_screen.dart';
+import 'package:xon/xon_bottom_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -133,6 +134,8 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('header-connection')));
       await tester.pumpAndSettle();
       expect(find.byType(ComputerConnectionSheet), findsOneWidget);
+      expect(find.widgetWithText(XonSheetHeader, '电脑连接'), findsOneWidget);
+      expect(find.byTooltip('关闭电脑连接'), findsOneWidget);
       expect(find.text('重命名对话'), findsNothing);
       expect(find.text('自动播报新回复和问题'), findsNothing);
       c.online = false;

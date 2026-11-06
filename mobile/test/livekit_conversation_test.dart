@@ -157,7 +157,7 @@ void main() {
       expect(c.dialogueActive, true);
       expect(c.dialoguePhase, 'listening');
       expect(room.starts, 2);
-      await tester.tap(find.byTooltip('退出语音对话'));
+      await tester.tap(find.byTooltip('结束语音'));
       await tester.runAsync(flush);
       for (var frame = 0; frame < 20; frame++) {
         await tester.pump(const Duration(milliseconds: 20));
@@ -189,7 +189,7 @@ void main() {
         await flush();
       });
       await tester.pump();
-      await tester.tap(find.byTooltip('退出语音对话'));
+      await tester.tap(find.byTooltip('结束语音'));
       await tester.runAsync(flush);
       await tester.pump();
       expect(

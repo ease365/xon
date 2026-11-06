@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'controller.dart';
 import 'features/chat/presentation/agent_logo.dart';
 import 'features/chat/presentation/chat_palette.dart' show dangerText, muted;
+import 'xon_bottom_sheet.dart';
 
 const _soft = Color(0xfff3f3f5);
 
@@ -26,28 +27,14 @@ class ComputerConnectionSheet extends StatelessWidget {
             maxHeight: MediaQuery.sizeOf(context).height * .82,
           ),
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Text(
-                        '电脑连接',
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: '关闭电脑连接',
-                      onPressed: () => Navigator.pop(context),
-                      icon: const Icon(Icons.close_rounded, size: 21),
-                    ),
-                  ],
+                const XonSheetHeader(
+                  title: '电脑连接',
+                  closeTooltip: '关闭电脑连接',
                 ),
                 const SizedBox(height: 14),
                 Container(

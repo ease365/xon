@@ -84,6 +84,25 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('语音已暂停'), findsOneWidget);
       expect(find.text('重试连接'), findsOneWidget);
+      final back = find.widgetWithIcon(IconButton, Icons.arrow_back_rounded);
+      expect(tester.widget<IconButton>(back).tooltip, '返回聊天');
+      expect(find.byTooltip('最小化语音'), findsNothing);
+      final footer = find.byKey(const ValueKey('voice-end'));
+      expect(
+        find.descendant(of: footer, matching: find.text('返回聊天')),
+        findsOneWidget,
+      );
+      expect(
+        tester.widget<FilledButton>(footer).style?.backgroundColor,
+        isNull,
+      );
+      await tester.tap(back);
+      await tester.runAsync(flush);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('voice-fullscreen')), findsNothing);
+      await tester.runAsync(c.startVoiceConversation);
+      await tester.pumpAndSettle();
+      expect(find.text('语音已暂停'), findsOneWidget);
       room.failStart = false;
       await tester.runAsync(() async {
         await tester.tap(find.text('重试连接'));
@@ -91,7 +110,7 @@ void main() {
       });
       await tester.pumpAndSettle();
       expect(c.dialogueActive, true);
-      expect(room.starts, 2);
+      expect(room.starts, 3);
       await tester.runAsync(c.endVoiceConversation);
       await tester.pumpAndSettle();
       room.startGate = Completer<void>();

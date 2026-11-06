@@ -4,6 +4,7 @@ import 'package:xon/controller.dart';
 import 'package:xon/data.dart';
 import 'package:xon/main.dart';
 import 'package:xon/model_picker.dart';
+import 'package:xon/xon_bottom_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -90,6 +91,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('composer-model')));
       await tester.pumpAndSettle();
+      expect(find.widgetWithText(XonSheetHeader, '选择模型'), findsOneWidget);
+      expect(find.byTooltip('关闭模型选择'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('model-info:default')));
       await tester.pumpAndSettle();
       expect(find.byTooltip('关闭详情'), findsOneWidget);

@@ -129,7 +129,10 @@ class _ChatTimelineState extends State<ChatTimeline> {
   Widget welcome() => LayoutBuilder(
     builder: (context, box) => SingleChildScrollView(
       child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: box.maxHeight),
+        constraints: BoxConstraints(
+          minWidth: box.maxWidth,
+          minHeight: box.maxHeight,
+        ),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 32),
           child: Column(

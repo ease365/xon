@@ -3,7 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'history_sync_controller.dart';
-import '../chat/presentation/chat_palette.dart' show muted;
+import '../chat/presentation/chat_palette.dart' show ink, muted, soft;
+import '../../xon_bottom_sheet.dart';
 
 class HistorySyncSheet extends StatefulWidget {
   final HistorySyncController controller;
@@ -49,36 +50,23 @@ class _HistorySyncSheetState extends State<HistorySyncSheet> {
               _ => '正在同步历史',
             };
       return SafeArea(
+        top: false,
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '同步历史对话',
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: '关闭历史同步',
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close),
-                  ),
-                ],
-              ),
-              Text(
-                widget.workspaceName,
-                style: const TextStyle(color: muted),
-              ),
+              const XonSheetHeader(title: '同步历史对话', closeTooltip: '关闭历史同步'),
+              Text(widget.workspaceName, style: const TextStyle(color: muted)),
               const SizedBox(height: 20),
               if ((c.active || c.loading) && c.error == null)
                 const Padding(
                   padding: EdgeInsets.only(bottom: 16),
-                  child: LinearProgressIndicator(),
+                  child: LinearProgressIndicator(
+                    backgroundColor: soft,
+                    color: ink,
+                  ),
                 ),
               Text(
                 label,

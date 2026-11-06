@@ -5,6 +5,10 @@ import 'package:flutter/material.dart';
 import 'features/chat/presentation/chat_palette.dart';
 
 const destructiveColor = Color(0xffff3b30);
+const destructiveConfirmStyle = ButtonStyle(
+  backgroundColor: WidgetStatePropertyAll(dangerText),
+  foregroundColor: WidgetStatePropertyAll(Colors.white),
+);
 
 PopupMenuItem<String> actionMenuItem(
   String value,

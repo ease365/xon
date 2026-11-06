@@ -51,7 +51,7 @@ void main() {
         c.voiceConversation.notify();
         await tester.pumpAndSettle();
         expect(c.dialogueActive, true);
-        expect(find.byTooltip('退出语音对话'), findsOneWidget);
+        expect(find.byTooltip('结束语音'), findsOneWidget);
         final room = c.voiceConversation.livekit;
         room.purpose = 'status';
         room.runId = null;
@@ -67,7 +67,7 @@ void main() {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(seconds: 3)),
         );
-        await tester.tap(find.byTooltip('退出语音对话'));
+        await tester.tap(find.byTooltip('结束语音'));
         await tester.pumpAndSettle();
         expect(c.dialogueActive, false);
         expect(c.activeRun, isNull);
@@ -77,7 +77,7 @@ void main() {
         expect(c.voiceStarting, false);
         expect(c.dialoguePhase, 'listening');
         expect(c.conversationId, conversation);
-        await tester.tap(find.byTooltip('退出语音对话'));
+        await tester.tap(find.byTooltip('结束语音'));
         await tester.pumpAndSettle();
         expect(c.dialogueActive, false);
         expect(c.canStartDialogue, true);
