@@ -33,7 +33,7 @@ class ChatHeader extends StatefulWidget {
     required this.confirmDeleteConversation,
   });
   static double toolbarHeightOf(BuildContext context) =>
-      MediaQuery.textScalerOf(context).scale(18) * 1.2 + 56;
+      MediaQuery.textScalerOf(context).scale(18) * 1.2 + 52;
 
   @override
   State<ChatHeader> createState() => _ChatHeaderState();
@@ -124,14 +124,16 @@ class _ChatHeaderState extends State<ChatHeader> {
         LayoutBuilder(
           builder: (context, box) => Row(
             key: const ValueKey('conversation-context'),
+            mainAxisSize: MainAxisSize.min,
             children: [
               if (showChat) ...[
-                Expanded(
+                Flexible(
                   child: _contextAction(
                     key: const ValueKey('header-project-control'),
                     label: '选择项目 · ${c.projectName}',
                     onTap: project,
                     child: Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
                         const Icon(
                           Icons.folder_outlined,
@@ -221,7 +223,12 @@ class _ChatHeaderState extends State<ChatHeader> {
         onTap: onTap,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-          child: child,
+          child: Align(
+            alignment: AlignmentDirectional.topStart,
+            widthFactor: 1,
+            heightFactor: 1,
+            child: child,
+          ),
         ),
       ),
     ),

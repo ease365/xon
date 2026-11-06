@@ -125,6 +125,17 @@ void main() {
       of: find.byKey(const ValueKey('header-connection')),
       matching: find.byType(Text),
     );
+    final heading = find.byKey(const ValueKey('conversation-heading'));
+    final folder = find.byKey(const ValueKey('header-project-icon'));
+    final projectName = find.byKey(const ValueKey('header-project'));
+    expect(
+      tester.getTopLeft(folder).dy - tester.getBottomLeft(heading).dy,
+      inInclusiveRange(0, 6),
+    );
+    expect(
+      tester.getTopLeft(status).dx - tester.getTopRight(projectName).dx,
+      inInclusiveRange(0, 24),
+    );
     for (final state in ['已连接', '连接中', '连接失败', '离线']) {
       c.online = state == '已连接';
       c.connecting = state == '连接中';
