@@ -1,6 +1,7 @@
 import 'package:xon/data.dart';
 import 'package:xon/main.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/chat_presentation.dart';
@@ -128,6 +129,16 @@ void main() {
     final heading = find.byKey(const ValueKey('conversation-heading'));
     final folder = find.byKey(const ValueKey('header-project-icon'));
     final projectName = find.byKey(const ValueKey('header-project'));
+    final visibleCenter =
+        (tester.getTopLeft(heading).dy + tester.getBottomLeft(projectName).dy) /
+        2;
+    for (final control in [
+      find.byType(DrawerButton),
+      find.byTooltip('新对话'),
+      find.byKey(const ValueKey('conversation-actions')),
+    ]) {
+      expect(tester.getCenter(control).dy, closeTo(visibleCenter, 2));
+    }
     expect(
       tester.getTopLeft(folder).dy - tester.getBottomLeft(heading).dy,
       inInclusiveRange(0, 6),
@@ -219,6 +230,25 @@ void main() {
         expect(tester.takeException(), isNull);
         final title = find.byKey(const ValueKey('conversation-heading'));
         final context = find.byKey(const ValueKey('conversation-context'));
+        final projectName = find.byKey(const ValueKey('header-project'));
+        final visibleCenter =
+            (tester.getTopLeft(title).dy +
+                tester.getBottomLeft(projectName).dy) /
+            2;
+        expect(
+          tester.getCenter(find.byType(DrawerButton)).dy,
+          closeTo(visibleCenter, 3),
+        );
+        final connectionStatus = find.descendant(
+          of: find.byKey(const ValueKey('header-connection')),
+          matching: find.text('连接失败'),
+        );
+        expect(
+          tester
+              .renderObject<RenderParagraph>(connectionStatus)
+              .didExceedMaxLines,
+          isFalse,
+        );
         expect(
           tester.getBottomLeft(title).dy,
           lessThan(tester.getTopLeft(context).dy),
@@ -230,7 +260,10 @@ void main() {
           expect(hitArea.height, greaterThanOrEqualTo(48));
         }
         expect(find.byTooltip('选择项目 · 很长的项目名称用于验证顶部可用空间'), findsOneWidget);
-        expect(find.bySemanticsLabel('选择项目 · 很长的项目名称用于验证顶部可用空间'), findsOneWidget);
+        expect(
+          find.bySemanticsLabel('选择项目 · 很长的项目名称用于验证顶部可用空间'),
+          findsOneWidget,
+        );
         expect(find.bySemanticsLabel('连接失败，点击查看连接设置'), findsOneWidget);
         expect(find.byKey(const ValueKey('toggle-all-answers')), findsNothing);
         expect(find.byTooltip('收起全部回答'), findsNothing);

@@ -98,6 +98,20 @@ void main() {
           expect(size.width, greaterThanOrEqualTo(48));
           expect(size.height, greaterThanOrEqualTo(48));
         }
+        if (const bool.fromEnvironment('XON_CAPTURE_UI')) {
+          final originalTitle = c.conversations.single['title'];
+          c.conversations.single['title'] = '整理登录模块';
+          c.workspaces.single['name'] = 'stock';
+          c.online = true;
+          c.refresh();
+          await tester.pumpAndSettle();
+          await preview('HEADER_SHORT');
+          c.conversations.single['title'] = originalTitle;
+          c.workspaces.single['name'] = projectName;
+          c.online = false;
+          c.refresh();
+          await tester.pumpAndSettle();
+        }
         await preview('CHAT');
         final input = find.descendant(
           of: find.byKey(const ValueKey('message-composer')),

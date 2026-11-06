@@ -13,6 +13,14 @@ import 'chat_selections.dart';
 import '../../voice/presentation/voice_transcript_view.dart';
 
 class ChatHeader extends StatefulWidget {
+  static const _titleSize = 18.0;
+  static const _titleLineHeight = 1.2;
+  static const _contextSize = 12.0;
+  static const _contextLineHeight = 1.25;
+  static const _touchSize = 48.0;
+  static const _lineGap = 3.0;
+  static const _verticalPadding = 4.0;
+
   final ChatController controller;
   final ChatReadingState reading;
   final Future<void> Function() project,
@@ -33,7 +41,13 @@ class ChatHeader extends StatefulWidget {
     required this.confirmDeleteConversation,
   });
   static double toolbarHeightOf(BuildContext context) =>
-      MediaQuery.textScalerOf(context).scale(18) * 1.2 + 52;
+      MediaQuery.textScalerOf(context).scale(_titleSize) * _titleLineHeight +
+      _lineGap +
+      _contextHeightOf(context).clamp(_touchSize, double.infinity) +
+      2 * _verticalPadding;
+
+  static double _contextHeightOf(BuildContext context) =>
+      MediaQuery.textScalerOf(context).scale(_contextSize) * _contextLineHeight;
 
   @override
   State<ChatHeader> createState() => _ChatHeaderState();
@@ -71,28 +85,45 @@ class _ChatHeaderState extends State<ChatHeader> {
   Widget build(BuildContext context) => ChatRegion(
     listenable: updates,
     select: () => [headerSelection(c), collapseAllAnswers],
-    builder: (context) => AppBar(
-      leadingWidth: 48,
-      titleSpacing: 8,
-      toolbarHeight: ChatHeader.toolbarHeightOf(context),
-      title: conversationHeading(_showChat),
-      actions: [
-        if (_showChat) ...[
-          IconButton(
-            tooltip: '新对话',
-            onPressed: () => c.newConversation(),
-            icon: const NewConversationIcon(size: 22),
-          ),
-          conversationActions(),
+    builder: (context) {
+      // The context row's extra hit area sits below its visible labels.
+      // Exclude that padding when centering the side buttons.
+      final bottomInset =
+          (ChatHeader._touchSize - ChatHeader._contextHeightOf(context)).clamp(
+            0.0,
+            ChatHeader._touchSize,
+          );
+      Widget alignWithHeading(Widget button) => Padding(
+        padding: EdgeInsets.only(bottom: bottomInset),
+        child: button,
+      );
+      return AppBar(
+        leadingWidth: ChatHeader._touchSize,
+        leading: alignWithHeading(const DrawerButton()),
+        titleSpacing: 4,
+        toolbarHeight: ChatHeader.toolbarHeightOf(context),
+        title: conversationHeading(_showChat),
+        actions: [
+          if (_showChat) ...[
+            alignWithHeading(
+              IconButton(
+                tooltip: '新对话',
+                onPressed: () => c.newConversation(),
+                icon: const NewConversationIcon(size: 22),
+              ),
+            ),
+            alignWithHeading(conversationActions()),
+          ],
+          const SizedBox(width: 6),
         ],
-        const SizedBox(width: 6),
-      ],
-    ),
+      );
+    },
   );
   static const _contextStyle = TextStyle(
     color: muted,
-    fontSize: 11,
-    height: 1.2,
+    fontSize: ChatHeader._contextSize,
+    height: ChatHeader._contextLineHeight,
+    fontWeight: FontWeight.w400,
   );
 
   Widget conversationHeading(bool showChat) {
@@ -114,13 +145,13 @@ class _ChatHeaderState extends State<ChatHeader> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
-              fontSize: 18,
-              height: 1.2,
-              fontWeight: FontWeight.w500,
+              fontSize: ChatHeader._titleSize,
+              height: ChatHeader._titleLineHeight,
+              fontWeight: FontWeight.w600,
             ),
           ),
         ),
-        const SizedBox(height: 2),
+        const SizedBox(height: ChatHeader._lineGap),
         LayoutBuilder(
           builder: (context, box) => Row(
             key: const ValueKey('conversation-context'),
@@ -222,7 +253,10 @@ class _ChatHeaderState extends State<ChatHeader> {
         borderRadius: BorderRadius.circular(5),
         onTap: onTap,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          constraints: const BoxConstraints(
+            minWidth: ChatHeader._touchSize,
+            minHeight: ChatHeader._touchSize,
+          ),
           child: Align(
             alignment: AlignmentDirectional.topStart,
             widthFactor: 1,
