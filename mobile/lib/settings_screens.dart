@@ -239,11 +239,11 @@ class AppSettingsScreen extends StatelessWidget {
             const SizedBox(height: 28),
             _heading('关于'),
             _group([
-              const ListTile(
-                title: Text('Xon 版本', style: TextStyle(fontSize: 14)),
+              ListTile(
+                title: const Text('Xon 版本', style: TextStyle(fontSize: 14)),
                 trailing: Text(
-                  '0.4.12',
-                  style: TextStyle(fontSize: 13, color: _muted),
+                  controller.diagnostics.appVersion ?? '版本未知',
+                  style: const TextStyle(fontSize: 13, color: _muted),
                 ),
               ),
             ]),

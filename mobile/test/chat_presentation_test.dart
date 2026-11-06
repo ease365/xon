@@ -112,6 +112,7 @@ void main() {
         {'id': 'c1', 'workspaceId': 'p1', 'title': '查看股票行情'},
       ]
       ..online = true;
+    c.setDraft('离线仍保留');
     addTearDown(c.dispose);
     await tester.pumpWidget(XonApp(controller: c));
     expect(
@@ -131,6 +132,7 @@ void main() {
       c.refresh();
       await tester.pump();
       expect(tester.widget<Text>(status).data, state);
+      expect(find.text('离线仍保留'), findsOneWidget);
       expect(
         tester.widget<Text>(find.byKey(const ValueKey('header-project'))).data,
         'stock',
@@ -151,6 +153,34 @@ void main() {
       '新对话',
     );
   });
+  testWidgets(
+    'first Agent selection stays gated while the computer is offline',
+    (tester) async {
+      final c = setup()
+        ..agentSelectionAvailable = true
+        ..agents = [
+          {'id': 'codex', 'name': 'Codex', 'available': true},
+        ];
+      addTearDown(c.dispose);
+      await tester.pumpWidget(XonApp(controller: c));
+      expect(find.textContaining('离线，请恢复'), findsOneWidget);
+      expect(
+        tester.widget<ListTile>(find.widgetWithText(ListTile, 'Codex')).enabled,
+        isFalse,
+      );
+      expect(find.byTooltip('新对话'), findsNothing);
+      expect(find.byKey(const ValueKey('message-composer')), findsNothing);
+      expect(find.byKey(const ValueKey('header-connection')), findsOneWidget);
+      c.online = true;
+      c.refresh();
+      await tester.pump();
+      expect(find.textContaining('已连接 电脑'), findsOneWidget);
+      expect(
+        tester.widget<ListTile>(find.widgetWithText(ListTile, 'Codex')).enabled,
+        isTrue,
+      );
+    },
+  );
   testWidgets('long header fits narrow screens with enlarged text', (
     tester,
   ) async {

@@ -820,7 +820,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       ),
       body: ChatRegion(
         listenable: c,
-        select: () => c.agentSelectionRequired,
+        select: () => [c.identity != null, c.agentSelectionRequired],
         builder: (context) => c.agentSelectionRequired
             ? SafeArea(child: AgentPicker(controller: c))
             : SafeArea(
@@ -879,7 +879,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                         project: project,
                       ),
                     ),
-                    ChatComposer(controller: c),
+                    if (c.identity != null) ChatComposer(controller: c),
                   ],
                 ),
               ),

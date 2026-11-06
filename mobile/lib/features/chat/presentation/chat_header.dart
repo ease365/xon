@@ -40,6 +40,7 @@ class ChatHeader extends StatefulWidget {
 
 class _ChatHeaderState extends State<ChatHeader> {
   ChatController get c => widget.controller;
+  bool get _showChat => c.identity != null && !c.agentSelectionRequired;
   bool get collapseAllAnswers => widget.reading.collapseAll;
   void toggleAllAnswers() => widget.reading.toggleAll();
   Future<void> pair() => widget.pair();
@@ -79,27 +80,27 @@ class _ChatHeaderState extends State<ChatHeader> {
                   8)
               .clamp(56.0, double.infinity)
               .toDouble(),
-      title: conversationHeading(),
+      title: conversationHeading(_showChat),
       actions: [
-        IconButton(
-          tooltip: '新对话',
-          onPressed: () => c.newConversation(),
-          icon: const NewConversationIcon(size: 22),
-        ),
-        conversationActions(),
+        if (_showChat) ...[
+          IconButton(
+            tooltip: '新对话',
+            onPressed: () => c.newConversation(),
+            icon: const NewConversationIcon(size: 22),
+          ),
+          conversationActions(),
+        ],
         const SizedBox(width: 6),
       ],
     ),
   );
-  Widget conversationHeading() {
-    final title = c.title.trim().isEmpty ? '新对话' : c.title;
-    final connection = c.online
-        ? '已连接'
-        : c.connecting
-        ? '连接中'
-        : c.connectionFailed
-        ? '连接失败'
-        : '离线';
+  Widget conversationHeading(bool showChat) {
+    final title = !showChat
+        ? 'Xon'
+        : c.title.trim().isEmpty
+        ? '新对话'
+        : c.title;
+    final connection = c.connectionLabel;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -122,48 +123,49 @@ class _ChatHeaderState extends State<ChatHeader> {
         Row(
           key: const ValueKey('conversation-context'),
           children: [
-            Expanded(
-              flex: 3,
-              child: Tooltip(
-                message: '选择项目',
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(5),
-                  onTap: c.identity == null ? pair : project,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.folder_outlined,
-                        key: ValueKey('header-project-icon'),
-                        size: 13,
-                        color: muted,
-                      ),
-                      const SizedBox(width: 4),
-                      Flexible(
-                        child: Text(
-                          c.projectName,
-                          key: const ValueKey('header-project'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: muted,
-                            fontSize: 11,
-                            height: 1.2,
+            if (showChat)
+              Expanded(
+                flex: 3,
+                child: Tooltip(
+                  message: '选择项目',
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(5),
+                    onTap: c.identity == null ? pair : project,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.folder_outlined,
+                          key: ValueKey('header-project-icon'),
+                          size: 13,
+                          color: muted,
+                        ),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            c.projectName,
+                            key: const ValueKey('header-project'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: muted,
+                              fontSize: 11,
+                              height: 1.2,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-            const SizedBox(width: 6),
+            if (showChat) const SizedBox(width: 6),
             Flexible(
               flex: 2,
               child: Tooltip(
                 message: c.online
                     ? '电脑已连接，点击查看连接设置'
-                    : '${c.connectionStatus}，点击查看连接设置',
+                    : '${c.identity == null ? connection : c.connectionStatus}，点击查看连接设置',
                 child: InkWell(
                   key: const ValueKey('header-connection'),
                   borderRadius: BorderRadius.circular(5),

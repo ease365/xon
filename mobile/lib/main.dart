@@ -9,10 +9,23 @@ import 'connection_diagnostics.dart';
 import 'data.dart';
 import 'screens.dart';
 
+Future<String?> readInstalledAppVersion() async {
+  try {
+    final value = await const MethodChannel('xon/device')
+        .invokeMethod<String>('appVersion');
+    return value == null || value.trim().isEmpty ? null : value;
+  } on MissingPluginException {
+    return null;
+  } on PlatformException {
+    return null;
+  }
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final cache = await SqliteCache.open();
   final diagnostics = ConnectionDiagnostics(
+    appVersion: await readInstalledAppVersion(),
     file: File(
       '${File(cache.database.path).parent.path}/connection-diagnostics.json',
     ),

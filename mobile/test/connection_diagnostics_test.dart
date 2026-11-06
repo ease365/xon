@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:xon/connection_diagnostics.dart';
+import 'package:xon/main.dart' show readInstalledAppVersion;
 import 'package:xon/data.dart';
 import 'package:xon/connection_diagnostics_screen.dart';
 import 'package:flutter/material.dart';
@@ -9,6 +10,32 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'Android version lookup supports installed and unavailable values',
+    () async {
+      const channel = MethodChannel('xon/device');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'appVersion');
+        return '1.2.3+99';
+      });
+      expect(await readInstalledAppVersion(), '1.2.3+99');
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        throw PlatformException(code: 'version_unavailable');
+      });
+      expect(await readInstalledAppVersion(), isNull);
+      messenger.setMockMethodCallHandler(channel, (_) async => null);
+      expect(await readInstalledAppVersion(), isNull);
+      expect(
+        jsonDecode(ConnectionDiagnostics().export())['appVersion'],
+        'unknown',
+      );
+    },
+  );
+
   test('local Server hints exclude public, loopback and CGNAT addresses', () {
     for (final host in [
       '192.168.0.103',

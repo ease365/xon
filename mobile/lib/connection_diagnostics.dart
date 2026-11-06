@@ -9,6 +9,7 @@ import 'core/errors/failure_details.dart';
 class ConnectionDiagnostics {
   static const capacity = 300;
   final File? file;
+  final String? appVersion;
   final Future<Map<String, dynamic>> Function()? networkReader;
   final _entries = <Map<String, dynamic>>[];
   int _sequence = 0;
@@ -16,7 +17,7 @@ class ConnectionDiagnostics {
   bool _saving = false, _dirty = false;
   bool persistenceFailed = false;
 
-  ConnectionDiagnostics({this.file, this.networkReader});
+  ConnectionDiagnostics({this.file, this.networkReader, this.appVersion});
 
   Future<void> restore() async {
     if (file == null) return;
@@ -104,7 +105,7 @@ class ConnectionDiagnostics {
 
   String export() => const JsonEncoder.withIndent('  ').convert({
     'schema': 1,
-    'appVersion': '0.3.49+52',
+    'appVersion': appVersion ?? 'unknown',
     'persistenceFailed': persistenceFailed,
     'entries': entries,
   });

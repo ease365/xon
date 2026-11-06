@@ -6,11 +6,24 @@ import io.flutter.plugin.common.MethodChannel
 import android.view.WindowManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.PowerManager
 import android.content.Intent
 
 class MainActivity : FlutterActivity() {
     private val attachmentPicker by lazy { AttachmentPicker(this) }
+
+    @Suppress("DEPRECATION")
+    private fun installedAppVersion(): String? {
+        val info = packageManager.getPackageInfo(packageName, 0)
+        val name = info.versionName?.takeIf { it.isNotBlank() } ?: return null
+        val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.longVersionCode
+        } else {
+            info.versionCode.toLong()
+        }
+        return "$name+$code"
+    }
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (!attachmentPicker.activityResult(requestCode, resultCode, data)) super.onActivityResult(requestCode, resultCode, data)
     }
@@ -22,6 +35,12 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "xon/device").setMethodCallHandler { call, result ->
             if (call.method == "pickAttachment") {
                 attachmentPicker.pick(call.arguments as? String ?: "", result)
+            } else if (call.method == "appVersion") {
+                try {
+                    result.success(installedAppVersion())
+                } catch (_: Exception) {
+                    result.error("version_unavailable", "App version unavailable", null)
+                }
             } else if (call.method == "setKeepScreenOn") {
                 if (call.arguments == true) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

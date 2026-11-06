@@ -5,11 +5,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/memory.dart';
+import 'support/chat_presentation.dart' show presentationIdentity;
 
 class ComposerController extends ChatController {
   int sent = 0, stopped = 0, dialogues = 0;
   ComposerController()
-    : super(cache: MemoryCache(), identities: MemoryIdentity());
+    : super(cache: MemoryCache(), identities: MemoryIdentity()) {
+    identity = presentationIdentity;
+  }
   @override
   Future<bool> send() async {
     sent++;
@@ -189,6 +192,8 @@ void main() {
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       final c = ComposerController()
         ..approvalMode = 'full'
+        ..approvalModesAvailable = true
+        ..online = true
         ..modelSelectionAvailable = true
         ..models = [
           {'value': 'default', 'resolvedModel': 'deepseek-flash[1m]'},

@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:xon/connection_diagnostics.dart';
 import 'package:xon/data.dart';
 import 'package:xon/main.dart';
 import 'package:xon/settings_screens.dart';
@@ -60,7 +63,9 @@ void main() {
   testWidgets(
     'sidebar settings stays below the computer and voice preference updates without closing or reopening keyboard',
     (tester) async {
-      final c = setup()..voiceConfigured = true;
+      final c = setup(
+        diagnostics: ConnectionDiagnostics(appVersion: '1.2.3+99'),
+      )..voiceConfigured = true;
       addTearDown(c.dispose);
       await tester.pumpWidget(XonApp(controller: c));
       await tester.pumpAndSettle();
@@ -97,7 +102,8 @@ void main() {
         tester.widget<SwitchListTile>(find.byType(SwitchListTile)).onChanged,
         isNull,
       );
-      expect(find.text('0.4.12'), findsOneWidget);
+      expect(find.text('1.2.3+99'), findsOneWidget);
+      expect(jsonDecode(c.diagnostics.export())['appVersion'], '1.2.3+99');
       Navigator.of(tester.element(find.byType(AppSettingsScreen))).pop();
       await tester.pumpAndSettle();
       expect(tester.testTextInput.isVisible, isFalse);

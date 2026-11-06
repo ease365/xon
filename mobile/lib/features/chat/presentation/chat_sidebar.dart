@@ -34,6 +34,7 @@ class ChatSidebar extends StatefulWidget {
 
 class _ChatSidebarState extends State<ChatSidebar> {
   ChatController get c => widget.controller;
+  bool get _showChat => c.identity != null && !c.agentSelectionRequired;
   ValueNotifier<DateTime> get sidebarDay => widget.day;
   final projectExpansion = <String, bool>{};
   Future<void> project() => widget.project();
@@ -66,7 +67,10 @@ class _ChatSidebarState extends State<ChatSidebar> {
                 children: [
                   const Text(
                     'Xon',
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   const Spacer(),
                   IconButton(
@@ -81,86 +85,98 @@ class _ChatSidebarState extends State<ChatSidebar> {
                 ],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Material(
-                color: const Color(0xff242428),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: ListTile(
-                  key: const ValueKey('sidebar-new-conversation'),
+            if (_showChat) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Material(
+                  color: const Color(0xff242428),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  minTileHeight: 44,
-                  title: const Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.add_rounded, size: 20, color: Colors.white),
-                      SizedBox(width: 8),
-                      Text(
-                        '新对话',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
+                  child: ListTile(
+                    key: const ValueKey('sidebar-new-conversation'),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    minTileHeight: 44,
+                    title: const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.add_rounded,
+                          size: 20,
                           color: Colors.white,
                         ),
-                      ),
-                    ],
+                        SizedBox(width: 8),
+                        Text(
+                          '新对话',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ],
+                    ),
+                    onTap: () {
+                      Navigator.pop(context);
+                      unawaited(c.newConversation());
+                    },
                   ),
-                  onTap: () {
-                    Navigator.pop(context);
-                    unawaited(c.newConversation());
-                  },
                 ),
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 8, 2),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Tooltip(
-                      message: '管理项目',
-                      child: TextButton.icon(
-                        style: TextButton.styleFrom(
-                          alignment: Alignment.centerLeft,
-                          foregroundColor: const Color(0xff242428),
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 8, 2),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Tooltip(
+                        message: '管理项目',
+                        child: TextButton.icon(
+                          style: TextButton.styleFrom(
+                            alignment: Alignment.centerLeft,
+                            foregroundColor: const Color(0xff242428),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                            ),
+                          ),
+                          onPressed: () {
+                            Navigator.pop(context);
+                            unawaited(project());
+                          },
+                          icon: const Icon(Icons.folder_outlined, size: 18),
+                          label: const Text(
+                            '项目',
+                            style: TextStyle(fontSize: 12),
+                          ),
                         ),
-                        onPressed: () {
-                          Navigator.pop(context);
-                          unawaited(project());
-                        },
-                        icon: const Icon(Icons.folder_outlined, size: 18),
-                        label: const Text('项目', style: TextStyle(fontSize: 12)),
                       ),
                     ),
-                  ),
-                  IconButton(
-                    key: const ValueKey('sidebar-new-project'),
-                    tooltip: '新建项目',
-                    onPressed: c.online && c.workspaceManagement && !c.sending
-                        ? () {
-                            Navigator.pop(context);
-                            unawaited(editWorkspace());
-                          }
-                        : null,
-                    icon: const Icon(
-                      Icons.create_new_folder_outlined,
-                      size: 20,
+                    IconButton(
+                      key: const ValueKey('sidebar-new-project'),
+                      tooltip: '新建项目',
+                      onPressed:
+                          c.online && c.workspaceManagement && !c.sending
+                          ? () {
+                              Navigator.pop(context);
+                              unawaited(editWorkspace());
+                            }
+                          : null,
+                      icon: const Icon(
+                        Icons.create_new_folder_outlined,
+                        size: 20,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
+            ],
             Expanded(
               child: ValueListenableBuilder<DateTime>(
                 valueListenable: sidebarDay,
                 builder: (context, day, child) => ListView(
                   padding: const EdgeInsets.only(bottom: 12),
-                  children: recentConversations(),
+                  children: _showChat ? recentConversations() : const [],
                 ),
               ),
             ),
@@ -197,18 +213,16 @@ class _ChatSidebarState extends State<ChatSidebar> {
                         height: 5,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: c.online ? accent : muted,
+                          color: c.online
+                              ? accent
+                              : c.connectionFailed
+                              ? const Color(0xffa34232)
+                              : muted,
                         ),
                       ),
                       const SizedBox(width: 4),
                       Text(
-                        c.online
-                            ? '已连接'
-                            : c.connecting
-                            ? '连接中'
-                            : c.connectionFailed
-                            ? '连接失败'
-                            : '离线',
+                        c.connectionLabel,
                         style: TextStyle(
                           fontSize: 10,
                           color: c.online ? accent : muted,

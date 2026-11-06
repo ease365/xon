@@ -57,7 +57,11 @@ class _AgentPickerState extends State<AgentPicker> {
             ),
             const SizedBox(height: 10),
             Text(
-              '已连接 ${c.computerLabel}。选择后即可创建项目和对话。',
+              c.online
+                  ? '已连接 ${c.computerLabel}。选择后即可创建项目和对话。'
+                  : c.connecting
+                  ? '正在连接 ${c.computerLabel}，连接后即可选择 Agent。'
+                  : '${c.connectionLabel}，请恢复与电脑的连接后再选择 Agent。',
               style: const TextStyle(color: Color(0xff77777d), height: 1.5),
             ),
             const SizedBox(height: 20),

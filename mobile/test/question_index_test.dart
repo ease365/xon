@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/memory.dart';
+import 'support/chat_presentation.dart' show presentationIdentity;
 
 class IndexController extends ChatController {
   IndexController() : super(cache: MemoryCache(), identities: MemoryIdentity());
@@ -12,6 +13,7 @@ class IndexController extends ChatController {
 }
 
 IndexController setup(String longQuestion) => IndexController()
+  ..identity = presentationIdentity
   ..conversationId = 'c1'
   ..messages = [
     {'id': 'u1', 'runId': 'r1', 'role': 'user', 'text': longQuestion},

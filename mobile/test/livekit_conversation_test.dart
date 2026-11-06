@@ -265,7 +265,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('连续语音'), findsOneWidget);
-      expect(find.text('0.4.12'), findsOneWidget);
+      expect(find.text('版本未知'), findsOneWidget);
       expect(find.text('LiveKit · 电脑已就绪'), findsOneWidget);
       expect(find.text('原有语音'), findsNothing);
       expect(find.byType(DropdownButton<String>), findsNothing);

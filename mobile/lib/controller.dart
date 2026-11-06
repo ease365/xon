@@ -369,6 +369,15 @@ class ChatController extends ChangeNotifier {
       : _recovering
       ? '等待重试 ${_retry + 1}/$_maxRetries'
       : '离线';
+  String get connectionLabel => connecting
+      ? '连接中'
+      : connectionFailed
+      ? '连接失败'
+      : online
+      ? '已连接'
+      : identity == null
+      ? '尚未配对'
+      : '离线';
   bool voiceConfigured = false;
   bool get livekitAvailable => voiceConversation.livekitAvailable;
   SpeechController get dialogueSpeech => voiceConversation.speech;

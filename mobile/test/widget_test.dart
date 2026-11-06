@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:xon/controller.dart';
 
 import 'support/memory.dart';
+import 'support/chat_presentation.dart' show presentationIdentity;
 
 import 'package:xon/main.dart';
 import 'package:xon/screens.dart';
@@ -19,7 +20,7 @@ void main() {
       final c = ChatController(
         cache: MemoryCache(),
         identities: MemoryIdentity(),
-      );
+      )..identity = presentationIdentity;
       addTearDown(c.dispose);
       c.conversationId = 'long';
       c.runs = [
@@ -71,10 +72,11 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      final c = ChatController(
-        cache: MemoryCache(),
-        identities: MemoryIdentity(),
-      );
+      final c =
+          ChatController(cache: MemoryCache(), identities: MemoryIdentity())
+            ..identity = presentationIdentity
+            ..approvalModesAvailable = true
+            ..online = true;
       addTearDown(c.dispose);
       await tester.pumpWidget(XonApp(controller: c));
       expect(find.byTooltip('当前对话权限：帮我审批'), findsOneWidget);
@@ -140,6 +142,7 @@ void main() {
     (tester) async {
       final cache = MemoryCache();
       final c = ChatController(cache: cache, identities: MemoryIdentity());
+      c.identity = presentationIdentity;
       addTearDown(c.dispose);
       c.workspaces = [
         {'id': 'a', 'name': 'Alpha'},
@@ -165,7 +168,7 @@ void main() {
           'updatedAt': '2026-03-01',
         },
       ];
-      await cache.write('unpaired:snapshot:b-new', {
+      await cache.write('${presentationIdentity.fingerprint}:snapshot:b-new', {
         'conversation': {'id': 'b-new', 'workspaceId': 'b'},
         'messages': [],
         'interactions': [],
@@ -206,28 +209,39 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
-  testWidgets('onboarding fits a phone and cannot send before pairing', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final controller = ChatController(
-      cache: MemoryCache(),
-      identities: MemoryIdentity(),
-    );
-    addTearDown(controller.dispose);
-    await tester.pumpWidget(XonApp(controller: controller));
-    expect(find.text('今天想做点什么？'), findsOneWidget);
-    expect(find.text('连接电脑'), findsOneWidget);
-    expect(find.byTooltip('语音对话'), findsOneWidget);
-    await tester.tap(find.byTooltip('语音对话'));
-    await tester.pump();
-    expect(find.text('请先连接电脑。'), findsOneWidget);
-    expect(find.byTooltip('发送'), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'onboarding shows connection and settings without chat controls',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final controller = ChatController(
+        cache: MemoryCache(),
+        identities: MemoryIdentity(),
+      );
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(XonApp(controller: controller));
+      expect(find.text('今天想做点什么？'), findsOneWidget);
+      expect(find.text('连接电脑'), findsOneWidget);
+      expect(find.text('尚未配对'), findsOneWidget);
+      expect(find.byKey(const ValueKey('message-composer')), findsNothing);
+      expect(find.byTooltip('新对话'), findsNothing);
+      expect(find.byTooltip('选择项目'), findsNothing);
+      tester.state<ScaffoldState>(find.byType(Scaffold).first).openDrawer();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('sidebar-settings')), findsOneWidget);
+      expect(find.byKey(const ValueKey('sidebar-new-project')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('sidebar-new-conversation')),
+        findsNothing,
+      );
+      await tester.tap(find.byKey(const ValueKey('sidebar-settings')));
+      await tester.pumpAndSettle();
+      expect(find.text('版本未知'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
   testWidgets('permission card sends one explicit approval', (tester) async {
     bool? approved;
     await tester.pumpWidget(
