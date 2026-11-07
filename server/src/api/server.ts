@@ -131,6 +131,17 @@ export async function buildServer(coordinator: Coordinator, tls?: { key: Buffer;
     return reply.code(201).send(value);
   });
   app.get<{ Params: { id: string } }>('/v1/conversations/:id/snapshot', { schema: { params: uuidParams } }, async request => coordinator.snapshot(request.params.id, request.deviceId));
+  app.get<{ Params: { id: string; runId: string; fileIndex: number } }>('/v1/conversations/:id/runs/:runId/file-diffs/:fileIndex', {
+    schema: { params: object({
+      id: { type: 'string', format: 'uuid' },
+      runId: { type: 'string', format: 'uuid' },
+      fileIndex: { type: 'integer', minimum: 0, maximum: 199 },
+    }) },
+  }, async (request, reply) => {
+    const { id, runId, fileIndex } = request.params;
+    reply.header('Cache-Control', 'no-store');
+    return coordinator.store.fileDiffs.get(id, runId, fileIndex, request.deviceId);
+  });
   app.put<{ Params: { id: string; attachmentId: string }; Body: { name: string; mediaType: string; base64: string } }>('/v1/conversations/:id/attachments/:attachmentId', {
     bodyLimit: Math.ceil(attachmentLimit / 3) * 4 + 4096,
     schema: { params: object({ id: { type: 'string', format: 'uuid' }, attachmentId: { type: 'string', format: 'uuid' } }), body: object({ name: string(160), mediaType: { type: 'string', pattern: '^[a-zA-Z0-9.+-]+/[a-zA-Z0-9.+-]+$', maxLength: 100 }, base64: string(Math.ceil(attachmentLimit / 3) * 4) }) },

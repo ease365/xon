@@ -29,6 +29,7 @@ export async function loadConfig(path = configPath(), validateDirectories = true
   for (const workspace of value.workspaces) {
     if (!workspace || typeof workspace.id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(workspace.id) || typeof workspace.name !== 'string' || !workspace.name || typeof workspace.path !== 'string' || !isAbsolute(workspace.path) || ids.has(workspace.id) || paths.has(`${workspaceProvider(workspace)}:${workspace.path}`) || (workspace.provider !== undefined && !providers.includes(workspace.provider))) throw new Error('Invalid or duplicate workspace');
     if (validateDirectories && (await realpath(workspace.path) !== workspace.path || !(await stat(workspace.path)).isDirectory())) throw new Error('Workspace must be an existing canonical directory');
+    if (workspace.fileDiff !== undefined && typeof workspace.fileDiff !== 'boolean') throw new Error('Invalid workspace fileDiff setting');
     ids.add(workspace.id); paths.add(`${workspaceProvider(workspace)}:${workspace.path}`);
   }
   if (value.pendingWorkspaceDeletions?.some(id => ids.has(id))) throw new Error('Workspace deletion journal conflicts with registration');

@@ -11,6 +11,9 @@ import { NarrationRepository } from './narrations.js';
 import { readTrace } from '../trace.js';
 import { HistoryRepository } from './history.js';
 import { AssistantRepository } from './assistant.js';
+import { FileDiffRepository } from './file-diffs.js';
+import type { FileChanges } from '../domain/file-changes.js';
+import type { FilePatch } from '../domain/file-diffs.js';
 
 export const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const now = () => new Date().toISOString();
@@ -24,6 +27,7 @@ export class Store {
   readonly narrations: NarrationRepository;
   readonly history: HistoryRepository;
   readonly assistant: AssistantRepository;
+  readonly fileDiffs: FileDiffRepository;
   constructor(path: string) {
     this.db = new DatabaseSync(path);
     try {
@@ -39,6 +43,7 @@ export class Store {
     this.history = new HistoryRepository(this.db, fn => this.transaction(fn));
     this.attachments = new Attachments(this.db, path);
     this.attachments.prune();
+    this.fileDiffs = new FileDiffRepository(this.db);
   }
   trace(sessionId: string, traceId: string) {
     return this.transaction(() => readTrace(this.db, sessionId, traceId));
@@ -48,7 +53,7 @@ export class Store {
     try { const value = fn(); this.db.exec('COMMIT'); return value; }
     catch (error) { this.db.exec('ROLLBACK'); throw error; }
   }
-  close() { this.db.close(); this.attachments.close(); }
+  close() { this.fileDiffs.close(); this.db.close(); this.attachments.close(); }
   conversation(id: string): Conversation {
     const row = this.db.prepare('SELECT * FROM conversations WHERE id=?').get(id);
     if (!row) throw new DomainError('conversation_not_found', 404);
@@ -180,6 +185,12 @@ export class Store {
     const value: ServerEvent = { ...event, eventId: randomUUID(), conversationId, runId, seq: Number(row.seq), schemaVersion: 1, createdAt: now() };
     this.db.prepare('INSERT INTO events VALUES(?,?,?)').run(conversationId, value.seq, JSON.stringify(value));
     return value;
+  }
+  recordFileChanges(run: Run, deviceId: string, changes: FileChanges, patches: FilePatch[]) {
+    return this.transaction(() => {
+      this.fileDiffs.put(run.id, deviceId, patches);
+      return this.append(run.conversationId, run.id, { type: 'files.summary', payload: { ...changes } });
+    });
   }
   record(conversationId: string, runId: string, event: AgentEvent): ServerEvent {
     return this.transaction(() => {

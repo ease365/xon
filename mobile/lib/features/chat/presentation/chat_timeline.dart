@@ -312,6 +312,8 @@ class _ChatTimelineState extends State<ChatTimeline> {
   }
 
   Widget runStatus(Json run, {bool compact = false, Widget? actions}) {
+    final conversation = c.conversationId;
+    final runId = run['id'] as String?;
     final tool = c.tools
         .where((e) => e['runId'] == run['id'] && e['type'] == 'tool.started')
         .lastOrNull;
@@ -323,6 +325,9 @@ class _ChatTimelineState extends State<ChatTimeline> {
       compact: compact,
       actions: actions,
       toolName: (tool?['payload'] as Map?)?['toolName'] as String?,
+      loadFileDiff: conversation == null || runId == null
+          ? null
+          : (index) => c.loadFileDiff(conversation, runId, index),
     );
   }
 

@@ -5,7 +5,7 @@ export const activeStatuses: RunStatus[] = ['queued', 'starting', 'running', 'wa
 export const providers = ['claude', 'codex', 'opencode', 'pi'] as const;
 export type Provider = typeof providers[number];
 export interface AgentInfo { id: Provider; name: string; available: boolean; capabilities: { titleSuggestions: boolean; conversationTitles: boolean; permissionRules: boolean; approvalModes?: boolean; historySync?: boolean } }
-export interface Workspace { id: string; name: string; path: string; provider?: Provider }
+export interface Workspace { id: string; name: string; path: string; provider?: Provider; fileDiff?: boolean }
 export interface WorkspaceAgentMove { fromId: string; toId: string; provider: Provider }
 export const workspaceProvider = (workspace: Workspace): Provider => workspace.provider ?? 'claude';
 export interface Conversation { id: string; workspaceId: string; title: string; provider: Provider; providerSessionId: string | null; createdAt: string; model?: string; titleSource?: string; titleRevision?: number }

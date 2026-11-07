@@ -588,6 +588,33 @@ class ChatController extends ChangeNotifier {
     ];
   }
 
+  Future<String> loadFileDiff(
+    String conversation,
+    String runId,
+    int index,
+  ) async {
+    if (_disposed || conversationId != conversation) {
+      throw ApiFailure('file_diff_unavailable');
+    }
+    final api = _api, generation = _generation;
+    if (!online || api == null) throw ApiFailure('file_diff_offline');
+    final value = await api.request(
+      'GET',
+      '/v1/conversations/$conversation/runs/$runId/file-diffs/$index',
+    );
+    if (_disposed || conversationId != conversation) {
+      throw ApiFailure('file_diff_unavailable');
+    }
+    if (!online || generation != _generation || !identical(api, _api)) {
+      throw ApiFailure('file_diff_offline');
+    }
+    final patch = value['patch'];
+    if (patch is! String || patch.isEmpty || patch.length > 128 * 1024) {
+      throw const FormatException('Invalid file diff');
+    }
+    return patch;
+  }
+
   Future<void> loadExecution(String runId) async {
     if (executionLoading.contains(runId) || conversationId == null) return;
     final conversation = conversationId!,

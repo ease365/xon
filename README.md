@@ -132,6 +132,8 @@ node server/dist/src/main.js init
 
 配置默认位于 `~/.config/xon/config.json`，可用 `XON_CONFIG` 指定其他路径。将 `host` 调整为电脑的局域网地址，并按需要设置 `claudeBinary`、`codexBinary`、`opencodeBinary`、`piBinary` 的绝对路径。Pi 默认使用 `~/.local/bin/pi`，可用 `XON_PI_BIN` 覆盖。默认端口为 8765。已有配置、证书和数据库沿用，不重复初始化。
 
+要在 Android 的「本轮文件变化」中查看行级差异，可在 Debian 配置中为对应 Agent 的项目条目添加 `"fileDiff": true`，在电脑端服务下次启动后对新任务生效。清单按本轮前后核对，可能包含同时运行的其他程序的改动。符合条件的文本补丁在电脑上保留 30 天，由发起任务的配对设备联网按需读取。Git 项目的正文采集使用本机 Git 的忽略规则，非 Git 项目也支持。旧任务和未开启的项目显示文件清单。
+
 Pi 使用原生 RPC，复用电脑上的登录和模型配置，支持精确续聊、模型选择、流式回复、工具过程、停止及独立语音讲解。当前每次工具调用均需手机确认，不提供三档审批切换、规则记忆或 AI 标题；可手动改名。为使工具确认可靠，Xon 在自己的 Pi 子进程中关闭自动扩展发现和 MCP，仅加载 Xon 权限扩展及明确的内置工具，不修改原 Pi 配置；依赖自定义扩展的 provider 暂不支持。Pi 不提供系统沙箱，项目登记也不构成系统隔离。协议依据 [Pi RPC 文档](https://pi.dev/docs/latest/rpc)，当前验证版本为 1.4.0。
 
 需要保存当前登录 shell 的代理或模型认证环境时，显式执行 `node scripts/export-runtime-env.mjs`。它写入配置旁的私有 `runtime.env`，不输出变量值。

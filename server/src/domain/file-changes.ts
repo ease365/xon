@@ -1,20 +1,29 @@
 import { lstat, readdir, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { BigIntStats } from 'node:fs';
 
 // Capture metadata only: never open file contents, credentials or symlink targets.
 const excluded = new Set(['.git', 'node_modules', '.dart_tool', '.gradle', '.venv', 'venv',
   '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.cache', '.next', '.nuxt',
   '.svelte-kit', 'build', 'dist', 'coverage', 'artifacts']);
 export interface FileSnapshot { files: Map<string, string>; complete: boolean }
+export type FileDiffUnavailable = 'excluded' | 'binary' | 'limit' | 'unreadable' | 'missing_baseline' | 'unchanged';
+export type FileDiffSummary =
+  | { state: 'available'; added: number; deleted: number }
+  | { state: FileDiffUnavailable };
 export interface FileChanges {
   state: 'available' | 'partial' | 'unavailable';
   method: 'metadata';
-  files: { path: string; kind: 'added' | 'modified' | 'deleted' }[];
+  files: { path: string; kind: 'added' | 'modified' | 'deleted'; diff?: FileDiffSummary }[];
   total: number;
   added: number;
   modified: number;
   deleted: number;
   truncated: boolean;
+}
+
+export function fileFingerprint(info: BigIntStats) {
+  return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs, info.mode].join(':');
 }
 
 export async function captureFiles(root: string, limits = { maxFiles: 20000, maxMs: 2000 }): Promise<FileSnapshot> {
@@ -45,7 +54,7 @@ export async function captureFiles(root: string, limits = { maxFiles: 20000, max
           try {
             const info = await lstat(path, { bigint: true });
             if (info.isFile() || info.isSymbolicLink()) {
-              snapshot.files.set(relative, [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs, info.mode].join(':'));
+              snapshot.files.set(relative, fileFingerprint(info));
             } else snapshot.complete = false;
           } catch { snapshot.complete = false; }
         }

@@ -19,6 +19,7 @@
     "@livekit/agents": "1.9.4",
     "@livekit/agents-plugin-silero": "1.9.4",
     "@livekit/rtc-node": "1.2.1",
+    "diff": "8.0.4",
     "fastify": "^5.12.7",
     "livekit-server-sdk": "2.19.2",
     "qrcode-terminal": "^0.12.0",

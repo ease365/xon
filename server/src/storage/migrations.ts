@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { readSchemaVersion, supportsSchemaVersion } from './schema-version.mjs';
 
-export const schemaVersion = 11;
+export const schemaVersion = 12;
 
 function requireSupportedSchema(db: DatabaseSync) {
   if (!supportsSchemaVersion(readSchemaVersion(db), schemaVersion, true)) {
@@ -94,6 +94,11 @@ export function migrate(db: DatabaseSync) {
       CREATE INDEX IF NOT EXISTS assistant_events_device ON assistant_events(deviceId,seq);
       CREATE INDEX IF NOT EXISTS assistant_tasks_session ON assistant_tasks(sessionId,status);
       CREATE INDEX IF NOT EXISTS assistant_calls_device ON assistant_calls(deviceId);`);
+    db.exec(`CREATE TABLE IF NOT EXISTS run_file_diffs (
+      runId TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+      fileIndex INTEGER NOT NULL, deviceId TEXT NOT NULL, expiresAt INTEGER NOT NULL,
+      patch TEXT, PRIMARY KEY(runId,fileIndex));
+      CREATE INDEX IF NOT EXISTS run_file_diffs_expiry ON run_file_diffs(expiresAt) WHERE patch IS NOT NULL;`);
     db.exec(`PRAGMA user_version=${schemaVersion}`);
     db.exec('COMMIT');
   } catch (error) {

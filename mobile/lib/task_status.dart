@@ -131,6 +131,7 @@ class RunStatusBar extends StatefulWidget {
   final DateTime Function() now;
   final String? toolName;
   final Widget? actions;
+  final Future<String> Function(int)? loadFileDiff;
   const RunStatusBar({
     super.key,
     required this.run,
@@ -139,6 +140,7 @@ class RunStatusBar extends StatefulWidget {
     this.toolName,
     this.compact = false,
     this.actions,
+    this.loadFileDiff,
   });
   @override
   State<RunStatusBar> createState() => _RunStatusBarState();
@@ -207,7 +209,13 @@ class _RunStatusBarState extends State<RunStatusBar> {
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
         onTap: failure
-            ? () => showRunDetails(context, widget.run, changes, true)
+            ? () => showRunDetails(
+                context,
+                widget.run,
+                changes,
+                true,
+                loadFileDiff: widget.loadFileDiff,
+              )
             : null,
         child: Padding(
           padding: failure || (attention && !widget.compact)
@@ -300,8 +308,13 @@ class _RunStatusBarState extends State<RunStatusBar> {
             FileChangesSummary(
               key: ValueKey('file-changes-summary:${widget.run['id']}'),
               changes: changes,
-              onTap: () =>
-                  showRunDetails(context, widget.run, changes, failure),
+              onTap: () => showRunDetails(
+                context,
+                widget.run,
+                changes,
+                failure,
+                loadFileDiff: widget.loadFileDiff,
+              ),
             ),
           ],
         ],
@@ -314,8 +327,9 @@ void showRunDetails(
   BuildContext context,
   Json run,
   Json? changes,
-  bool failure,
-) {
+  bool failure, {
+  Future<String> Function(int)? loadFileDiff,
+}) {
   showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -376,6 +390,7 @@ void showRunDetails(
                     FileChangesDetails(
                       changes: changes,
                       storageId: run['id'] as String? ?? '',
+                      loadFileDiff: loadFileDiff,
                     ),
                 ],
               ),

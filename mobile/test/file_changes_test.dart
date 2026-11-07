@@ -205,4 +205,58 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('opens one patch on demand and distinguishes offline and expiry', (
+    tester,
+  ) async {
+    final result = changes();
+    final files = (result['files'] as List)
+        .map((file) => Map<String, dynamic>.from(file as Map))
+        .toList();
+    result['files'] = files;
+    files[1]['diff'] = {'state': 'available', 'added': 1, 'deleted': 1};
+    files[2]['diff'] = {'state': 'excluded'};
+    final requests = <int>[];
+    String? error = 'file_diff_offline';
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: RunStatusBar(
+            run: {'id': 'r1', 'status': 'completed', 'fileChanges': result},
+            confirmed: true,
+            now: DateTime.now,
+            loadFileDiff: (index) async {
+              requests.add(index);
+              if (error case final code?) throw ApiFailure(code);
+              return '--- a/file\n+++ b/file\n@@ -4,2 +4,2 @@\n-old\n+new\n end\n';
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('file-changes-summary:r1')));
+    await tester.pumpAndSettle();
+    expect(requests, isEmpty);
+    expect(find.text('+1 / −1'), findsOneWidget);
+    expect(find.text('此文件仅显示路径'), findsOneWidget);
+    final row = find.byKey(const ValueKey('open-file-diff:r1:1'));
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(find.text('连接电脑后可查看文件差异'), findsOneWidget);
+    error = null;
+    await tester.tap(find.text('重试'));
+    await tester.pumpAndSettle();
+    expect(find.text('-old'), findsOneWidget);
+    expect(find.text('+new'), findsOneWidget);
+    expect(find.text('4'), findsNWidgets(2));
+    expect(requests, [1, 1]);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    error = 'file_diff_expired';
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(find.text('差异正文已过期'), findsOneWidget);
+    expect(find.text('+new'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

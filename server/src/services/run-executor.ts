@@ -1,6 +1,7 @@
 import { realpath } from 'node:fs/promises';
 import type { Store } from '../storage/store.js';
 import { captureFiles, compareFiles, type FileSnapshot } from '../domain/file-changes.js';
+import { buildFileDiffs, captureDiffBaseline } from '../domain/file-diffs.js';
 import { activeStatuses } from '../domain/types.js';
 import type { AgentAdapter, AgentHandle, ServerEvent, Run, Workspace } from '../domain/types.js';
 import type { InteractionService } from './interaction-service.js';
@@ -43,13 +44,17 @@ export class RunExecutor {
   }
   private async execute(run: Run, deviceId: string): Promise<void> {
     let baseline: FileSnapshot | undefined, changeRoot: string | undefined;
+    let textBaseline: Awaited<ReturnType<typeof captureDiffBaseline>> | undefined;
     let changesRecorded = false;
     const recordChanges = async () => {
       if (changesRecorded) return;
       changesRecorded = true;
       const empty = { files: new Map<string, string>(), complete: false };
       const after = changeRoot ? await captureFiles(changeRoot) : empty;
-      this.writer.record(run, { type: 'files.summary', payload: { ...compareFiles(baseline ?? empty, after) } });
+      const changes = compareFiles(baseline ?? empty, after);
+      const patches = changeRoot && textBaseline ? await buildFileDiffs(changeRoot, textBaseline, after, changes) : [];
+      textBaseline = undefined;
+      this.writer.recordFileChanges(run, deviceId, changes, patches);
     };
     const output = this.writer.buffer(run, deviceId, () => this.handles.get(run.id)?.interrupt());
     try {
@@ -64,8 +69,11 @@ export class RunExecutor {
       await this.history?.beforeRun(run, this.aborts.get(run.id)!.signal);
       changeRoot = cwd;
       baseline = await captureFiles(cwd);
+      if (workspace.fileDiff === true) {
+        textBaseline = await captureDiffBaseline(cwd, baseline, this.aborts.get(run.id)!.signal);
+      }
       if (this.store.run(run.id).status === 'cancelling' || this.stopping) {
-        await recordChanges();
+        await recordChanges().catch(() => {});
         this.writer.transition(run, 'cancelled', 'run.cancelled'); return;
       }
       const permissionRules = this.store.permissions(conversation.id, deviceId).flatMap(option => option.rules);
@@ -89,7 +97,7 @@ export class RunExecutor {
       output.flush();
       if (output.error) throw output.error;
       await this.history?.afterRun(run);
-      await recordChanges();
+      await recordChanges().catch(() => {});
       const cancelled = result.cancelled || this.store.run(run.id).status === 'cancelling';
       this.writer.transition(run, cancelled ? 'cancelled' : 'completed', cancelled ? 'run.cancelled' : 'run.completed');
     } catch (error) {

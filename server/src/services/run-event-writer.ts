@@ -1,5 +1,7 @@
 import type { Store } from '../storage/store.js';
 import type { AgentEvent, ServerEvent, Run, RunStatus } from '../domain/types.js';
+import type { FileChanges } from '../domain/file-changes.js';
+import type { FilePatch } from '../domain/file-diffs.js';
 
 export class RunEventWriter {
   constructor(private store: Store, readonly publish: (event: ServerEvent) => void) {}
@@ -9,6 +11,19 @@ export class RunEventWriter {
   record(run: Run, event: AgentEvent) {
     const value = this.store.record(run.conversationId, run.id, event);
     this.publish(value);
+  }
+  recordFileChanges(run: Run, deviceId: string, changes: FileChanges, patches: FilePatch[]) {
+    let event: ServerEvent;
+    try {
+      event = this.store.recordFileChanges(run, deviceId, changes, patches);
+    } catch (error) {
+      if (!patches.length) throw error;
+      for (const file of changes.files) {
+        if (file.diff?.state === 'available') file.diff = { state: 'unreadable' };
+      }
+      event = this.store.recordFileChanges(run, deviceId, changes, []);
+    }
+    this.publish(event);
   }
   transition(run: Run, status: RunStatus, type: string, payload: Record<string, unknown> = {}) {
     const value = this.store.transaction(() => {
