@@ -42,11 +42,20 @@ class _AssistantVoiceApi extends VoicePageApi {
         'session': {'id': 'session'},
       };
     }
+    if (path == '/v1/assistant/calls/call') {
+      return {
+        'provider': 'claude',
+        'call': {'conversationId': 'c1'},
+      };
+    }
     return super.request(method, path, body);
   }
 }
 
 class _AssistantVoiceRoom extends VoicePageRoom {
+  final callAttempts = <String?>[];
+  final failures = <String>[];
+
   @override
   Future<void> startAssistant(
     ServerApi api,
@@ -56,12 +65,44 @@ class _AssistantVoiceRoom extends VoicePageRoom {
     String? callId,
   }) async {
     expect(sessionId, 'session');
+    callAttempts.add(callId);
+    if (failures.isNotEmpty) throw ApiFailure(failures.removeAt(0));
     assistantMode = true;
     state = 'recording';
   }
 }
 
 void main() {
+  testWidgets(
+    'a handled incoming call can be followed by an ordinary voice session',
+    (tester) async {
+      final api = _AssistantVoiceApi();
+      final room = _AssistantVoiceRoom()
+        ..failures.addAll(['livekit_audio_failed', 'assistant_call_handled']);
+      final c = voicePageChat(api, room);
+      addTearDown(c.dispose);
+      await tester.runAsync(c.restore);
+      await tester.pumpWidget(XonApp(controller: c));
+      await tester.runAsync(() => c.assistantCallAction('call', accept: true));
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        await tester.tap(find.text('重试连接'));
+        await flush();
+      });
+      await tester.pumpAndSettle();
+      expect(find.textContaining('这通来电已经处理'), findsOneWidget);
+      expect(find.text('重试连接'), findsNothing);
+      await tester.runAsync(() async {
+        await tester.tap(find.text('开启语音对话'));
+        await flush();
+      });
+      await tester.pumpAndSettle();
+      expect(c.dialogueActive, true);
+      expect(room.callAttempts, ['call', 'call', null]);
+      await tester.runAsync(c.endVoiceConversation);
+    },
+  );
+
   testWidgets(
     'assistant stays available during execution and leaves durable handoff without submitting a draft',
     (tester) async {

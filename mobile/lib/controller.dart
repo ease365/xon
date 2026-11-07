@@ -172,6 +172,9 @@ class ChatController extends ChangeNotifier {
       livekit: livekitVoice,
       readContext: () => VoiceConversationContext(
         conversationId: conversationId,
+        workspaceId: workspaceId,
+        agent: selectedAgent,
+        selectionGeneration: _generation,
         api: _api,
         identity: identity,
         draft: draft,
@@ -685,15 +688,9 @@ class ChatController extends ChangeNotifier {
   Map<String, String> get dialogueAnswers => voiceConversation.dialogueAnswers;
   Map<String, String> spokenAnswersFor(Json interaction) =>
       voiceConversation.spokenAnswersFor(interaction);
-  bool _voiceStarting = false;
-  bool _voiceStartCancelled = false;
-  bool get voiceStarting => _voiceStarting && !_voiceStartCancelled;
-  VoiceStartupStage? _voiceStartupStage;
-  VoiceStartupStage? get voiceStartupStage => _voiceStartupStage;
-  String? _voiceRetryCallId;
-  int _voiceStartEpoch = 0;
-  bool get canStartDialogue =>
-      !_voiceStarting && voiceConversation.canStartDialogue;
+  bool get voiceStarting => voiceConversation.voiceStarting;
+  VoiceStartupStage? get voiceStartupStage => voiceConversation.startupStage;
+  bool get canStartDialogue => voiceConversation.canStartDialogue;
   String? error;
   String? get workspaceId => catalog.workspaceId;
   set workspaceId(String? value) => catalog.workspaceId = value;
@@ -744,128 +741,21 @@ class ChatController extends ChangeNotifier {
 
   Future<void> startVoiceConversation() => _startVoiceConversation();
   Future<void> retryVoiceConversation() =>
-      _startVoiceConversation(callId: _voiceRetryCallId);
+      _startVoiceConversation(callId: voiceConversation.retryCallId);
 
-  Future<void> _startVoiceConversation({String? callId}) async {
-    if (!canStartDialogue) return;
-    final watch = Stopwatch()..start();
-    final phases = <String, int>{};
-    var previous = 0;
-    void mark(String stage) {
-      final elapsed = watch.elapsedMilliseconds;
-      phases[stage] = elapsed - previous;
-      previous = elapsed;
-    }
-
-    var result = 'cancelled';
-    _voiceStarting = true;
-    _voiceStartCancelled = false;
-    _voiceStartupStage = VoiceStartupStage.conversation;
-    _voiceRetryCallId = callId;
-    final epoch = ++_voiceStartEpoch;
-    dialogueNote = '';
-    voiceConversation.openPresentation();
-    _notify();
-    final server = identity, workspace = workspaceId, agent = selectedAgent;
-    bool current() =>
-        epoch == _voiceStartEpoch &&
-        identity == server &&
-        workspaceId == workspace &&
-        selectedAgent == agent &&
-        online &&
-        _foreground &&
-        !_disposed;
-    try {
-      await voice.cancel();
-      mark('cancel_dictation');
-      if (!current()) return;
-      if (!livekitAvailable) {
-        _voiceStartupStage = null;
-        result = 'failed';
-        error = '连续语音暂不可用，请检查电脑上的 LiveKit 服务。';
-        await endVoiceConversation(error!, true);
-        _notify();
-        return;
-      }
-      if (callId == null) await composer.ensureConversation('语音讨论');
-      mark('ensure_conversation');
-      if (!current()) return;
-      final target = conversationId!;
-      await select(target, afterSubmit: true);
-      mark('conversation_snapshot');
-      if (!current() || conversationId != target) return;
-      final selection = _generation;
-      _voiceStartupStage = VoiceStartupStage.room;
-      _notify();
-      await voiceConversation.prepareLiveKit(
-        target,
+  Future<void> _startVoiceConversation({String? callId}) =>
+      voiceConversation.connectVoice(
         callId: callId,
-        onStartupTiming: (stage, elapsed) => phases[stage] = elapsed,
-        onStartupStage: (stage) {
-          if (!current() ||
-              conversationId != target ||
-              _generation != selection) {
-            return;
-          }
-          _voiceStartupStage = stage;
-          _notify();
-        },
+        ensureConversation: () => composer.ensureConversation('语音讨论'),
+        refreshConversation: (id) => select(id, afterSubmit: true),
+        onUnavailable: (message) => error = message,
+        diagnostics: diagnostics,
       );
-      if (!current() || conversationId != target || _generation != selection) {
-        await voiceConversation.livekit.close();
-        return;
-      }
-      await voiceConversation.startVoiceConversation();
-      result = dialogueActive ? 'ready' : 'cancelled';
-    } catch (failure) {
-      if (current()) {
-        result = 'failed';
-        await endVoiceConversation(
-          failure is ApiFailure ? failure.toString() : '连续语音连接失败，请检查连接后重试。',
-          true,
-        );
-      }
-    } finally {
-      final relatedId = diagnostics.record(
-        'voice_startup',
-        stage: result,
-        elapsedMs: watch.elapsedMilliseconds,
-      );
-      for (final phase in phases.entries) {
-        diagnostics.record(
-          'voice_startup_stage',
-          relatedId: relatedId,
-          stage: phase.key,
-          elapsedMs: phase.value,
-        );
-      }
-      if (!current() &&
-          !dialogueActive &&
-          voiceConversation.pageError == null) {
-        voiceConversation.hidePresentation();
-      }
-      if (dialogueActive || voiceConversation.pageError == null) {
-        _voiceStartupStage = null;
-        _voiceRetryCallId = null;
-      }
-      _voiceStarting = false;
-      _notify();
-    }
-  }
 
   Future<void> endVoiceConversation([
     String note = '',
     bool preservePage = false,
-  ]) {
-    if (!preservePage) {
-      _voiceStartupStage = null;
-      _voiceRetryCallId = null;
-      voiceConversation.hidePresentation();
-    }
-    _voiceStartEpoch++;
-    if (_voiceStarting) _voiceStartCancelled = true;
-    return voiceConversation.endVoiceConversation(note);
-  }
+  ]) => voiceConversation.endVoiceConversation(note, preservePage);
 
   Future<void> restore() async {
     try {

@@ -63,7 +63,13 @@ test('committed assistant speech survives hangup, deduplicates and queues behind
   adapter.finish({ cancelled: false });
   await until(() => assistant.offers(device.deviceId).calls.length === 1);
   assert.equal(tasks()[0]!.status, 'completed');
-  assert.equal(assistant.offers(device.deviceId).calls[0]!.kind, 'result');
+  const offer = assistant.offers(device.deviceId).calls[0]!;
+  assert.equal(offer.kind, 'result');
+  assistant.acceptCall(offer.id, device.deviceId);
+  assistant.validateCall(offer.id, session);
+  assistant.connect('callback', session, { notice: () => {}, speak: async () => true }, offer.id);
+  await until(() => store.assistant.call(offer.id)?.status === 'handled');
+  assert.throws(() => assistant.validateCall(offer.id, session), { code: 'assistant_call_handled' });
 });
 
 test('safe choices are recorded with evidence and approvals always reach the paired device', async t => {

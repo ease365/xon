@@ -11,6 +11,25 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/memory.dart';
 import 'support/voice_conversation.dart';
 
+class _PendingVoiceSessionApi extends ConversationApi {
+  final started = Completer<String>();
+  final response = Completer<Json>();
+  final deleted = <String>[];
+
+  @override
+  Future<Json> request(String method, String path, [Json? body]) async {
+    if (method == 'POST' && path == '/v1/voice/sessions') {
+      started.complete(body!['id'] as String);
+      return response.future;
+    }
+    if (method == 'DELETE' && path.startsWith('/v1/voice/sessions/')) {
+      deleted.add(path.split('/').last);
+      return {'closed': true};
+    }
+    return super.request(method, path, body);
+  }
+}
+
 class RoomVoice extends LiveKitSpeech {
   final recordings = <Completer<String?>>[];
   final spoken = <String>[];
@@ -107,6 +126,54 @@ ChatController livekitChat(LiveKitApi api, RoomVoice room) => ChatController(
 );
 
 void main() {
+  final voiceIdentity = ServerIdentity(
+    Uri.parse('https://192.168.0.1:8765'),
+    'A' * 64,
+    token: 'test',
+  );
+
+  test(
+    'a voice room created after cancellation is closed by its original ID',
+    () async {
+      final api = _PendingVoiceSessionApi(), room = LiveKitSpeech();
+      addTearDown(room.dispose);
+      final opening = room.start(api, voiceIdentity, 'c1');
+      final id = await api.started.future;
+      await room.close();
+      expect(api.deleted, [id]);
+      api.response.complete({});
+      await opening;
+      expect(api.deleted, [id, id]);
+      expect(room.state, 'idle');
+    },
+  );
+
+  test('LiveKit preserves a definitive call failure from the server', () async {
+    final api = _PendingVoiceSessionApi(), room = LiveKitSpeech();
+    addTearDown(room.dispose);
+    final opening = room.startAssistant(
+      api,
+      voiceIdentity,
+      'c1',
+      'session',
+      callId: 'call',
+    );
+    final failed = expectLater(
+      opening,
+      throwsA(
+        isA<ApiFailure>().having(
+          (error) => error.code,
+          'code',
+          'assistant_call_handled',
+        ),
+      ),
+    );
+    final id = await api.started.future;
+    api.response.completeError(ApiFailure('assistant_call_handled'));
+    await failed;
+    expect(api.deleted, [id]);
+  });
+
   testWidgets(
     'voice button shows connection progress, reports media failure, and permits retry',
     (tester) async {

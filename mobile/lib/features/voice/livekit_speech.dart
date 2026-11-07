@@ -19,6 +19,12 @@ String voiceRandomId() => List.generate(
 // Assistant turns are accepted on the host. Legacy voice still sends from the phone.
 enum VoiceStartupStage { conversation, room, audio, microphone }
 
+const unavailableAssistantCallCodes = {
+  'assistant_call_handled',
+  'assistant_call_changed',
+  'assistant_call_not_found',
+};
+
 class LiveKitSpeech extends SpeechController {
   final inputMeter = VoiceInputMeter();
   // Null preserves reported-playback fallback before SDK speaker telemetry.
@@ -56,6 +62,7 @@ class LiveKitSpeech extends SpeechController {
   }
 
   int _epoch = 0;
+  Future<void>? _closing;
   Timer? _noInput;
   void Function(String)? onUtterance;
   void Function()? onFailure;
@@ -113,7 +120,7 @@ class LiveKitSpeech extends SpeechController {
     assistantHandoff = '';
     assistantUnconfirmed = false;
     _api = api;
-    _sessionId = voiceRandomId();
+    final id = _sessionId = voiceRandomId();
     _open = true;
     state = 'connecting';
     error = null;
@@ -123,13 +130,17 @@ class LiveKitSpeech extends SpeechController {
     try {
       connectionStage = 'session';
       final session = await api.request('POST', '/v1/voice/sessions', {
-        'id': _sessionId,
+        'id': id,
         'conversationId': conversationId,
         if (requestedNarration) 'xonNarration': true,
         'assistantSessionId': ?assistantSessionId,
         'callId': ?callId,
       });
-      if (!_open || epoch != _epoch) return;
+      if (!_open || epoch != _epoch) {
+        // Older hosts can finish creating a room after the first DELETE.
+        await _deleteSession(api, id);
+        return;
+      }
       mark('create_session_http');
       if (session['startupMs'] case final Map timings) {
         for (final phase in const [
@@ -237,6 +248,10 @@ class LiveKitSpeech extends SpeechController {
       }
       _fail();
       await close();
+      if (failure is ApiFailure &&
+          unavailableAssistantCallCodes.contains(failure.code)) {
+        rethrow;
+      }
       throw ApiFailure(
         failure is lk.MediaConnectException
             ? 'livekit_media_failed'
@@ -459,11 +474,19 @@ class LiveKitSpeech extends SpeechController {
     _notify();
   }
 
-  Future<void> close() async {
+  Future<void> close() {
+    _epoch++;
+    return _closing ??= _close().whenComplete(() => _closing = null);
+  }
+
+  Future<void> _close() async {
     unawaited(inputMeter.attach(null));
     remoteSpeaking = null;
     _noInput?.cancel();
     final api = _api, id = _sessionId;
+    final listener = _listener, room = _room;
+    _listener = null;
+    _room = null;
     _open = false;
     xonNarrationAvailable = false;
     narrationBusy = false;
@@ -471,27 +494,28 @@ class LiveKitSpeech extends SpeechController {
     progressText = '';
     managedRuns.clear();
     _narrationDone.clear();
-    _epoch++;
     _sessionId = null;
     if (_utterance?.isCompleted == false) _utterance!.complete(null);
     if (_spoken?.isCompleted == false) _spoken!.complete(false);
     _utterance = null;
     _spoken = null;
-    await _listener?.dispose();
-    _listener = null;
     try {
-      await _room?.disconnect();
+      await listener?.dispose();
     } catch (_) {}
     try {
-      await _room?.dispose();
+      await room?.disconnect();
     } catch (_) {}
-    _room = null;
-    if (api != null && id != null) {
-      try {
-        await api.request('DELETE', '/v1/voice/sessions/$id');
-      } catch (_) {}
-    }
+    try {
+      await room?.dispose();
+    } catch (_) {}
+    if (api != null && id != null) await _deleteSession(api, id);
     state = 'idle';
+  }
+
+  Future<void> _deleteSession(ServerApi api, String id) async {
+    try {
+      await api.request('DELETE', '/v1/voice/sessions/$id');
+    } catch (_) {}
   }
 
   @override

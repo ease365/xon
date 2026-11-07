@@ -33,9 +33,7 @@ VoiceActivity voiceActivity(ChatController c) {
 
 String fullScreenVoiceStatus(ChatController c) {
   if (!c.online) return '语音已暂停';
-  if (c.voiceConversation.pageError != null ||
-      c.voiceStarting ||
-      c.interactions.isNotEmpty ||
+  if (c.interactions.isNotEmpty ||
       c.queuedVoiceDraft ||
       c.dialoguePhase == 'question') {
     return voiceStatus(c);
@@ -118,8 +116,7 @@ class VoicePage extends StatelessWidget {
     builder: (context, _) {
       final c = controller, voice = c.voiceConversation;
       final failed = voice.pageError != null;
-      final starting = c.voiceStarting;
-      final setup = starting || failed;
+      final setup = c.voiceStarting || failed;
       return Material(
         key: const ValueKey('voice-fullscreen'),
         color: voicePageBackground,
@@ -281,7 +278,6 @@ class VoicePage extends StatelessWidget {
                               Object.hashAll(
                                 c.interactions.map((i) => i['id']),
                               ),
-                              voice.pageError,
                             ),
                             footer: [
                               if (voice.livekit.assistantMode)
@@ -371,7 +367,9 @@ class _VoiceSetupActions extends StatelessWidget {
             foregroundColor: Colors.white,
             minimumSize: const Size(176, 52),
           ),
-          child: const Text('重试连接'),
+          child: Text(
+            controller.voiceConversation.callUnavailable ? '开启语音对话' : '重试连接',
+          ),
         ),
         TextButton(
           onPressed: controller.endVoiceConversation,

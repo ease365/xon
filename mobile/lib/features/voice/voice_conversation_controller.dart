@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:math';
 
+import '../../connection_diagnostics.dart';
 import '../../data.dart';
 import '../../speech.dart';
 import 'livekit_speech.dart';
 
 class VoiceConversationContext {
   final String? conversationId;
+  final String? workspaceId, agent;
+  final int selectionGeneration;
   final ServerApi? api;
   final ServerIdentity? identity;
   final String draft;
@@ -24,6 +27,9 @@ class VoiceConversationContext {
   final List<Json> messages, interactions;
   const VoiceConversationContext({
     this.conversationId,
+    this.workspaceId,
+    this.agent,
+    this.selectionGeneration = 0,
     this.draft = '',
     required this.api,
     required this.identity,
@@ -43,6 +49,14 @@ class VoiceConversationContext {
   });
 }
 
+class _VoiceStartup {
+  final String? callId;
+  VoiceStartupStage? stage = VoiceStartupStage.conversation;
+  bool cancelled = false;
+  String? errorCode;
+  _VoiceStartup(this.callId);
+}
+
 class VoiceConversationController {
   final SpeechController voice;
   final VoiceConversationContext Function() readContext;
@@ -54,6 +68,14 @@ class VoiceConversationController {
   // Presentation is ephemeral and never owns the room or coding task.
   bool pageVisible = false, pageMinimized = false, showTranscript = false;
   String? pageError;
+  _VoiceStartup? _startup, _failedStartup;
+  bool get voiceStarting => _startup?.cancelled == false;
+  VoiceStartupStage? get startupStage =>
+      (voiceStarting ? _startup : _failedStartup)?.stage;
+  bool get callUnavailable =>
+      _failedStartup?.callId != null &&
+      unavailableAssistantCallCodes.contains(_failedStartup?.errorCode);
+  String? get retryCallId => callUnavailable ? null : _failedStartup?.callId;
   bool get fullScreen => pageVisible && !pageMinimized;
   void _syncInputMeter() => unawaited(
     livekit.inputMeter.setEnabled(
@@ -65,6 +87,7 @@ class VoiceConversationController {
     pageMinimized = false;
     showTranscript = false;
     pageError = null;
+    _failedStartup = null;
     _syncInputMeter();
     notify();
   }
@@ -72,6 +95,7 @@ class VoiceConversationController {
   void hidePresentation() {
     pageVisible = false;
     pageError = null;
+    _failedStartup = null;
     _syncInputMeter();
   }
 
@@ -206,6 +230,7 @@ class VoiceConversationController {
   }
 
   void dispose() {
+    _startup?.cancelled = true;
     dialogueActive = false;
     _dialogueGeneration++;
     if (_dialogueChanged?.isCompleted == false) _dialogueChanged!.complete();
@@ -232,7 +257,9 @@ class VoiceConversationController {
       ? Map.of(dialogueAnswers)
       : {};
   bool assistantAvailable = false;
-  bool get canStartDialogue =>
+  bool get canStartDialogue => _startup == null && _canActivateDialogue;
+
+  bool get _canActivateDialogue =>
       !dialogueActive &&
       context.online &&
       context.configured &&
@@ -336,9 +363,115 @@ class VoiceConversationController {
   }
 
   bool _livekitStarted = false;
+  Future<void> connectVoice({
+    String? callId,
+    required Future<void> Function() ensureConversation,
+    required Future<void> Function(String) refreshConversation,
+    required void Function(String) onUnavailable,
+    required ConnectionDiagnostics diagnostics,
+  }) async {
+    if (!canStartDialogue) return;
+    final watch = Stopwatch()..start();
+    final initial = context;
+    final attempt = _VoiceStartup(callId);
+    _startup = attempt;
+    dialogueNote = '';
+    openPresentation();
+
+    final phases = <String, int>{};
+    var previous = 0;
+    void mark(String stage) {
+      final elapsed = watch.elapsedMilliseconds;
+      phases[stage] = elapsed - previous;
+      previous = elapsed;
+    }
+
+    String? target;
+    int? selection;
+    bool current() {
+      final now = context;
+      return !attempt.cancelled &&
+          !now.disposed &&
+          now.online &&
+          now.foreground &&
+          now.identity == initial.identity &&
+          now.api == initial.api &&
+          now.workspaceId == initial.workspaceId &&
+          now.agent == initial.agent &&
+          (target == null || now.conversationId == target) &&
+          (selection == null || now.selectionGeneration == selection);
+    }
+
+    var ready = false;
+    try {
+      await voice.cancel();
+      mark('cancel_dictation');
+      if (!current()) return;
+      if (!livekitAvailable) {
+        attempt.stage = null;
+        final failure = ApiFailure('livekit_unavailable');
+        onUnavailable(failure.toString());
+        throw failure;
+      }
+      if (callId == null) await ensureConversation();
+      mark('ensure_conversation');
+      if (!current()) return;
+      final conversation = target = context.conversationId;
+      if (conversation == null) throw ApiFailure('connection_changed');
+      await refreshConversation(conversation);
+      mark('conversation_snapshot');
+      if (!current()) return;
+      selection = context.selectionGeneration;
+      attempt.stage = VoiceStartupStage.room;
+      notify();
+      await prepareLiveKit(
+        conversation,
+        callId: callId,
+        current: current,
+        onStartupTiming: (stage, elapsed) => phases[stage] = elapsed,
+        onStartupStage: (stage) {
+          if (!current()) return;
+          attempt.stage = stage;
+          notify();
+        },
+      );
+      if (!current()) return;
+      await startVoiceConversation();
+      ready = dialogueActive;
+    } catch (failure) {
+      if (!current()) return;
+      if (failure is ApiFailure) attempt.errorCode = failure.code;
+      await endVoiceConversation(
+        failure is ApiFailure ? failure.toString() : '连续语音连接失败，请检查连接后重试。',
+      );
+    } finally {
+      final relatedId = diagnostics.record(
+        'voice_startup',
+        stage: ready
+            ? 'ready'
+            : identical(_failedStartup, attempt)
+            ? 'failed'
+            : 'cancelled',
+        elapsedMs: watch.elapsedMilliseconds,
+      );
+      for (final phase in phases.entries) {
+        diagnostics.record(
+          'voice_startup_stage',
+          relatedId: relatedId,
+          stage: phase.key,
+          elapsedMs: phase.value,
+        );
+      }
+      _startup = null;
+      if (!ready && pageError == null) hidePresentation();
+      notify();
+    }
+  }
+
   Future<void> prepareLiveKit(
     String conversationId, {
     String? callId,
+    bool Function()? current,
     void Function(String, int)? onStartupTiming,
     void Function(VoiceStartupStage)? onStartupStage,
   }) async {
@@ -350,7 +483,8 @@ class VoiceConversationController {
       final response = await api.request('POST', '/v1/assistant/sessions', {
         'conversationId': conversationId,
       });
-      if (context.identity != identity ||
+      if (current?.call() == false ||
+          context.identity != identity ||
           !context.foreground ||
           context.conversationId != conversationId ||
           !pageVisible) {
@@ -359,6 +493,7 @@ class VoiceConversationController {
       sessionId = (response['session'] as Map)['id'] as String;
       onStartupTiming?.call('assistant_session', watch.elapsedMilliseconds);
     }
+    if (current?.call() == false) return;
     livekit.requestedNarration = narrationAvailable && sessionId == null;
     livekit.onStartupTiming = onStartupTiming;
     livekit.onStartupStage = onStartupStage;
@@ -378,11 +513,17 @@ class VoiceConversationController {
       livekit.onStartupTiming = null;
       livekit.onStartupStage = null;
     }
+    if (current?.call() == false) {
+      await livekit.close();
+      return;
+    }
     _livekitStarted = true;
   }
 
   Future<void> startVoiceConversation() async {
-    if (!canStartDialogue || !context.foreground || context.disposed) return;
+    if (!_canActivateDialogue || !context.foreground || context.disposed) {
+      return;
+    }
     final generation = ++_dialogueGeneration;
     dialogueActive = true;
     dialogueNote = '';
@@ -418,7 +559,12 @@ class VoiceConversationController {
     );
   }
 
-  Future<void> endVoiceConversation([String note = '']) async {
+  Future<void> endVoiceConversation([
+    String note = '',
+    bool preservePage = true,
+  ]) async {
+    final attempt = _startup;
+    attempt?.cancelled = true;
     dialogueActive = false;
     _dialogueGeneration++;
     _dialogueQuestion = null;
@@ -429,7 +575,8 @@ class VoiceConversationController {
               : livekit.assistantHandoff
         : '';
     dialogueNote = note.isEmpty ? handoff : note;
-    if (note.isNotEmpty) {
+    if (preservePage && note.isNotEmpty) {
+      _failedStartup = attempt;
       presentationFailed(note);
     } else {
       hidePresentation();

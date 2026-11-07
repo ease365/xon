@@ -67,6 +67,9 @@ String apiFailureMessage(String code) => switch (code) {
   'livekit_signal_failed' ||
   'livekit_sync_failed' => '连续语音连接失败，请检查连接后重试。',
   'livekit_audio_failed' => '无法启用语音音频，请检查麦克风权限后重试。',
+  'assistant_call_handled' => '这通来电已经处理。你可以开启语音对话继续交流。',
+  'assistant_call_changed' ||
+  'assistant_call_not_found' => '来电状态已变化。你可以开启语音对话继续交流。',
   'voice_session_not_found' => '语音会话已结束，请重新开启语音对话。',
   'voice_reply_not_completed' => '电脑尚未确认本轮完成，暂不能播报。',
   'speech_busy' => '语音正在使用，请稍后再试。',

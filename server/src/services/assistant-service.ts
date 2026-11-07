@@ -412,7 +412,9 @@ export class AssistantService {
   }
   validateCall(id: string, session: AssistantSession) {
     const call = this.ownedCall(id, session.deviceId);
-    if (call.status !== 'accepted' || call.conversationId !== session.conversationId) throw new DomainError('assistant_call_changed', 409);
+    if (call.conversationId !== session.conversationId) throw new DomainError('assistant_call_changed', 409);
+    if (call.status === 'handled') throw new DomainError('assistant_call_handled', 409);
+    if (call.status !== 'accepted') throw new DomainError('assistant_call_changed', 409);
   }
   adopt(run: Run, deviceId: string) {
     const previous = this.store.assistant.taskForRun(run.id);
