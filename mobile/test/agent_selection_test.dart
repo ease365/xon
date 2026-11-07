@@ -175,4 +175,52 @@ void main() {
       c.dispose();
     },
   );
+  testWidgets('Agent choices use two columns and stack at large text sizes', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(400, 750);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final c = agentController(AgentsBackend());
+    await c.restore();
+    await c.selectAgent('codex');
+    c.agents = [
+      for (final agent in c.agents)
+        if (agent['id'] == 'opencode')
+          {...agent, 'available': false}
+        else
+          agent,
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: AgentPicker(controller: c)),
+      ),
+    );
+    final claude = find.byKey(const ValueKey('agent-choice:claude'));
+    final codex = find.byKey(const ValueKey('agent-choice:codex'));
+    expect(tester.getTopLeft(claude).dy, tester.getTopLeft(codex).dy);
+    expect(
+      find.descendant(of: codex, matching: find.byTooltip('当前 Agent')),
+      findsOneWidget,
+    );
+    expect(find.text('不可用'), findsOneWidget);
+    await tester.tap(find.text('OpenCode'));
+    await tester.pumpAndSettle();
+    expect(c.selectedAgent, 'codex');
+
+    tester.view.physicalSize = const Size(320, 420);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.7;
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(claude).dx, tester.getTopLeft(codex).dx);
+    expect(tester.getTopLeft(claude).dy, lessThan(tester.getTopLeft(codex).dy));
+    await tester.ensureVisible(find.text('Pi'));
+    await tester.tap(find.text('Pi'));
+    await tester.pumpAndSettle();
+    expect(c.selectedAgent, 'pi');
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    c.dispose();
+  });
 }

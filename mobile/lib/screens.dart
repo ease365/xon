@@ -278,10 +278,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (!mounted || action == null) return;
     switch (action) {
       case ConnectionAction.agent:
-        await showModalBottomSheet<void>(
-          context: context,
-          isScrollControlled: true,
-          showDragHandle: true,
+        await showXonBottomSheet<void>(
+          context,
           builder: (_) => AgentPicker(controller: c, closeOnSelect: true),
         );
       case ConnectionAction.reconnect:

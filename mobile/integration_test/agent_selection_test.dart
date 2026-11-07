@@ -65,6 +65,15 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('Agent：Codex'));
         await tester.pumpAndSettle();
+        expect(find.byTooltip('关闭 Agent 选择'), findsOneWidget);
+        expect(find.byTooltip('当前 Agent'), findsOneWidget);
+        if (const bool.fromEnvironment('XON_CAPTURE_AGENT_PICKER')) {
+          // ignore: avoid_print
+          print('XON_AGENT_PICKER_SHEET_READY');
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(seconds: 5)),
+          );
+        }
         await tester.tap(find.text('OpenCode'));
         await tester.pumpAndSettle();
         expect(controller.selectedAgent, 'opencode');

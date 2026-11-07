@@ -185,22 +185,20 @@ void main() {
         ];
       addTearDown(c.dispose);
       await tester.pumpWidget(XonApp(controller: c));
-      expect(find.textContaining('离线，请恢复'), findsOneWidget);
-      expect(
-        tester.widget<ListTile>(find.widgetWithText(ListTile, 'Codex')).enabled,
-        isFalse,
+      final choice = find.descendant(
+        of: find.byKey(const ValueKey('agent-choice:codex')),
+        matching: find.byType(InkWell),
       );
+      expect(find.text('连接电脑后即可选择 Agent。'), findsOneWidget);
+      expect(tester.widget<InkWell>(choice).onTap, isNull);
       expect(find.byTooltip('新对话'), findsNothing);
       expect(find.byKey(const ValueKey('message-composer')), findsNothing);
       expect(find.byKey(const ValueKey('header-connection')), findsOneWidget);
       c.online = true;
       c.refresh();
       await tester.pump();
-      expect(find.textContaining('已连接 电脑'), findsOneWidget);
-      expect(
-        tester.widget<ListTile>(find.widgetWithText(ListTile, 'Codex')).enabled,
-        isTrue,
-      );
+      expect(find.text('沿用电脑上的登录和配置。'), findsOneWidget);
+      expect(tester.widget<InkWell>(choice).onTap, isNotNull);
     },
   );
   testWidgets('long header fits narrow screens with enlarged text', (
