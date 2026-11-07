@@ -336,11 +336,16 @@ class VoiceConversationController {
   }
 
   bool _livekitStarted = false;
-  Future<void> prepareLiveKit(String conversationId, {String? callId}) async {
+  Future<void> prepareLiveKit(
+    String conversationId, {
+    String? callId,
+    void Function(String, int)? onStartupTiming,
+  }) async {
     if (!livekitAvailable) throw ApiFailure('livekit_unavailable');
     final api = context.api!, identity = context.identity!;
     String? sessionId;
     if (assistantAvailable) {
+      final watch = Stopwatch()..start();
       final response = await api.request('POST', '/v1/assistant/sessions', {
         'conversationId': conversationId,
       });
@@ -351,18 +356,24 @@ class VoiceConversationController {
         throw ApiFailure('connection_changed');
       }
       sessionId = (response['session'] as Map)['id'] as String;
+      onStartupTiming?.call('assistant_session', watch.elapsedMilliseconds);
     }
     livekit.requestedNarration = narrationAvailable && sessionId == null;
-    if (sessionId == null) {
-      await livekit.start(api, identity, conversationId);
-    } else {
-      await livekit.startAssistant(
-        api,
-        identity,
-        conversationId,
-        sessionId,
-        callId: callId,
-      );
+    livekit.onStartupTiming = onStartupTiming;
+    try {
+      if (sessionId == null) {
+        await livekit.start(api, identity, conversationId);
+      } else {
+        await livekit.startAssistant(
+          api,
+          identity,
+          conversationId,
+          sessionId,
+          callId: callId,
+        );
+      }
+    } finally {
+      livekit.onStartupTiming = null;
     }
     _livekitStarted = true;
   }

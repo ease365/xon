@@ -8,8 +8,11 @@ import { spawnSync } from 'node:child_process';
 
 const version = '1.13.11';
 const ip = process.argv[2];
-const repair = process.argv[3] === '--repair-lan-candidates';
-if (process.platform !== 'linux' || process.arch !== 'x64' || !isIPv4(ip ?? '') || process.argv.length > 4 || (process.argv[3] && !repair)) throw new Error('Usage on Debian x64: node scripts/setup-livekit.mjs LAN_IP [--repair-lan-candidates]');
+const action = process.argv[3];
+const configActions = ['--repair-lan-candidates', '--enable-ice-lite', '--disable-ice-lite'];
+if (process.platform !== 'linux' || process.arch !== 'x64' || !isIPv4(ip ?? '') || process.argv.length > 4 || (action && !configActions.includes(action))) {
+  throw new Error('Usage on Debian x64: node scripts/setup-livekit.mjs LAN_IP [--repair-lan-candidates | --enable-ice-lite | --disable-ice-lite]');
+}
 const configDir = dirname(resolve(process.env.XON_CONFIG ?? join(homedir(), '.config/xon/config.json')));
 const directory = join(homedir(), '.local/share/xon/livekit', version);
 const archive = `livekit_${version}_linux_amd64.tar.gz`;
@@ -31,20 +34,30 @@ try { await readFile(binary); } catch (error) {
 const envPath = join(configDir, 'livekit.env'), yamlPath = join(configDir, 'livekit.yaml');
 try {
   await readFile(envPath);
-  if (repair) {
+  if (action) {
     const yaml = await readFile(yamlPath, 'utf8');
-    const previous = `rtc:\n  node_ip: ${ip}\n  use_external_ip: false\n`;
-    const corrected = `rtc:\n  use_external_ip: false\n  ips:\n    includes: ["${ip}/32", "127.0.0.1/32"]\n`;
-    if (yaml.includes(previous)) {
+    const lan = `rtc:\n  use_external_ip: false\n  ips:\n    includes: ["${ip}/32", "127.0.0.1/32"]\n`;
+    const liteLan = lan.replace('  use_external_ip: false\n', '  use_external_ip: false\n  use_ice_lite: true\n');
+    let previous, corrected;
+    if (action === '--repair-lan-candidates') {
+      previous = `rtc:\n  node_ip: ${ip}\n  use_external_ip: false\n`;
+      corrected = lan;
+    } else {
+      // Only toggle the generated LAN block, never rewrite a custom RTC setup.
+      const ports = '  enable_loopback_candidate: true\n  udp_port: 7882\n  tcp_port: 7881\nkeys:\n';
+      const regular = lan + ports, lite = liteLan + ports;
+      [previous, corrected] = action === '--enable-ice-lite' ? [regular, lite] : [lite, regular];
+    }
+    if (yaml.includes(corrected) || (action === '--repair-lan-candidates' && yaml.includes(liteLan))) console.log('LiveKit 配置已符合要求，未作更改。');
+    else if (yaml.includes(previous)) {
       const temporary = `${yamlPath}.${randomBytes(6).toString('hex')}.tmp`;
       await writeFile(temporary, yaml.replace(previous, corrected), { mode: 0o600, flag: 'wx' });
       try { await rename(temporary, yamlPath); } finally { await rm(temporary, { force: true }); }
-      console.log('已修正本工具生成的 LAN 候选配置，凭据不变；尚未重启服务。');
-    } else if (yaml.includes(corrected)) console.log('LAN 候选配置已修正；未作更改。');
-    else throw new Error('livekit_lan_config_unexpected');
-  } else console.log(`LiveKit ${version} 已配置；未修改现有配置。`);
+      console.log('已更新本工具生成的 LiveKit LAN 配置，待服务下次启动时生效。');
+    } else throw new Error('livekit_lan_config_unexpected');
+  } else console.log(`LiveKit ${version} 已配置，保留现有配置。`);
 } catch (error) {
-  if (error.code !== 'ENOENT' || repair) throw error;
+  if (error.code !== 'ENOENT' || action) throw error;
   const key = randomBytes(12).toString('hex'), secret = randomBytes(32).toString('hex');
   await writeFile(yamlPath, `port: 7880\nbind_addresses: ["127.0.0.1"]\nrtc:\n  use_external_ip: false\n  ips:\n    includes: ["${ip}/32", "127.0.0.1/32"]\n  enable_loopback_candidate: true\n  udp_port: 7882\n  tcp_port: 7881\nkeys:\n  ${key}: ${secret}\nroom:\n  auto_create: false\nlogging:\n  level: error\n`, { flag: 'wx', mode: 0o600 });
   const fields = { XON_LIVEKIT_URL: 'ws://127.0.0.1:7880', XON_LIVEKIT_API_KEY: key, XON_LIVEKIT_API_SECRET: secret, XON_LIVEKIT_BINARY: binary, XON_LIVEKIT_CONFIG: yamlPath };

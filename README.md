@@ -180,6 +180,16 @@ node scripts/setup-livekit.mjs LAN_IP
 
 此命令下载并核验固定版本的 LiveKit，生成私有配置，不启动或重启电脑端服务。启用前仍需核对活动任务。信令/API 仅监听 loopback，手机通过原 HTTPS/WSS 入口连接。
 
+语音开通话的分段耗时记录在手机「连接诊断」中。服务端建房和手机信令、媒体就绪、启麦使用毫秒计时。
+
+若同一局域网连接的媒体建立偏慢，可给本工具生成的配置启用 ICE Lite。对经过 NAT 或使用 VPN 的连接，先在隔离环境验证连接性。以下命令只更新配置，待服务下次启动时生效。
+
+```sh
+node scripts/setup-livekit.mjs LAN_IP --enable-ice-lite
+```
+
+需要恢复完整 ICE 时，执行同一命令并将选项换为 `--disable-ice-lite`。
+
 ## 脚本说明
 
 | 类别 | 脚本 |

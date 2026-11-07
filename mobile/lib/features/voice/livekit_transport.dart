@@ -10,6 +10,10 @@ import 'package:livekit_client/src/core/engine.dart';
 // ignore: implementation_imports
 import 'package:livekit_client/src/core/signal_client.dart';
 // ignore: implementation_imports
+import 'package:livekit_client/src/extensions.dart';
+// ignore: implementation_imports
+import 'package:livekit_client/src/internal/events.dart';
+// ignore: implementation_imports
 import 'package:livekit_client/src/support/websocket.dart';
 
 import '../../data.dart';
@@ -54,20 +58,39 @@ WebSocketConnector pinnedLiveKitConnector(ServerIdentity identity) =>
       }
     };
 
-lk.Room pinnedLiveKitRoom(ServerIdentity identity) => lk.Room(
-  engine: Engine(
+lk.Room pinnedLiveKitRoom(
+  ServerIdentity identity, {
+  void Function(String)? onJoinMilestone,
+}) {
+  final signal = SignalClient(pinnedLiveKitConnector(identity));
+  final engine = Engine(
     connectOptions: const lk.ConnectOptions(),
     roomOptions: const lk.RoomOptions(),
-    signalClient: SignalClient(pinnedLiveKitConnector(identity)),
-  ),
-  roomOptions: const lk.RoomOptions(
-    defaultAudioCaptureOptions: lk.AudioCaptureOptions(
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: true,
+    signalClient: signal,
+  );
+  if (onJoinMilestone != null) {
+    signal.events.once<SignalConnectedEvent>(
+      (_) => onJoinMilestone('join_signal_ready'),
+    );
+    engine.events.once<EngineJoinResponseEvent>(
+      (_) => onJoinMilestone('join_response_ready'),
+    );
+    engine.events.once<EnginePeerStateUpdatedEvent>(
+      (_) => onJoinMilestone('join_media_ready'),
+      filter: (event) => event.isPrimary && event.state.isConnected(),
+    );
+  }
+  return lk.Room(
+    engine: engine,
+    roomOptions: const lk.RoomOptions(
+      defaultAudioCaptureOptions: lk.AudioCaptureOptions(
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      ),
     ),
-  ),
-);
+  );
+}
 
 class _PinnedSocket extends LiveKitWebSocket {
   final WebSocket socket;

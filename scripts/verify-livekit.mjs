@@ -18,8 +18,9 @@ assert.ok(binary, 'XON_TEST_LIVEKIT_BINARY required');
 const rtcPort = Number(process.env.XON_TEST_RTC_PORT ?? '17880');
 const config = { url: `ws://127.0.0.1:${rtcPort}`, apiKey: randomBytes(12).toString('hex'), apiSecret: randomBytes(32).toString('hex') };
 Object.assign(process.env, { XON_LIVEKIT_URL: config.url, XON_LIVEKIT_API_KEY: config.apiKey, XON_LIVEKIT_API_SECRET: config.apiSecret });
+const iceLite = process.argv.includes('--ice-lite') ? '  use_ice_lite: true\n' : '';
 const yaml = join(root, 'livekit.yaml');
-await writeFile(yaml, `port: ${rtcPort}\nbind_addresses: ["127.0.0.1"]\nrtc:\n  use_external_ip: false\n  ips:\n    includes: ["${process.env.XON_TEST_LAN_IP ?? '127.0.0.1'}/32", "127.0.0.1/32"]\n  enable_loopback_candidate: true\n  udp_port: ${rtcPort + 2}\n  tcp_port: ${rtcPort + 1}\nkeys:\n  ${config.apiKey}: ${config.apiSecret}\nlogging:\n  level: error\n`, { mode: 0o600 });
+await writeFile(yaml, `port: ${rtcPort}\nbind_addresses: ["127.0.0.1"]\nrtc:\n  use_external_ip: false\n${iceLite}  ips:\n    includes: ["${process.env.XON_TEST_LAN_IP ?? '127.0.0.1'}/32", "127.0.0.1/32"]\n  enable_loopback_candidate: true\n  udp_port: ${rtcPort + 2}\n  tcp_port: ${rtcPort + 1}\nkeys:\n  ${config.apiKey}: ${config.apiSecret}\nlogging:\n  level: error\n`, { mode: 0o600 });
 const livekit = new LiveKitProcess();
 const store = new Store(':memory:');
 const device = store.pair(store.newPairing().secret, 'isolated-phone');
@@ -85,6 +86,10 @@ try {
   const session = await request('POST', '/v1/voice/sessions', { id, conversationId: conversation.id,...(narrationProbe ? {xonNarration:true} : {}) });
   const replay = await request('POST', '/v1/voice/sessions', { id, conversationId: conversation.id,...(narrationProbe ? {xonNarration:true} : {}) });
   assert.equal(replay.token, session.token);
+  assert.deepEqual(replay.startupMs, session.startupMs);
+  for (const phase of ['availability', 'previous_room', 'vad', 'create_room', 'agent_join', 'agent_start', 'total']) {
+    assert.ok(Number.isInteger(session.startupMs[phase]) && session.startupMs[phase] >= 0);
+  }
   const stranger = store.pair(store.newPairing().secret, 'other-isolated-phone');
   assert.equal((await app.inject({ method: 'DELETE', url: `/v1/voice/sessions/${id}`, headers: { authorization: `Bearer ${stranger.token}` } })).statusCode, 404);
   assert.equal((await app.inject({ method: 'POST', url: `/v1/voice/sessions/${id}/control`, headers: { authorization: `Bearer ${device.token}` }, payload: { type: 'speak', purpose: 'reply', speechId: 'early', text: '未完成的回答' } })).statusCode, 409);

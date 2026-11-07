@@ -59,6 +59,7 @@ class LiveKitSpeech extends SpeechController {
   void Function()? onFailure;
   String? runId;
   String purpose = 'reply';
+  void Function(String, int)? onStartupTiming;
   String connectionStage = 'idle';
   String connectionFailureKind = '';
   Future<void> start(
@@ -88,9 +89,18 @@ class LiveKitSpeech extends SpeechController {
     String? assistantSessionId,
     String? callId,
   }) async {
+    final report = onStartupTiming;
+    final watch = Stopwatch()..start();
+    void mark(String stage) {
+      final elapsed = watch.elapsedMilliseconds;
+      watch.reset();
+      report?.call(stage, elapsed);
+    }
+
     hierarchicalLoggingEnabled = true;
     lk.disableLogging();
     await close();
+    mark('close_previous_audio');
     final epoch = ++_epoch;
     assistantMode = assistantSessionId != null;
     assistantTurns.clear();
@@ -114,9 +124,31 @@ class LiveKitSpeech extends SpeechController {
         'callId': ?callId,
       });
       if (!_open || epoch != _epoch) return;
+      mark('create_session_http');
+      if (session['startupMs'] case final Map timings) {
+        for (final phase in const [
+          'availability',
+          'previous_room',
+          'vad',
+          'create_room',
+          'agent_join',
+          'agent_start',
+          'total',
+        ]) {
+          final value = timings[phase];
+          if (value is int && value >= 0 && value <= 120000) {
+            report?.call('server_$phase', value);
+          }
+        }
+      }
       xonNarrationAvailable = session['xonNarration'] == true;
       await withLiveKitPin(identity, () async {
-        final room = pinnedLiveKitRoom(identity);
+        final joinWatch = Stopwatch();
+        final room = pinnedLiveKitRoom(
+          identity,
+          onJoinMilestone: (stage) =>
+              report?.call(stage, joinWatch.elapsedMilliseconds),
+        );
         _room = room;
         _listener = room.createListener()
           ..on<lk.DataReceivedEvent>((event) {
@@ -146,6 +178,7 @@ class LiveKitSpeech extends SpeechController {
             }
           });
         connectionStage = 'signal';
+        joinWatch.start();
         await room.connect(
           identity.url
               .replace(scheme: 'wss', path: session['path'] as String)
@@ -153,10 +186,12 @@ class LiveKitSpeech extends SpeechController {
           session['token'] as String,
         );
         if (!_open || epoch != _epoch) return;
+        mark('join_room');
         if (assistantMode) {
           connectionStage = 'sync';
           await control({'type': 'sync'});
           if (!_open || epoch != _epoch) return;
+          mark('sync_room');
         }
         connectionStage = 'audio';
         await lk.AudioManager.instance.setSpeakerOutputPreferred(true);
@@ -164,6 +199,7 @@ class LiveKitSpeech extends SpeechController {
           true,
         );
         if (!_open || epoch != _epoch) return;
+        mark('enable_microphone');
         final track = microphone?.track;
         if (track is lk.LocalAudioTrack) {
           unawaited(inputMeter.attach(LiveKitInputLevels(track)));
@@ -171,6 +207,7 @@ class LiveKitSpeech extends SpeechController {
         if (!assistantMode) {
           connectionStage = 'sync';
           final sync = await control({'type': 'sync'});
+          mark('sync_room');
           for (final event in sync['pending'] as List? ?? []) {
             receive(Map<String, dynamic>.from(event as Map));
           }
@@ -181,6 +218,11 @@ class LiveKitSpeech extends SpeechController {
         _notify();
       }
     } catch (failure) {
+      mark(
+        failure is lk.MediaConnectException
+            ? 'failed_media'
+            : 'failed_$connectionStage',
+      );
       connectionFailureKind = failure.runtimeType.toString();
       if (failure is lk.ConnectException) {
         connectionFailureKind =

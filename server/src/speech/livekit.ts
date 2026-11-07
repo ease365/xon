@@ -17,6 +17,7 @@ export type { LiveKitConfig } from './livekit-config.js';
 type Session = {
   id: string; conversationId: string; deviceId: string; authToken: string;
   roomName: string; phone: string; token: string; room: Room; agent: voice.AgentSession; xonNarration: boolean;
+  startupMs: Record<string, number>;
   assistant?: AssistantSession; callId?: string; assistantConnected?: boolean;
   timer?: NodeJS.Timeout; authTimer?: NodeJS.Timeout; speechId?: string; narrationRunId?: string; closed: boolean; turns: Map<string, string>;
 };
@@ -52,7 +53,16 @@ export class LiveKitVoice {
     return token.toJwt();
   }
   async create(id: string, conversationId: string, deviceId: string, authToken: string, xonNarration = false, assistantSessionId?: string, callId?: string) {
+    const startupMs: Record<string, number> = {};
+    const started = performance.now();
+    let previous = started;
+    const mark = (phase: string) => {
+      const now = performance.now();
+      startupMs[phase] = Math.round(now - previous);
+      previous = now;
+    };
     if (!await this.available()) throw new DomainError('livekit_unavailable', 503);
+    mark('availability');
     const existing = this.sessions.get(id);
     if (existing) {
       if (existing.deviceId !== deviceId || existing.conversationId !== conversationId || existing.xonNarration !== xonNarration || existing.assistant?.id !== assistantSessionId || existing.callId !== callId) throw new DomainError('voice_session_conflict', 409);
@@ -71,12 +81,15 @@ export class LiveKitVoice {
     this.creating.add(deviceId);
     try {
       for (const s of this.sessions.values()) if (s.deviceId === deviceId) await this.close(s.id, deviceId);
+      mark('previous_room');
       initializeLogger({ pretty: false, level: 'silent' });
       // Keep closed VAD streams and their audio buffers out of future sessions.
       const detector = compatibleVAD(await VAD.load({ minSpeechDuration: 500, minSilenceDuration: 1200, prefixPaddingDuration: 300, maxBufferedSpeech: 60000 }));
+      mark('vad');
       if (this.stopped) throw new DomainError('host_stopping', 503);
       const roomName = `xon-${id}`, phone = `phone-${id}`;
       await this.client().createRoom({ name: roomName, maxParticipants: 2, emptyTimeout: 20, departureTimeout: 10 });
+      mark('create_room');
       const room = new Room();
       const agent = new voice.AgentSession({
         vad: detector, stt: new LiveKitSTT(this.speech, detector, () => { const current = this.sessions.get(id); if (current) void this.send(current, { type: 'speech.empty' }); }), tts: new LiveKitTTS(this.speech,xonNarration),
@@ -84,7 +97,7 @@ export class LiveKitVoice {
           interruption: { mode: 'vad', minDuration: 500, falseInterruptionTimeout: 2000, resumeFalseInterruption: true },
           preemptiveGeneration: { enabled: false } },
       });
-      const s: Session = { id, conversationId, deviceId, authToken, roomName, phone, token: await this.token(roomName, phone), room, agent, closed: false, turns: new Map(),xonNarration,assistant,callId };
+      const s: Session = { id, conversationId, deviceId, authToken, roomName, phone, token: await this.token(roomName, phone), room, agent, closed: false, turns: new Map(),xonNarration,assistant,callId,startupMs };
       this.sessions.set(id, s);
       s.authTimer = setInterval(() => { if (this.coordinator.store.authenticate(authToken) !== deviceId) void this.close(id, deviceId); }, 1000);
       s.timer = setTimeout(() => { void this.close(id, deviceId); }, 30000);
@@ -100,6 +113,7 @@ export class LiveKitVoice {
           if (e.newState === 'speaking' && s.narrationRunId) void this.send(s,{type:'narration.playing',runId:s.narrationRunId});
         });
         await room.connect(this.config!.url, await this.token(roomName, `agent-${id}`), { autoSubscribe: true, dynacast: false });
+        mark('agent_join');
         await agent.start({ room, record: false, inputOptions: { participantIdentity: phone, textEnabled: false }, outputOptions: { transcriptionEnabled: false },
           agent: new BridgeAgent(text => {
             if (s.closed || this.coordinator.store.authenticate(s.authToken) !== s.deviceId) return;
@@ -119,6 +133,7 @@ export class LiveKitVoice {
             void this.send(s, { type: 'final', turnId, text });
           }),
         });
+        mark('agent_start');
         if (xonNarration) {
           this.coordinator.narration.connect(id,{
             conversationId,deviceId,
@@ -146,11 +161,12 @@ export class LiveKitVoice {
             },
           });
         }
+        startupMs.total = Math.round(performance.now() - started);
         return this.response(s);
       } catch { await this.close(id, deviceId); throw new DomainError('livekit_unavailable', 503); }
     } finally { this.creating.delete(deviceId); }
   }
-  private response(s: Session) { return { id: s.id, token: s.token, path: '/v1/livekit', xonNarration:s.xonNarration, ...(s.assistant ? { assistant: true } : {}), narrationBusy:this.coordinator.narration.busy(s.id), pending: [...s.turns].map(([turnId, text]) => ({ type: 'final', turnId, text })) }; }
+  private response(s: Session) { return { id: s.id, token: s.token, path: '/v1/livekit', startupMs: s.startupMs, xonNarration:s.xonNarration, ...(s.assistant ? { assistant: true } : {}), narrationBusy:this.coordinator.narration.busy(s.id), pending: [...s.turns].map(([turnId, text]) => ({ type: 'final', turnId, text })) }; }
   private owned(id: string, deviceId: string) {
     const s = this.sessions.get(id);
     if (!s || s.closed || s.deviceId !== deviceId || this.coordinator.store.authenticate(s.authToken) !== deviceId) throw new DomainError('voice_session_not_found', 404);
