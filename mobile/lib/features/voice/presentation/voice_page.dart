@@ -139,9 +139,9 @@ class VoicePage extends StatelessWidget {
                         size: failed ? 24 : 30,
                       ),
                     ),
-                    middle: const Text(
-                      'Xon',
-                      style: TextStyle(
+                    middle: Text(
+                      c.assistantAvailable ? 'Xon 小助手' : 'Xon',
+                      style: const TextStyle(
                         fontSize: 20,
                         fontWeight: FontWeight.w600,
                       ),
@@ -223,6 +223,8 @@ class VoicePage extends StatelessWidget {
                                     ? voice.pageError!
                                     : c.dialogueNote.isNotEmpty
                                     ? c.dialogueNote
+                                    : voice.livekit.assistantHandoff.isNotEmpty
+                                    ? voice.livekit.assistantHandoff
                                     : '停顿后自动发送 · 开口即可打断',
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(
@@ -251,7 +253,9 @@ class VoicePage extends StatelessWidget {
                       ),
                     ),
                     VoiceTranscriptView(
-                      turns: voiceTurnsForChat(c),
+                      turns: voice.livekit.assistantMode
+                          ? const []
+                          : voiceTurnsForChat(c),
                       liveState: Object.hash(
                         c.draft,
                         Object.hashAll(c.interactions.map((i) => i['id'])),
@@ -276,6 +280,16 @@ class VoicePage extends StatelessWidget {
                               ],
                             ),
                           ),
+                        if (voice.livekit.assistantMode)
+                          for (final turn in voice.livekit.assistantTurns)
+                            ListTile(
+                              title: Text(
+                                turn['user'] == null ? 'Xon 小助手' : '你',
+                              ),
+                              subtitle: SelectableText(
+                                (turn['user'] ?? turn['reply']) as String,
+                              ),
+                            ),
                         VoiceLivePanels(controller: c),
                       ],
                     ),

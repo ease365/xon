@@ -16,7 +16,7 @@ String voiceRandomId() => List.generate(
   (_) => Random.secure().nextInt(256).toRadixString(16).padLeft(2, '0'),
 ).join();
 
-// The phone still owns durable sends. The room carries audio and final utterances.
+// Assistant turns are accepted on the host. Legacy voice still sends from the phone.
 class LiveKitSpeech extends SpeechController {
   final inputMeter = VoiceInputMeter();
   // Null preserves reported-playback fallback before SDK speaker telemetry.
@@ -31,6 +31,10 @@ class LiveKitSpeech extends SpeechController {
   bool _open = false, _gone = false;
   bool xonNarrationAvailable = false, narrationBusy = false;
   bool requestedNarration = false;
+  bool assistantMode = false;
+  final assistantTurns = <Json>[];
+  String assistantHandoff = '';
+  bool assistantUnconfirmed = false;
   String? _narrationRunId;
   String progressText = '';
   final managedRuns = <String>{}, _narrationDone = <String>{};
@@ -61,11 +65,37 @@ class LiveKitSpeech extends SpeechController {
     ServerApi api,
     ServerIdentity identity,
     String conversationId,
-  ) async {
+  ) => _start(api, identity, conversationId);
+
+  Future<void> startAssistant(
+    ServerApi api,
+    ServerIdentity identity,
+    String conversationId,
+    String sessionId, {
+    String? callId,
+  }) => _start(
+    api,
+    identity,
+    conversationId,
+    assistantSessionId: sessionId,
+    callId: callId,
+  );
+
+  Future<void> _start(
+    ServerApi api,
+    ServerIdentity identity,
+    String conversationId, {
+    String? assistantSessionId,
+    String? callId,
+  }) async {
     hierarchicalLoggingEnabled = true;
     lk.disableLogging();
     await close();
     final epoch = ++_epoch;
+    assistantMode = assistantSessionId != null;
+    assistantTurns.clear();
+    assistantHandoff = '';
+    assistantUnconfirmed = false;
     _api = api;
     _sessionId = voiceRandomId();
     _open = true;
@@ -80,6 +110,8 @@ class LiveKitSpeech extends SpeechController {
         'id': _sessionId,
         'conversationId': conversationId,
         if (requestedNarration) 'xonNarration': true,
+        'assistantSessionId': ?assistantSessionId,
+        'callId': ?callId,
       });
       if (!_open || epoch != _epoch) return;
       xonNarrationAvailable = session['xonNarration'] == true;
@@ -121,6 +153,11 @@ class LiveKitSpeech extends SpeechController {
           session['token'] as String,
         );
         if (!_open || epoch != _epoch) return;
+        if (assistantMode) {
+          connectionStage = 'sync';
+          await control({'type': 'sync'});
+          if (!_open || epoch != _epoch) return;
+        }
         connectionStage = 'audio';
         await lk.AudioManager.instance.setSpeakerOutputPreferred(true);
         final microphone = await room.localParticipant!.setMicrophoneEnabled(
@@ -131,14 +168,16 @@ class LiveKitSpeech extends SpeechController {
         if (track is lk.LocalAudioTrack) {
           unawaited(inputMeter.attach(LiveKitInputLevels(track)));
         }
-        connectionStage = 'sync';
-        final sync = await control({'type': 'sync'});
-        for (final event in sync['pending'] as List? ?? []) {
-          receive(Map<String, dynamic>.from(event as Map));
+        if (!assistantMode) {
+          connectionStage = 'sync';
+          final sync = await control({'type': 'sync'});
+          for (final event in sync['pending'] as List? ?? []) {
+            receive(Map<String, dynamic>.from(event as Map));
+          }
         }
       });
       if (_open && epoch == _epoch) {
-        state = 'recording';
+        if (state == 'connecting') state = 'recording';
         _notify();
       }
     } catch (failure) {
@@ -214,9 +253,29 @@ class LiveKitSpeech extends SpeechController {
         }
       case 'speech.start':
         _noInput?.cancel();
+        if (assistantMode) assistantUnconfirmed = true;
       case 'partial':
         _noInput?.cancel();
         transcript = event['text'] as String? ?? '';
+        _notify();
+      case 'assistant.received':
+        assistantUnconfirmed = false;
+        transcript = '';
+        assistantHandoff = '已收到这句话，正在处理。';
+        assistantTurns.add({'id': event['turnId'], 'user': event['text']});
+        state = 'synthesizing';
+        _notify();
+      case 'assistant.turn':
+        assistantHandoff = event['taskId'] != null
+            ? '已接单，挂断后任务继续。'
+            : event['status'] == 'failed'
+            ? '这句话处理失败，请查看助手记录。'
+            : '这句话已处理。';
+        _notify();
+      case 'assistant.reply':
+        _speechId = event['speechId'] as String;
+        assistantTurns.add({'id': _speechId, 'reply': event['text']});
+        state = 'synthesizing';
         _notify();
       case 'final':
         _noInput?.cancel();

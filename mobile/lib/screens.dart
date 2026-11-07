@@ -1,3 +1,6 @@
+import 'features/assistant/assistant_records.dart';
+import 'features/assistant/assistant_standby.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -67,6 +70,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     sidebarDay = ValueNotifier(sidebarCalendarDay());
     WidgetsBinding.instance.addObserver(this);
     c.addListener(changed);
+    AssistantStandby.platform.setMethodCallHandler((call) async {
+      if (call.method == 'answerReady') {
+        _standbyCallMayBePending = true;
+        await _takeStandbyCall();
+      }
+    });
     keepVoiceScreenAwake(c.dialogueActive || c.voiceStarting);
   }
 
@@ -81,14 +90,44 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
+  bool _takingStandbyCall = false, _standbyCallMayBePending = true;
+  Future<void> _takeStandbyCall() async {
+    if (!_standbyCallMayBePending ||
+        _takingStandbyCall ||
+        !mounted ||
+        !c.online ||
+        !c.hasAssistant ||
+        c.voiceStarting ||
+        c.dialogueActive) {
+      return;
+    }
+    _takingStandbyCall = true;
+    _standbyCallMayBePending = false;
+    try {
+      final id = await AssistantStandby.takeCall();
+      if (id != null && mounted) {
+        Navigator.of(context).popUntil((route) => route.isFirst);
+        await _assistantCall(id, true);
+      }
+    } on PlatformException {
+      // A failed native handoff remains visible in assistant records.
+    } finally {
+      _takingStandbyCall = false;
+    }
+  }
+
   void changed() {
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+      unawaited(_takeStandbyCall());
+    }
     keepVoiceScreenAwake(c.dialogueActive || c.voiceStarting);
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      unawaited(c.foreground(true));
+      _standbyCallMayBePending = true;
+      unawaited(c.foreground(true).then((_) => _takeStandbyCall()));
     }
     if (state == AppLifecycleState.paused) {
       unawaited(c.foreground(false));
@@ -97,6 +136,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    AssistantStandby.platform.setMethodCallHandler(null);
     keepVoiceScreenAwake(false);
     WidgetsBinding.instance.removeObserver(this);
     c.removeListener(changed);
@@ -261,6 +301,73 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         unawaited(c.forget());
     }
   }
+
+  Future<void> _assistantCall(String id, bool accept) async {
+    try {
+      await c.assistantCallAction(id, accept: accept);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('来电未能接通，请检查连接或在助手记录中查看。')));
+    }
+  }
+
+  Widget _assistantActions() => ListenableBuilder(
+    listenable: Listenable.merge([c, c.assistantFeed]),
+    builder: (context, _) {
+      if (!c.hasAssistant || !c.online || c.dialogueActive || c.voiceStarting) {
+        return const SizedBox.shrink();
+      }
+      final call = c.assistantFeed.offers.firstOrNull;
+      return Column(
+        children: [
+          if (call != null)
+            ListTile(
+              leading: const Icon(Icons.phone_in_talk_outlined),
+              title: const Text('Xon 小助手'),
+              subtitle: Text(assistantCallLabel(call)),
+              trailing: Wrap(
+                children: [
+                  TextButton(
+                    onPressed: () =>
+                        _assistantCall(call['id'] as String, false),
+                    child: const Text('拒接'),
+                  ),
+                  FilledButton.tonal(
+                    onPressed: () => _assistantCall(call['id'] as String, true),
+                    child: const Text('接听'),
+                  ),
+                ],
+              ),
+            ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Wrap(
+              children: [
+                if (c.assistantAvailable &&
+                    c.canStartDialogue &&
+                    (c.activeRun != null || c.draft.isNotEmpty))
+                  TextButton.icon(
+                    onPressed: c.startVoiceConversation,
+                    icon: const Icon(Icons.headset_mic_outlined),
+                    label: const Text('和小助手说话'),
+                  ),
+                TextButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => AssistantRecords(controller: c),
+                    ),
+                  ),
+                  child: const Text('助手记录'),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    },
+  );
 
   void appSettings() {
     FocusManager.instance.primaryFocus?.unfocus();
@@ -856,6 +963,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                         ],
                       ),
                     ),
+                    _assistantActions(),
                     Expanded(
                       child: ChatTimeline(
                         controller: c,

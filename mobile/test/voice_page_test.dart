@@ -22,7 +22,79 @@ class _SlowVoiceSubmitApi extends VoicePageApi {
   }
 }
 
+class _AssistantVoiceApi extends VoicePageApi {
+  @override
+  Future<Json> request(String method, String path, [Json? body]) async {
+    if (path == '/v1/host') {
+      return {
+        'speech': {
+          'configured': true,
+          'livekit': {
+            'available': true,
+            'assistant': ['claude'],
+          },
+        },
+      };
+    }
+    if (path == '/v1/assistant/sessions') {
+      expect(body?['conversationId'], 'c1');
+      return {
+        'session': {'id': 'session'},
+      };
+    }
+    return super.request(method, path, body);
+  }
+}
+
+class _AssistantVoiceRoom extends VoicePageRoom {
+  @override
+  Future<void> startAssistant(
+    ServerApi api,
+    ServerIdentity identity,
+    String conversationId,
+    String sessionId, {
+    String? callId,
+  }) async {
+    expect(sessionId, 'session');
+    assistantMode = true;
+    state = 'recording';
+  }
+}
+
 void main() {
+  testWidgets(
+    'assistant stays available during execution and leaves durable handoff without submitting a draft',
+    (tester) async {
+      final api = _AssistantVoiceApi()
+        ..runs.add({'id': 'current', 'status': 'running'});
+      final room = _AssistantVoiceRoom();
+      final c = voicePageChat(api, room);
+      addTearDown(c.dispose);
+      await tester.runAsync(c.restore);
+      await tester.pumpWidget(XonApp(controller: c));
+      await tester.pump();
+      expect(c.activeRun?['id'], 'current');
+      await tester.runAsync(() async {
+        await tester.tap(find.text('和小助手说话'));
+        await flush();
+      });
+      await tester.pump();
+      expect(find.text('Xon 小助手'), findsOneWidget);
+      expect(room.recordings, isEmpty);
+      room.assistantHandoff = '已接单，挂断后任务继续。';
+      room.changed();
+      await tester.pump();
+      expect(find.text(room.assistantHandoff), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('voice-end')));
+      await tester.runAsync(flush);
+      await tester.pump();
+      expect(c.dialogueActive, false);
+      expect(c.activeRun?['id'], 'current');
+      expect(c.dialogueNote, '已接单，挂断后任务继续。');
+      expect(api.submissions, isEmpty);
+    },
+  );
+
   testWidgets(
     'fullscreen opens before connecting; minimizing and expanding preserve one room and text mode',
     (tester) async {

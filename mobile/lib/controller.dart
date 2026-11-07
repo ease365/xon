@@ -1,3 +1,6 @@
+import 'features/assistant/assistant_feed.dart';
+import 'features/assistant/assistant_standby.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -379,6 +382,79 @@ class ChatController extends ChangeNotifier {
       ? '尚未配对'
       : '离线';
   bool voiceConfigured = false;
+  final assistantFeed = AssistantFeed();
+  Set<String> _assistantProviders = {};
+  bool get hasAssistant => _assistantProviders.isNotEmpty;
+  bool get assistantAvailable =>
+      _assistantProviders.contains(selectedAgent ?? 'claude');
+  Future<Json> assistantSnapshot({String? conversation}) async {
+    if (!online || _api == null) throw ApiFailure('connection_required');
+    return _api!.request(
+      'GET',
+      conversation == null
+          ? '/v1/assistant/snapshot'
+          : '/v1/assistant/snapshot?conversationId=$conversation',
+    );
+  }
+
+  Future<void> adoptAssistantRun(String conversation) async {
+    if (!online || _api == null || conversation != conversationId) {
+      throw ApiFailure('connection_required');
+    }
+    await _api!.request(
+      'POST',
+      '/v1/assistant/conversations/$conversation/adopt',
+    );
+  }
+
+  Future<void> assistantTaskAction(
+    String id,
+    String action, {
+    String? requestId,
+  }) async {
+    if (!online || _api == null) throw ApiFailure('connection_required');
+    if (action == 'cancel') {
+      await _api!.request('DELETE', '/v1/assistant/tasks/$id');
+    } else {
+      await _api!.request('POST', '/v1/assistant/tasks/$id/resume', {
+        'clientRequestId': requestId,
+      });
+    }
+  }
+
+  Future<void> assistantCallAction(String id, {required bool accept}) async {
+    if (!online || _api == null || !_foreground) {
+      throw ApiFailure('connection_required');
+    }
+    if (accept &&
+        (sending || pending != null || dialogueActive || voiceStarting)) {
+      throw ApiFailure('message_sending');
+    }
+    final identityAtStart = identity, api = _api!;
+    final response = await api.request('POST', '/v1/assistant/calls/$id', {
+      'action': accept ? 'accept' : 'decline',
+    });
+    if (!accept || identityAtStart != identity || !_foreground || _disposed) {
+      return;
+    }
+    final call = Map<String, dynamic>.from(response['call'] as Map);
+    final provider = response['provider'] as String;
+    final target = call['conversationId'] as String;
+    if (selectedAgent != provider && agentSelectionAvailable) {
+      await selectAgent(provider);
+    }
+    if (identityAtStart != identity || !_foreground || _disposed) return;
+    if (conversationId != target) {
+      await cache.write(_draftKey, draft);
+      if (identityAtStart != identity || !_foreground || _disposed) return;
+      await select(target);
+    }
+    if (conversationId != target || !canStartDialogue) {
+      throw ApiFailure('connection_required');
+    }
+    await _startVoiceConversation(callId: id);
+  }
+
   bool get livekitAvailable => voiceConversation.livekitAvailable;
   SpeechController get dialogueSpeech => voiceConversation.speech;
   bool get queuedVoiceDraft => voiceConversation.queued;
@@ -658,11 +734,14 @@ class ChatController extends ChangeNotifier {
           as String? ??
       '新对话';
   void _notify() {
+    voiceConversation.assistantAvailable = assistantAvailable;
     voiceConversation.contextChanged();
     if (!_disposed) notifyListeners();
   }
 
-  Future<void> startVoiceConversation() async {
+  Future<void> startVoiceConversation() => _startVoiceConversation();
+
+  Future<void> _startVoiceConversation({String? callId}) async {
     if (!canStartDialogue) return;
     _voiceStarting = true;
     _voiceStartCancelled = false;
@@ -688,13 +767,13 @@ class ChatController extends ChangeNotifier {
         _notify();
         return;
       }
-      await composer.ensureConversation('语音讨论');
+      if (callId == null) await composer.ensureConversation('语音讨论');
       if (!current()) return;
       final target = conversationId!;
       await select(target, afterSubmit: true);
       if (!current() || conversationId != target) return;
       final selection = _generation;
-      await voiceConversation.prepareLiveKit(target);
+      await voiceConversation.prepareLiveKit(target, callId: callId);
       if (!current() || conversationId != target || _generation != selection) {
         await voiceConversation.livekit.close();
         return;
@@ -823,6 +902,8 @@ class ChatController extends ChangeNotifier {
     } finally {
       pairingApi.close();
     }
+    await AssistantStandby.stop();
+    _assistantProviders = {};
     _invalidateConnection();
     await conversationSync.cancel();
     conversationSync.invalidate();
@@ -964,6 +1045,7 @@ class ChatController extends ChangeNotifier {
       voiceConfigured = server.speechConfigured;
       voiceConversation.livekitAvailable = server.livekitAvailable;
       voiceConversation.narrationAvailable = server.xonNarrationAvailable;
+      _assistantProviders = server.assistantProviders;
       if (agentSelectionRequired) {
         conversations = [];
         workspaces = [];
@@ -1052,6 +1134,7 @@ class ChatController extends ChangeNotifier {
   }
 
   void _invalidateConnection() {
+    assistantFeed.stop();
     _historyConnectionEpoch = Object();
     _eventsReady = false;
     _clearNetworkNotice();
@@ -1063,6 +1146,7 @@ class ChatController extends ChangeNotifier {
     _connectionStage = 'ready';
     _connectionLog('connected');
     connection.ready();
+    if (hasAssistant && _foreground) assistantFeed.connect(_api);
   }
 
   void _stopRetrying() {
@@ -1629,9 +1713,9 @@ class ChatController extends ChangeNotifier {
   bool _mergeConversationTitle(Json value) => catalog.mergeTitle(value);
   Future<void> _cacheSnapshot(String scope, Json snapshot) {
     if (_cacheTimerKey == scope) _cacheTimer?.cancel();
-    return conversationCache.writeSnapshot(scope, snapshot).catchError(
-      _cacheFailure,
-    );
+    return conversationCache
+        .writeSnapshot(scope, snapshot)
+        .catchError(_cacheFailure);
   }
 
   Future<void> _refreshAfterHistorySync() async {
@@ -1671,7 +1755,8 @@ class ChatController extends ChangeNotifier {
         }
         // A new import and newer live messages may arrive in either order.
         // Re-read once to pick up both without rewinding the live cursor.
-        if (decoded.historyRevision <= conversationSync.historyRevision(scope)) {
+        if (decoded.historyRevision <=
+            conversationSync.historyRevision(scope)) {
           break;
         }
       }
@@ -2089,6 +2174,7 @@ class ChatController extends ChangeNotifier {
   }
 
   Future<void> forget() async {
+    await AssistantStandby.stop();
     if (sending) return;
     _invalidateConnection();
     await endVoiceConversation();
@@ -2106,6 +2192,7 @@ class ChatController extends ChangeNotifier {
     agentSelectionAvailable = false;
     agentWorkspacesAvailable = false;
     _api = null;
+    _assistantProviders = {};
     online = false;
     connection.reset();
     voiceConfigured = false;
@@ -2168,6 +2255,7 @@ class ChatController extends ChangeNotifier {
     _disposed = true;
     historySync.dispose();
     _invalidateConnection();
+    assistantFeed.dispose();
     voiceConversation.dispose();
     conversationSync.invalidate();
     composer.dispose();

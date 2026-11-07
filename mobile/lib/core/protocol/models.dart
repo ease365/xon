@@ -35,6 +35,7 @@ class ServerInfo {
   final String? accountName, systemName;
   final bool speechConfigured, livekitAvailable, xonNarrationAvailable;
   final List<Json> agents;
+  final Set<String> assistantProviders;
   final bool agentSelection;
   ServerInfo._(
     this.capabilities,
@@ -45,6 +46,7 @@ class ServerInfo {
     this.agents,
     this.agentSelection,
     this.xonNarrationAvailable,
+    this.assistantProviders,
   );
   factory ServerInfo.fromJson(Json value) => decodeProtocol(
     () => ServerInfo._(
@@ -58,6 +60,10 @@ class ServerInfo {
       jsonRecords(value['agents']),
       (value['capabilities'] as Map?)?['agentSelection'] == true,
       ((value['speech'] as Map?)?['livekit'] as Map?)?['xonNarration'] == true,
+      (((value['speech'] as Map?)?['livekit'] as Map?)?['assistant'] as List? ??
+              [])
+          .whereType<String>()
+          .toSet(),
     ),
   );
 }

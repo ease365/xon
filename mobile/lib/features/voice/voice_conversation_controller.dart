@@ -231,6 +231,7 @@ class VoiceConversationController {
       interaction['id'] == _dialogueAnswersInteraction
       ? Map.of(dialogueAnswers)
       : {};
+  bool assistantAvailable = false;
   bool get canStartDialogue =>
       !dialogueActive &&
       context.online &&
@@ -241,7 +242,7 @@ class VoiceConversationController {
       !context.recoveryBlocked &&
       !context.sending &&
       _voiceLoop == null &&
-      !context.hasDraft;
+      (!context.hasDraft || assistantAvailable);
   void _speechEvent(String phase, [String? errorCode]) {
     final trace = _speechTrace;
     if (!context.tracing ||
@@ -335,10 +336,34 @@ class VoiceConversationController {
   }
 
   bool _livekitStarted = false;
-  Future<void> prepareLiveKit(String conversationId) async {
+  Future<void> prepareLiveKit(String conversationId, {String? callId}) async {
     if (!livekitAvailable) throw ApiFailure('livekit_unavailable');
-    livekit.requestedNarration = narrationAvailable;
-    await livekit.start(context.api!, context.identity!, conversationId);
+    final api = context.api!, identity = context.identity!;
+    String? sessionId;
+    if (assistantAvailable) {
+      final response = await api.request('POST', '/v1/assistant/sessions', {
+        'conversationId': conversationId,
+      });
+      if (context.identity != identity ||
+          !context.foreground ||
+          context.conversationId != conversationId ||
+          !pageVisible) {
+        throw ApiFailure('connection_changed');
+      }
+      sessionId = (response['session'] as Map)['id'] as String;
+    }
+    livekit.requestedNarration = narrationAvailable && sessionId == null;
+    if (sessionId == null) {
+      await livekit.start(api, identity, conversationId);
+    } else {
+      await livekit.startAssistant(
+        api,
+        identity,
+        conversationId,
+        sessionId,
+        callId: callId,
+      );
+    }
     _livekitStarted = true;
   }
 
@@ -364,6 +389,10 @@ class VoiceConversationController {
       return;
     }
     if (!_dialogueValid(generation)) return;
+    if (livekit.assistantMode) {
+      _dialogueState('listening');
+      return;
+    }
     final task = _runVoiceConversation(generation);
     _voiceLoop = task;
     unawaited(
@@ -380,7 +409,12 @@ class VoiceConversationController {
     _dialogueGeneration++;
     _dialogueQuestion = null;
     dialoguePhase = '';
-    dialogueNote = note;
+    final handoff = livekit.assistantMode && _livekitStarted && note.isEmpty
+        ? livekit.assistantUnconfirmed
+              ? '最后一句尚未确认收下，请查看助手记录。'
+              : livekit.assistantHandoff
+        : '';
+    dialogueNote = note.isEmpty ? handoff : note;
     if (note.isNotEmpty) {
       presentationFailed(note);
     } else {

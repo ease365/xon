@@ -207,7 +207,15 @@ class PinnedServerApi implements ServerApi {
     return controller.stream;
   }
 
-  Future<WebSocket> connectSocket(String path) async {
+  Future<WebSocket> connectSocket(String path) => _connectSocket(path);
+
+  Future<WebSocket> connectAssistantSocket(int cursor) =>
+      _connectSocket('/v1/assistant/events', query: {'after': '$cursor'});
+
+  Future<WebSocket> _connectSocket(
+    String path, {
+    Map<String, String>? query,
+  }) async {
     final watch = Stopwatch()..start();
     final id = diagnostics?.record(
       'socket_start',
@@ -216,7 +224,9 @@ class PinnedServerApi implements ServerApi {
     );
     try {
       final socket = await WebSocket.connect(
-        identity.url.replace(scheme: 'wss', path: path).toString(),
+        identity.url
+            .replace(scheme: 'wss', path: path, queryParameters: query)
+            .toString(),
         headers: {HttpHeaders.authorizationHeader: 'Bearer ${identity.token}'},
         customClient: client,
       ).timeout(const Duration(seconds: 15));
