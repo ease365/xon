@@ -9,8 +9,18 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.PowerManager
 import android.content.Intent
+import android.Manifest
+import android.app.NotificationManager
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
+import androidx.core.content.ContextCompat
 
 class MainActivity : FlutterActivity() {
+    private var standbyPermission: Pair<Intent, MethodChannel.Result>? = null
+    private var standbyChannel: MethodChannel? = null
+    private val notificationRequest = 6123
+
     private val attachmentPicker by lazy { AttachmentPicker(this) }
 
     @Suppress("DEPRECATION")
@@ -28,10 +38,91 @@ class MainActivity : FlutterActivity() {
         if (!attachmentPicker.activityResult(requestCode, resultCode, data)) super.onActivityResult(requestCode, resultCode, data)
     }
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (requestCode == notificationRequest) {
+            val pending = standbyPermission
+            standbyPermission = null
+            if (pending != null) {
+                pending.second.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED && startStandby(pending.first))
+            }
+            return
+        }
         if (!attachmentPicker.permissionResult(requestCode, grantResults)) super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
+    private fun startStandby(intent: Intent): Boolean = try {
+        if (!getSystemService(NotificationManager::class.java).areNotificationsEnabled() || isFinishing) false
+        else {
+            ContextCompat.startForegroundService(this, intent)
+            true
+        }
+    } catch (_: Exception) { false }
+
+    private fun configureStandby(engine: FlutterEngine) {
+        val manager = getSystemService(NotificationManager::class.java)
+        standbyChannel = MethodChannel(engine.dartExecutor.binaryMessenger, "xon/assistant-standby").also { bridge ->
+            bridge.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "state" -> result.success(mapOf(
+                        "running" to AssistantStandbyService.running,
+                        "online" to AssistantStandbyService.online,
+                        "incoming" to (AssistantStandbyService.offeredCall != null),
+                        "notifications" to (manager.areNotificationsEnabled() && AssistantStandbyService.callNotifications(manager)),
+                        "fullScreen" to (Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent()),
+                    ))
+                    "start" -> {
+                        val intent = Intent(this, AssistantStandbyService::class.java).setAction(AssistantStandbyService.START)
+                        for (key in listOf("url", "fingerprint", "token", "deviceId")) {
+                            intent.putExtra(key, call.argument<String>(key))
+                        }
+                        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                            if (standbyPermission != null) result.success(false)
+                            else {
+                                standbyPermission = intent to result
+                                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), notificationRequest)
+                            }
+                        } else result.success(startStandby(intent))
+                    }
+                    "stop" -> {
+                        stopService(Intent(this, AssistantStandbyService::class.java))
+                        AssistantStandbyService.pendingAnswer = null
+                        result.success(null)
+                    }
+                    "takeCall" -> {
+                        val id = AssistantStandbyService.pendingAnswer
+                        AssistantStandbyService.pendingAnswer = null
+                        result.success(id)
+                    }
+                    "settings" -> {
+                        val action = if (Build.VERSION.SDK_INT >= 34 && !manager.canUseFullScreenIntent())
+                            Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT else Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+                        startActivity(Intent(action, Uri.parse("package:$packageName")))
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (AssistantStandbyService.pendingAnswer != null) standbyChannel?.invokeMethod("answerReady", null)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (AssistantStandbyService.pendingAnswer != null) standbyChannel?.invokeMethod("answerReady", null)
+    }
+
+    override fun onDestroy() {
+        standbyPermission?.second?.success(false)
+        standbyPermission = null
+        standbyChannel?.setMethodCallHandler(null)
+        super.onDestroy()
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        configureStandby(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "xon/device").setMethodCallHandler { call, result ->
             if (call.method == "pickAttachment") {
                 attachmentPicker.pick(call.arguments as? String ?: "", result)

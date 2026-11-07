@@ -1,8 +1,10 @@
 import 'action_menu.dart';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'controller.dart';
+import 'features/assistant/assistant_standby_settings.dart';
 import 'features/chat/presentation/agent_logo.dart';
 import 'features/chat/presentation/chat_palette.dart' show dangerText, muted;
 import 'xon_bottom_sheet.dart';
@@ -32,10 +34,7 @@ class ComputerConnectionSheet extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const XonSheetHeader(
-                  title: '电脑连接',
-                  closeTooltip: '关闭电脑连接',
-                ),
+                const XonSheetHeader(title: '电脑连接', closeTooltip: '关闭电脑连接'),
                 const SizedBox(height: 14),
                 Container(
                   padding: const EdgeInsets.all(16),
@@ -156,10 +155,7 @@ class ComputerConnectionSheet extends StatelessWidget {
         Icon(icon, size: 22, color: destructive ? destructiveColor : null),
     title: Text(
       label,
-      style: TextStyle(
-        fontSize: 14,
-        color: destructive ? dangerText : null,
-      ),
+      style: TextStyle(fontSize: 14, color: destructive ? dangerText : null),
     ),
     subtitle: subtitle == null
         ? null
@@ -175,9 +171,7 @@ class AppSettingsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('设置'),
-    ),
+    appBar: AppBar(title: const Text('设置')),
     body: SafeArea(
       child: ListenableBuilder(
         listenable: controller,
@@ -186,6 +180,9 @@ class AppSettingsScreen extends StatelessWidget {
           children: [
             _heading('语音'),
             _group([
+              if (controller.hasAssistant &&
+                  defaultTargetPlatform == TargetPlatform.android)
+                AssistantStandbySettings(controller: controller),
               ListTile(
                 title: const Text('连续语音', style: TextStyle(fontSize: 14)),
                 subtitle: Text(
