@@ -340,6 +340,7 @@ class VoiceConversationController {
     String conversationId, {
     String? callId,
     void Function(String, int)? onStartupTiming,
+    void Function(VoiceStartupStage)? onStartupStage,
   }) async {
     if (!livekitAvailable) throw ApiFailure('livekit_unavailable');
     final api = context.api!, identity = context.identity!;
@@ -360,6 +361,7 @@ class VoiceConversationController {
     }
     livekit.requestedNarration = narrationAvailable && sessionId == null;
     livekit.onStartupTiming = onStartupTiming;
+    livekit.onStartupStage = onStartupStage;
     try {
       if (sessionId == null) {
         await livekit.start(api, identity, conversationId);
@@ -374,6 +376,7 @@ class VoiceConversationController {
       }
     } finally {
       livekit.onStartupTiming = null;
+      livekit.onStartupStage = null;
     }
     _livekitStarted = true;
   }

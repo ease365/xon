@@ -26,6 +26,7 @@ class RoomVoice extends LiveKitSpeech {
     String conversationId,
   ) async {
     starts++;
+    onStartupStage?.call(VoiceStartupStage.audio);
     await startGate?.future;
     if (failStart) throw ApiFailure('livekit_media_failed');
     state = 'recording';
@@ -123,7 +124,7 @@ void main() {
       });
       await tester.pump();
       expect(c.voiceStarting, true);
-      expect(find.text('正在连接语音…'), findsOneWidget);
+      expect(find.text('正在准备语音'), findsOneWidget);
       expect(find.byTooltip('语音对话'), findsNothing);
       expect(find.textContaining('正在结束上一轮语音'), findsNothing);
       room.startGate!.complete();
@@ -147,6 +148,7 @@ void main() {
       expect(find.byType(SnackBar), findsNothing);
       expect(find.text('重试连接'), findsOneWidget);
       room.failStart = false;
+      room.startGate = null;
       await tester.runAsync(() async {
         await tester.tap(find.text('重试连接'));
         await flush();
@@ -155,9 +157,10 @@ void main() {
         await tester.pump(const Duration(milliseconds: 20));
       }
       expect(c.dialogueActive, true);
+      expect(c.voiceStarting, false);
       expect(c.dialoguePhase, 'listening');
       expect(room.starts, 2);
-      await tester.tap(find.byTooltip('结束语音'));
+      await tester.tap(find.byKey(const ValueKey('voice-end')));
       await tester.runAsync(flush);
       for (var frame = 0; frame < 20; frame++) {
         await tester.pump(const Duration(milliseconds: 20));
@@ -189,7 +192,7 @@ void main() {
         await flush();
       });
       await tester.pump();
-      await tester.tap(find.byTooltip('结束语音'));
+      await tester.tap(find.text('取消连接'));
       await tester.runAsync(flush);
       await tester.pump();
       expect(
@@ -198,7 +201,7 @@ void main() {
         reason:
             'room starts=${room.starts}, recovery=${c.localRecoveryBlocked}, online=${c.online}, closes=${room.closes}',
       );
-      expect(find.text('正在连接语音…'), findsNothing);
+      expect(find.text('正在准备语音'), findsNothing);
       room.startGate!.complete();
       await tester.runAsync(flush);
       for (var frame = 0; frame < 20; frame++) {

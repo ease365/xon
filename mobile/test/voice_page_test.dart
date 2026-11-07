@@ -96,10 +96,12 @@ void main() {
   );
 
   testWidgets(
-    'fullscreen opens before connecting; minimizing and expanding preserve one room and text mode',
+    'startup shows real steps and a delayed hint; ready voice preserves the room and text mode',
     (tester) async {
       final api = VoicePageApi(),
-          room = VoicePageRoom()..startGate = Completer<void>();
+          room = VoicePageRoom()
+            ..startGate = Completer<void>()
+            ..microphoneGate = Completer<void>();
       final c = voicePageChat(api, room);
       addTearDown(c.dispose);
       await tester.runAsync(c.restore);
@@ -109,9 +111,23 @@ void main() {
         starting = c.startVoiceConversation();
         await flush();
       });
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('voice-fullscreen')), findsOneWidget);
-      expect(find.text('正在连接语音…'), findsOneWidget);
+      await tester.pump();
+      final fullscreen = find.byKey(const ValueKey('voice-fullscreen'));
+      final page = tester.element(fullscreen);
+      expect(find.text('正在准备语音'), findsOneWidget);
+      expect(find.text('取消连接'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('voice-transcript-toggle')),
+        findsNothing,
+      );
+      expect(find.byKey(const ValueKey('voice-input-waveform')), findsNothing);
+      await tester.pump(const Duration(milliseconds: 399));
+      expect(find.text('连接音频'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(find.text('连接音频'), findsOneWidget);
+      expect(find.text('已完成'), findsNWidgets(2));
+      expect(find.text('进行中'), findsOneWidget);
+      expect(find.text('等待'), findsOneWidget);
       expect(
         tester.getCenter(find.byType(VoiceAvatar)).dx,
         closeTo(
@@ -122,14 +138,27 @@ void main() {
       expect(find.text('说完了'), findsNothing);
       expect(find.text('发送这句话'), findsNothing);
       expect(find.textContaining('我检查了，一共 42'), findsNothing);
+      room.startGate!.complete();
+      await tester.runAsync(flush);
+      await tester.pump();
+      expect(find.text('已完成'), findsNWidgets(3));
+      expect(find.text('等待'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 1999));
+      expect(find.text('正在启用麦克风'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(find.text('正在启用麦克风'), findsOneWidget);
+      expect(find.text('可以说话了'), findsNothing);
+      room.microphoneGate!.complete();
+      await tester.runAsync(() => starting);
+      await tester.pumpAndSettle();
+      expect(tester.element(fullscreen), same(page));
+      expect(find.text('启用麦克风'), findsNothing);
+      expect(find.text('可以说话了'), findsOneWidget);
       await tester.tap(find.byTooltip('最小化语音'));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('voice-mini-bar')), findsOneWidget);
       expect(find.text('项目'), findsOneWidget);
       expect(room.starts, 1);
-      room.startGate!.complete();
-      await tester.runAsync(() => starting);
-      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('展开语音'));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('voice-transcript-toggle')));
@@ -222,27 +251,23 @@ void main() {
       await tester.pumpWidget(XonApp(controller: c));
       await tester.runAsync(c.startVoiceConversation);
       await tester.pumpAndSettle();
-      expect(find.text('语音已暂停'), findsOneWidget);
+      expect(find.text('语音连接失败'), findsOneWidget);
+      expect(find.text('连接音频'), findsOneWidget);
+      expect(find.text('失败'), findsOneWidget);
+      expect(find.text('等待'), findsOneWidget);
       expect(find.text('重试连接'), findsOneWidget);
       final back = find.widgetWithIcon(IconButton, Icons.arrow_back_rounded);
       expect(tester.widget<IconButton>(back).tooltip, '返回聊天');
       expect(find.byTooltip('最小化语音'), findsNothing);
-      final footer = find.byKey(const ValueKey('voice-end'));
-      expect(
-        find.descendant(of: footer, matching: find.text('返回聊天')),
-        findsOneWidget,
-      );
-      expect(
-        tester.widget<FilledButton>(footer).style?.backgroundColor,
-        isNull,
-      );
+      expect(find.widgetWithText(TextButton, '返回聊天'), findsOneWidget);
+      expect(find.byKey(const ValueKey('voice-end')), findsNothing);
       await tester.tap(back);
       await tester.runAsync(flush);
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('voice-fullscreen')), findsNothing);
       await tester.runAsync(c.startVoiceConversation);
       await tester.pumpAndSettle();
-      expect(find.text('语音已暂停'), findsOneWidget);
+      expect(find.text('语音连接失败'), findsOneWidget);
       room.failStart = false;
       await tester.runAsync(() async {
         await tester.tap(find.text('重试连接'));
@@ -250,6 +275,7 @@ void main() {
       });
       await tester.pumpAndSettle();
       expect(c.dialogueActive, true);
+      expect(find.text('连接音频'), findsNothing);
       expect(room.starts, 3);
       await tester.runAsync(c.endVoiceConversation);
       await tester.pumpAndSettle();
@@ -261,7 +287,7 @@ void main() {
         await flush();
       });
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('voice-end')));
+      await tester.tap(find.text('取消连接'));
       await tester.runAsync(flush);
       room.startGate!.complete();
       await tester.runAsync(() => pending);

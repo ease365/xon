@@ -688,6 +688,9 @@ class ChatController extends ChangeNotifier {
   bool _voiceStarting = false;
   bool _voiceStartCancelled = false;
   bool get voiceStarting => _voiceStarting && !_voiceStartCancelled;
+  VoiceStartupStage? _voiceStartupStage;
+  VoiceStartupStage? get voiceStartupStage => _voiceStartupStage;
+  String? _voiceRetryCallId;
   int _voiceStartEpoch = 0;
   bool get canStartDialogue =>
       !_voiceStarting && voiceConversation.canStartDialogue;
@@ -740,6 +743,8 @@ class ChatController extends ChangeNotifier {
   }
 
   Future<void> startVoiceConversation() => _startVoiceConversation();
+  Future<void> retryVoiceConversation() =>
+      _startVoiceConversation(callId: _voiceRetryCallId);
 
   Future<void> _startVoiceConversation({String? callId}) async {
     if (!canStartDialogue) return;
@@ -755,10 +760,12 @@ class ChatController extends ChangeNotifier {
     var result = 'cancelled';
     _voiceStarting = true;
     _voiceStartCancelled = false;
+    _voiceStartupStage = VoiceStartupStage.conversation;
+    _voiceRetryCallId = callId;
+    final epoch = ++_voiceStartEpoch;
     dialogueNote = '';
     voiceConversation.openPresentation();
     _notify();
-    final epoch = ++_voiceStartEpoch;
     final server = identity, workspace = workspaceId, agent = selectedAgent;
     bool current() =>
         epoch == _voiceStartEpoch &&
@@ -773,6 +780,7 @@ class ChatController extends ChangeNotifier {
       mark('cancel_dictation');
       if (!current()) return;
       if (!livekitAvailable) {
+        _voiceStartupStage = null;
         result = 'failed';
         error = '连续语音暂不可用，请检查电脑上的 LiveKit 服务。';
         await endVoiceConversation(error!, true);
@@ -787,10 +795,21 @@ class ChatController extends ChangeNotifier {
       mark('conversation_snapshot');
       if (!current() || conversationId != target) return;
       final selection = _generation;
+      _voiceStartupStage = VoiceStartupStage.room;
+      _notify();
       await voiceConversation.prepareLiveKit(
         target,
         callId: callId,
         onStartupTiming: (stage, elapsed) => phases[stage] = elapsed,
+        onStartupStage: (stage) {
+          if (!current() ||
+              conversationId != target ||
+              _generation != selection) {
+            return;
+          }
+          _voiceStartupStage = stage;
+          _notify();
+        },
       );
       if (!current() || conversationId != target || _generation != selection) {
         await voiceConversation.livekit.close();
@@ -825,6 +844,10 @@ class ChatController extends ChangeNotifier {
           voiceConversation.pageError == null) {
         voiceConversation.hidePresentation();
       }
+      if (dialogueActive || voiceConversation.pageError == null) {
+        _voiceStartupStage = null;
+        _voiceRetryCallId = null;
+      }
       _voiceStarting = false;
       _notify();
     }
@@ -834,7 +857,11 @@ class ChatController extends ChangeNotifier {
     String note = '',
     bool preservePage = false,
   ]) {
-    if (!preservePage) voiceConversation.hidePresentation();
+    if (!preservePage) {
+      _voiceStartupStage = null;
+      _voiceRetryCallId = null;
+      voiceConversation.hidePresentation();
+    }
     _voiceStartEpoch++;
     if (_voiceStarting) _voiceStartCancelled = true;
     return voiceConversation.endVoiceConversation(note);

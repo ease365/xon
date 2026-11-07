@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:xon/controller.dart';
 import 'package:xon/data.dart';
+import 'package:xon/features/voice/livekit_speech.dart';
 
 import 'memory.dart';
 import 'voice_conversation.dart';
@@ -64,7 +65,7 @@ class VoicePageRoom extends ConversationRoom {
   final levels = TestVoiceLevels();
   int starts = 0, closes = 0;
   bool ready = false, failStart = false;
-  Completer<void>? startGate;
+  Completer<void>? startGate, microphoneGate;
   @override
   String? get voiceSessionId => ready ? 'a' * 32 : null;
   @override
@@ -74,8 +75,11 @@ class VoicePageRoom extends ConversationRoom {
     String conversationId,
   ) async {
     starts++;
+    onStartupStage?.call(VoiceStartupStage.audio);
     await startGate?.future;
     if (failStart) throw ApiFailure('livekit_media_failed');
+    onStartupStage?.call(VoiceStartupStage.microphone);
+    await microphoneGate?.future;
     ready = true;
     xonNarrationAvailable = true;
     await super.start(api, identity, conversationId);

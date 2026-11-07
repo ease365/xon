@@ -8,6 +8,7 @@ import '../../chat/presentation/chat_region.dart';
 import '../../chat/presentation/interaction_card.dart';
 import 'voice_transcript_view.dart';
 import 'voice_feedback.dart';
+import 'voice_startup_view.dart';
 
 VoiceActivity voiceActivity(ChatController c) {
   if (c.voiceConversation.pageError != null ||
@@ -79,7 +80,12 @@ class VoiceOverlay extends StatelessWidget {
       return PopScope(
         canPop: !voice.fullScreen,
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop && voice.fullScreen) voice.minimize();
+          if (didPop || !voice.fullScreen) return;
+          if (controller.voiceStarting || voice.pageError != null) {
+            controller.endVoiceConversation();
+          } else {
+            voice.minimize();
+          }
         },
         child: Stack(
           fit: StackFit.expand,
@@ -112,9 +118,11 @@ class VoicePage extends StatelessWidget {
     builder: (context, _) {
       final c = controller, voice = c.voiceConversation;
       final failed = voice.pageError != null;
+      final starting = c.voiceStarting;
+      final setup = starting || failed;
       return Material(
         key: const ValueKey('voice-fullscreen'),
-        color: const Color(0xfff8fbfa),
+        color: voicePageBackground,
         child: SafeArea(
           child: Column(
             children: [
@@ -128,15 +136,15 @@ class VoicePage extends StatelessWidget {
                   child: NavigationToolbar(
                     centerMiddle: true,
                     leading: IconButton(
-                      tooltip: failed ? '返回聊天' : '最小化语音',
-                      onPressed: failed
+                      tooltip: setup ? '返回聊天' : '最小化语音',
+                      onPressed: setup
                           ? c.endVoiceConversation
                           : voice.minimize,
                       icon: Icon(
-                        failed
+                        setup
                             ? Icons.arrow_back_rounded
                             : Icons.keyboard_arrow_down_rounded,
-                        size: failed ? 24 : 30,
+                        size: setup ? 24 : 30,
                       ),
                     ),
                     middle: Text(
@@ -146,16 +154,21 @@ class VoicePage extends StatelessWidget {
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                    trailing: TextButton.icon(
-                      key: const ValueKey('voice-transcript-toggle'),
-                      onPressed: voice.toggleTranscript,
-                      icon: const Icon(Icons.subtitles_outlined, size: 20),
-                      label: Text(voice.showTranscript ? '收起文字' : '文字'),
-                    ),
+                    trailing: setup
+                        ? null
+                        : TextButton.icon(
+                            key: const ValueKey('voice-transcript-toggle'),
+                            onPressed: voice.toggleTranscript,
+                            icon: const Icon(
+                              Icons.subtitles_outlined,
+                              size: 20,
+                            ),
+                            label: Text(voice.showTranscript ? '收起文字' : '文字'),
+                          ),
                   ),
                 ),
               ),
-              if (voice.showTranscript)
+              if (!setup && voice.showTranscript)
                 Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 24,
@@ -167,172 +180,159 @@ class VoicePage extends StatelessWidget {
                   ),
                 ),
               Expanded(
-                child: IndexedStack(
-                  sizing: StackFit.expand,
-                  index: voice.showTranscript ? 1 : 0,
-                  children: [
-                    LayoutBuilder(
-                      builder: (context, box) => SingleChildScrollView(
-                        padding: const EdgeInsets.symmetric(horizontal: 24),
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(
-                            minHeight: box.maxHeight,
-                            minWidth: math.max(0, box.maxWidth - 48),
-                          ),
-                          child: Column(
-                            mainAxisAlignment:
-                                c.interactions.isNotEmpty || c.queuedVoiceDraft
-                                ? MainAxisAlignment.start
-                                : MainAxisAlignment.center,
-                            children: [
-                              if (c.interactions.isEmpty && !c.queuedVoiceDraft)
-                                VoiceActivityMotion(
-                                  activity: voiceActivity(c),
-                                  enabled:
-                                      voice.fullScreen && !voice.showTranscript,
-                                  child: VoiceAvatar(
-                                    size: (box.maxHeight * .43).clamp(
-                                      100.0,
-                                      248.0,
+                child: setup
+                    ? VoiceStartupView(
+                        key: ValueKey(failed),
+                        stage: c.voiceStartupStage,
+                        error: voice.pageError,
+                        avatar: const VoiceAvatar(
+                          size: 150,
+                          speaking: false,
+                          waiting: false,
+                        ),
+                      )
+                    : IndexedStack(
+                        sizing: StackFit.expand,
+                        index: voice.showTranscript ? 1 : 0,
+                        children: [
+                          LayoutBuilder(
+                            builder: (context, box) => SingleChildScrollView(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 24,
+                              ),
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  minHeight: box.maxHeight,
+                                  minWidth: math.max(0, box.maxWidth - 48),
+                                ),
+                                child: Column(
+                                  mainAxisAlignment:
+                                      c.interactions.isNotEmpty ||
+                                          c.queuedVoiceDraft
+                                      ? MainAxisAlignment.start
+                                      : MainAxisAlignment.center,
+                                  children: [
+                                    if (c.interactions.isEmpty &&
+                                        !c.queuedVoiceDraft)
+                                      VoiceActivityMotion(
+                                        activity: voiceActivity(c),
+                                        enabled:
+                                            voice.fullScreen &&
+                                            !voice.showTranscript,
+                                        child: VoiceAvatar(
+                                          size: (box.maxHeight * .43).clamp(
+                                            100.0,
+                                            248.0,
+                                          ),
+                                          speaking: false,
+                                          waiting: false,
+                                        ),
+                                      ),
+                                    Padding(
+                                      padding: const EdgeInsets.only(
+                                        top: 12,
+                                        bottom: 16,
+                                      ),
+                                      child: VoiceInputWaveform(
+                                        meter: voice.livekit.inputMeter,
+                                      ),
                                     ),
-                                    speaking: false,
-                                    waiting: false,
+                                    Text(
+                                      fullScreenVoiceStatus(c),
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        fontSize: 20,
+                                        height: 1.45,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Text(
+                                      c.dialogueNote.isNotEmpty
+                                          ? c.dialogueNote
+                                          : voice
+                                                .livekit
+                                                .assistantHandoff
+                                                .isNotEmpty
+                                          ? voice.livekit.assistantHandoff
+                                          : '停顿后自动发送 · 开口即可打断',
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        color: muted,
+                                        height: 1.5,
+                                      ),
+                                    ),
+                                    VoiceLivePanels(
+                                      controller: c,
+                                      reserveStopSpace: true,
+                                    ),
+                                    const SizedBox(height: 20),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          VoiceTranscriptView(
+                            turns: voice.livekit.assistantMode
+                                ? const []
+                                : voiceTurnsForChat(c),
+                            liveState: Object.hash(
+                              c.draft,
+                              Object.hashAll(
+                                c.interactions.map((i) => i['id']),
+                              ),
+                              voice.pageError,
+                            ),
+                            footer: [
+                              if (voice.livekit.assistantMode)
+                                for (final turn in voice.livekit.assistantTurns)
+                                  ListTile(
+                                    title: Text(
+                                      turn['user'] == null ? 'Xon 小助手' : '你',
+                                    ),
+                                    subtitle: SelectableText(
+                                      (turn['user'] ?? turn['reply']) as String,
+                                    ),
                                   ),
-                                ),
-                              Padding(
-                                padding: const EdgeInsets.only(
-                                  top: 12,
-                                  bottom: 16,
-                                ),
-                                child: VoiceInputWaveform(
-                                  meter: voice.livekit.inputMeter,
-                                ),
-                              ),
-                              Text(
-                                fullScreenVoiceStatus(c),
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  fontSize: 20,
-                                  height: 1.45,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                              Text(
-                                failed
-                                    ? voice.pageError!
-                                    : c.dialogueNote.isNotEmpty
-                                    ? c.dialogueNote
-                                    : voice.livekit.assistantHandoff.isNotEmpty
-                                    ? voice.livekit.assistantHandoff
-                                    : '停顿后自动发送 · 开口即可打断',
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  color: muted,
-                                  height: 1.5,
-                                ),
-                              ),
-                              if (failed)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 16),
-                                  child: FilledButton.tonal(
-                                    onPressed: c.canStartDialogue
-                                        ? c.startVoiceConversation
-                                        : null,
-                                    child: const Text('重试连接'),
-                                  ),
-                                ),
-                              VoiceLivePanels(
-                                controller: c,
-                                reserveStopSpace: true,
-                              ),
-                              const SizedBox(height: 20),
+                              VoiceLivePanels(controller: c),
                             ],
                           ),
-                        ),
+                        ],
                       ),
-                    ),
-                    VoiceTranscriptView(
-                      turns: voice.livekit.assistantMode
-                          ? const []
-                          : voiceTurnsForChat(c),
-                      liveState: Object.hash(
-                        c.draft,
-                        Object.hashAll(c.interactions.map((i) => i['id'])),
-                        voice.pageError,
-                      ),
-                      footer: [
-                        if (failed)
-                          Padding(
-                            padding: const EdgeInsets.all(20),
-                            child: Column(
-                              children: [
-                                Text(
-                                  voice.pageError!,
-                                  style: const TextStyle(color: muted),
-                                ),
-                                TextButton(
-                                  onPressed: c.canStartDialogue
-                                      ? c.startVoiceConversation
-                                      : null,
-                                  child: const Text('重试连接'),
-                                ),
-                              ],
-                            ),
-                          ),
-                        if (voice.livekit.assistantMode)
-                          for (final turn in voice.livekit.assistantTurns)
-                            ListTile(
-                              title: Text(
-                                turn['user'] == null ? 'Xon 小助手' : '你',
-                              ),
-                              subtitle: SelectableText(
-                                (turn['user'] ?? turn['reply']) as String,
-                              ),
-                            ),
-                        VoiceLivePanels(controller: c),
-                      ],
-                    ),
-                  ],
-                ),
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(24, 4, 24, 22),
-                child: Column(
-                  children: [
-                    SizedBox(
-                      height: 48,
-                      child: c.dialogueSpeech.playback && !failed
-                          ? TextButton.icon(
-                              onPressed: c.dialogueSpeech.cancel,
-                              icon: const Icon(Icons.skip_next_rounded),
-                              label: const Text('跳过播报'),
-                            )
-                          : null,
-                    ),
-                    Tooltip(
-                      message: failed ? '返回聊天' : '结束语音',
-                      excludeFromSemantics: true,
-                      child: FilledButton.icon(
-                        key: const ValueKey('voice-end'),
-                        onPressed: c.endVoiceConversation,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: failed
-                              ? null
-                              : const Color(0xffc54039),
-                          foregroundColor: Colors.white,
-                          minimumSize: const Size(176, 56),
-                        ),
-                        icon: Icon(
-                          failed
-                              ? Icons.arrow_back_rounded
-                              : Icons.call_end_rounded,
-                        ),
-                        label: Text(failed ? '返回聊天' : '结束语音'),
+                child: setup
+                    ? _VoiceSetupActions(controller: c, failed: failed)
+                    : Column(
+                        children: [
+                          SizedBox(
+                            height: 48,
+                            child: c.dialogueSpeech.playback
+                                ? TextButton.icon(
+                                    onPressed: c.dialogueSpeech.cancel,
+                                    icon: const Icon(Icons.skip_next_rounded),
+                                    label: const Text('跳过播报'),
+                                  )
+                                : null,
+                          ),
+                          Tooltip(
+                            message: '结束语音',
+                            excludeFromSemantics: true,
+                            child: FilledButton.icon(
+                              key: const ValueKey('voice-end'),
+                              onPressed: c.endVoiceConversation,
+                              style: FilledButton.styleFrom(
+                                backgroundColor: const Color(0xffc54039),
+                                foregroundColor: Colors.white,
+                                minimumSize: const Size(176, 56),
+                              ),
+                              icon: const Icon(Icons.call_end_rounded),
+                              label: const Text('结束语音'),
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                  ],
-                ),
               ),
             ],
           ),
@@ -340,6 +340,47 @@ class VoicePage extends StatelessWidget {
       );
     },
   );
+}
+
+class _VoiceSetupActions extends StatelessWidget {
+  final ChatController controller;
+  final bool failed;
+  const _VoiceSetupActions({required this.controller, required this.failed});
+
+  @override
+  Widget build(BuildContext context) {
+    if (!failed) {
+      return OutlinedButton(
+        onPressed: controller.endVoiceConversation,
+        style: OutlinedButton.styleFrom(
+          foregroundColor: ink,
+          side: const BorderSide(color: voiceStartupLine),
+          minimumSize: const Size(176, 52),
+        ),
+        child: const Text('取消连接'),
+      );
+    }
+    return Column(
+      children: [
+        FilledButton(
+          onPressed: controller.canStartDialogue
+              ? controller.retryVoiceConversation
+              : null,
+          style: FilledButton.styleFrom(
+            backgroundColor: voiceStartupAccent,
+            foregroundColor: Colors.white,
+            minimumSize: const Size(176, 52),
+          ),
+          child: const Text('重试连接'),
+        ),
+        TextButton(
+          onPressed: controller.endVoiceConversation,
+          style: TextButton.styleFrom(foregroundColor: muted),
+          child: const Text('返回聊天'),
+        ),
+      ],
+    );
+  }
 }
 
 class VoiceAvatar extends StatelessWidget {

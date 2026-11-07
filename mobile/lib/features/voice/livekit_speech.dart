@@ -17,6 +17,8 @@ String voiceRandomId() => List.generate(
 ).join();
 
 // Assistant turns are accepted on the host. Legacy voice still sends from the phone.
+enum VoiceStartupStage { conversation, room, audio, microphone }
+
 class LiveKitSpeech extends SpeechController {
   final inputMeter = VoiceInputMeter();
   // Null preserves reported-playback fallback before SDK speaker telemetry.
@@ -60,6 +62,7 @@ class LiveKitSpeech extends SpeechController {
   String? runId;
   String purpose = 'reply';
   void Function(String, int)? onStartupTiming;
+  void Function(VoiceStartupStage)? onStartupStage;
   String connectionStage = 'idle';
   String connectionFailureKind = '';
   Future<void> start(
@@ -89,7 +92,7 @@ class LiveKitSpeech extends SpeechController {
     String? assistantSessionId,
     String? callId,
   }) async {
-    final report = onStartupTiming;
+    final report = onStartupTiming, progress = onStartupStage;
     final watch = Stopwatch()..start();
     void mark(String stage) {
       final elapsed = watch.elapsedMilliseconds;
@@ -99,7 +102,10 @@ class LiveKitSpeech extends SpeechController {
 
     hierarchicalLoggingEnabled = true;
     lk.disableLogging();
-    await close();
+    final closing = close();
+    final closingEpoch = _epoch;
+    await closing;
+    if (_gone || closingEpoch != _epoch) return;
     mark('close_previous_audio');
     final epoch = ++_epoch;
     assistantMode = assistantSessionId != null;
@@ -142,6 +148,8 @@ class LiveKitSpeech extends SpeechController {
         }
       }
       xonNarrationAvailable = session['xonNarration'] == true;
+      connectionStage = 'signal';
+      progress?.call(VoiceStartupStage.audio);
       await withLiveKitPin(identity, () async {
         final joinWatch = Stopwatch();
         final room = pinnedLiveKitRoom(
@@ -177,7 +185,6 @@ class LiveKitSpeech extends SpeechController {
               _notify();
             }
           });
-        connectionStage = 'signal';
         joinWatch.start();
         await room.connect(
           identity.url
@@ -187,33 +194,32 @@ class LiveKitSpeech extends SpeechController {
         );
         if (!_open || epoch != _epoch) return;
         mark('join_room');
-        if (assistantMode) {
-          connectionStage = 'sync';
-          await control({'type': 'sync'});
-          if (!_open || epoch != _epoch) return;
-          mark('sync_room');
-        }
+        connectionStage = 'sync';
+        final sync = await control({'type': 'sync'});
+        if (!_open || epoch != _epoch) return;
+        mark('sync_room');
         connectionStage = 'audio';
+        progress?.call(VoiceStartupStage.microphone);
         await lk.AudioManager.instance.setSpeakerOutputPreferred(true);
+        if (!_open || epoch != _epoch) return;
         final microphone = await room.localParticipant!.setMicrophoneEnabled(
           true,
         );
         if (!_open || epoch != _epoch) return;
-        mark('enable_microphone');
         final track = microphone?.track;
-        if (track is lk.LocalAudioTrack) {
-          unawaited(inputMeter.attach(LiveKitInputLevels(track)));
+        if (track is! lk.LocalAudioTrack) {
+          throw ApiFailure('livekit_audio_failed');
         }
+        mark('enable_microphone');
+        unawaited(inputMeter.attach(LiveKitInputLevels(track)));
         if (!assistantMode) {
-          connectionStage = 'sync';
-          final sync = await control({'type': 'sync'});
-          mark('sync_room');
           for (final event in sync['pending'] as List? ?? []) {
             receive(Map<String, dynamic>.from(event as Map));
           }
         }
       });
       if (_open && epoch == _epoch) {
+        if (error != null) throw ApiFailure('livekit_unavailable');
         if (state == 'connecting') state = 'recording';
         _notify();
       }
@@ -223,6 +229,7 @@ class LiveKitSpeech extends SpeechController {
             ? 'failed_media'
             : 'failed_$connectionStage',
       );
+      if (_gone || epoch != _epoch) return;
       connectionFailureKind = failure.runtimeType.toString();
       if (failure is lk.ConnectException) {
         connectionFailureKind =
