@@ -29,10 +29,10 @@ export class AgentRegistry implements AgentAdapter {
   }
   canGenerateTitle(provider: Provider) { return !!this.catalog.get(provider)?.adapter.generateTitle; }
   canNarrate(provider: Provider) { const entry = this.catalog.get(provider); return !!entry?.info.available && !!entry.adapter.openNarrator; }
-  openNarrator(model: string, signal: AbortSignal, provider: Provider = 'claude') {
+  openNarrator(model: string, signal: AbortSignal, provider: Provider = 'claude', instructions?: string) {
     const adapter = this.adapter(provider);
     if (!adapter.openNarrator) throw new DomainError('narration_unavailable',503);
-    return adapter.openNarrator(model,signal,provider);
+    return adapter.openNarrator(model,signal,provider,instructions);
   }
   failureReason(diagnostic: Record<string, unknown>, provider: Provider = 'claude') {
     return this.catalog.get(provider)?.adapter.failureReason?.(diagnostic, provider) ?? null;

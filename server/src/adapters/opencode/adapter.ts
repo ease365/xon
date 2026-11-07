@@ -7,12 +7,12 @@ import { wireList, wireObject, wireText } from '../native-wire.js';
 import { acpCapabilities, acpSession, acpStopReason } from './wire.js';
 import { OpenCodeHistory } from './history.js';
 import { openCliNarrator } from '../narrator.js';
-import type { AgentAdapter, AgentEvent, Decision, ProviderModel, RunRequest, ToolRequest } from '../../domain/types.js';
+import type { AgentAdapter, AgentEvent, Decision, ProviderModel, Provider, RunRequest, ToolRequest } from '../../domain/types.js';
 
 export class OpenCodeAdapter implements AgentAdapter {
   constructor(private binary: string) {}
   historyReader() { return new OpenCodeHistory(this.binary); }
-  openNarrator(model: string, signal: AbortSignal) { return openCliNarrator('opencode',this.binary,model,signal); }
+  openNarrator(model: string, signal: AbortSignal, _provider?: Provider, instructions?: string) { return openCliNarrator('opencode',this.binary,model,signal,instructions); }
   private async connect(cwd: string, signal?: AbortSignal) {
     const rpc = new RpcProcess(this.binary, ['acp'], cwd, true, signal);
     try {

@@ -17,7 +17,7 @@ taskCompleted 为 false 时不能宣称本轮工作完成；为 true 也不能�
 
 // One private process/native conversation per execution run. Xon context never
 // resumes a coding session and is discarded when the owning audio run ends.
-export async function openCliNarrator(provider: Provider, binary: string, model: string, signal: AbortSignal): Promise<NarratorSession> {
+export async function openCliNarrator(provider: Provider, binary: string, model: string, signal: AbortSignal, instructions = xonInstructions): Promise<NarratorSession> {
   signal.throwIfAborted();
   const cwd = await mkdtemp(join(tmpdir(),'xon-narrator-'));
   let rpc: RpcProcess | undefined;
@@ -32,7 +32,7 @@ export async function openCliNarrator(provider: Provider, binary: string, model:
       {action:'integration.use',resource:'plugin:*',effect:'deny'}],
     compaction:{auto:false},default_agent:'xon',agents:{
       title:{disabled:true},summary:{disabled:true},
-      xon:{description:'Xon 口语讲解',mode:'primary',system:xonInstructions,permissions:denied}}};
+      xon:{description:'Xon 口语讲解',mode:'primary',system:instructions,permissions:denied}}};
   let stage = 'startup';
   const failure = () => new Error('narration_provider_failed',{cause:`narrator_${stage}`});
   const finish = (error?: Error) => {
@@ -73,7 +73,7 @@ export async function openCliNarrator(provider: Provider, binary: string, model:
     const args = provider === 'claude'
       ? ['-p','--input-format','stream-json','--output-format','stream-json','--verbose','--include-partial-messages','--no-session-persistence',
         '--setting-sources','','--settings','{"disableAllHooks":true}','--strict-mcp-config','--mcp-config','{"mcpServers":{}}',
-        '--tools','','--model',model,'--system-prompt',xonInstructions]
+        '--tools','',...(model === 'default' ? [] : ['--model',model]),'--system-prompt',instructions]
       : provider === 'codex'
         ? ['app-server','-c','mcp_servers={}','-c','features.remote_plugin=false','-c','features.plugins=false','-c','features.shell_tool=false','-c','features.multi_agent=false','-c','agents.enabled=false',
           '-c','features.apps=false','-c','features.hooks=false','-c','features.memories=false','-c','tools.view_image=false',
@@ -129,11 +129,11 @@ export async function openCliNarrator(provider: Provider, binary: string, model:
       await rpc.request('initialize',{clientInfo:{name:'xon-narrator',version:'0.1.0'},capabilities:{experimentalApi:true}});
       rpc.send({method:'initialized',params:{}});
       stage = 'codex_thread';
-      const result = codexThread(await rpc.request('thread/start',{cwd,model,ephemeral:true,approvalPolicy:'never',sandbox:'read-only',
-        baseInstructions:xonInstructions,developerInstructions:xonInstructions,
+      const result = codexThread(await rpc.request('thread/start',{cwd,...(model === 'default' ? {} : { model }),ephemeral:true,approvalPolicy:'never',sandbox:'read-only',
+        baseInstructions:instructions,developerInstructions:instructions,
         config:{mcp_servers:{},apps:{_default:{enabled:false}},web_search:'disabled',project_doc_max_bytes:0},dynamicTools:[]}));
       nativeId = result.id;
-      if (!nativeId || result.model && result.model !== model) throw failure();
+      if (!nativeId || model !== 'default' && result.model && result.model !== model) throw failure();
     } else if (provider === 'opencode') {
       stage = 'opencode_initialize';
       const result = await rpc.request('initialize',{protocolVersion:1,clientCapabilities:{},clientInfo:{name:'xon-narrator',version:'0.1.0'}});
@@ -148,7 +148,7 @@ export async function openCliNarrator(provider: Provider, binary: string, model:
       stage = 'opencode_mode';
       await rpc.request('session/set_mode',{sessionId:nativeId,modeId:'xon'});
       stage = 'opencode_model';
-      await rpc.request(session.modelConfigId ? 'session/set_config_option' : 'session/set_model', session.modelConfigId
+      if (model !== 'default') await rpc.request(session.modelConfigId ? 'session/set_config_option' : 'session/set_model', session.modelConfigId
         ? {sessionId:nativeId,configId:session.modelConfigId,value:model} : {sessionId:nativeId,modelId:model});
     }
     signal.throwIfAborted();

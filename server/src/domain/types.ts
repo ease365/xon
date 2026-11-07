@@ -32,7 +32,7 @@ export interface AgentHandle { done: Promise<{ cancelled: boolean }>; interrupt(
 export interface AgentAdapter {
   historyReader?(provider?: Provider): import('./history.js').HistoryReader;
   canSyncHistory?(provider: Provider): boolean;
-  openNarrator?(model: string, signal: AbortSignal, provider?: Provider): Promise<NarratorSession>;
+  openNarrator?(model: string, signal: AbortSignal, provider?: Provider, instructions?: string): Promise<NarratorSession>;
   canNarrate?(provider: Provider): boolean;
   backgroundStatus?(sessionId: string | null, provider?: Provider): BackgroundStatus | undefined;
   shutdown?(): Promise<void>;

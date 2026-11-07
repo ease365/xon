@@ -17,13 +17,14 @@ export class InteractionService {
       const questions = request.input.questions as Question[] | undefined;
       if (!Array.isArray(questions) || !questions.length || questions.some(q => typeof q.question !== 'string' || !Array.isArray(q.options))) return Promise.resolve({ allow: false });
     }
+    const timeout = this.store.assistant.taskForRun(run.id) ? 600000 : this.timeoutMs;
     const interaction: Interaction = {
       ...request, id: randomUUID(), runId: run.id, conversationId: run.conversationId, deviceId,
       kind: question ? 'question' : 'approval', digest: hash(canonical(request)), status: 'pending', response: null,
-      expiresAt: new Date(Date.now() + this.timeoutMs).toISOString(),
+      expiresAt: new Date(Date.now() + timeout).toISOString(),
     };
     return new Promise(resolve => {
-      const timer = setTimeout(() => this.expire(interaction.id), this.timeoutMs);
+      const timer = setTimeout(() => this.expire(interaction.id), timeout);
       this.pending.set(interaction.id, { runId: run.id, resolve, timer });
       const event = this.store.transaction(() => {
         this.store.saveInteraction(interaction);
@@ -33,7 +34,7 @@ export class InteractionService {
       this.writer.publish(event);
     });
   }
-  respond(id: string, digest: string, decision: Decision, deviceId: string) {
+  respond(id: string, digest: string, decision: Decision, deviceId: string, afterResolve?: () => void) {
     const interaction = this.store.interaction(id);
     if (interaction.deviceId !== deviceId) throw new DomainError('interaction_device_mismatch', 403);
     if (interaction.digest !== digest) throw new DomainError('interaction_digest_mismatch', 409);
@@ -45,21 +46,22 @@ export class InteractionService {
       if (!decision.answers || Object.keys(decision.answers).length !== questions.length || questions.some(q => typeof decision.answers?.[q.question] !== 'string' || !decision.answers[q.question]!.trim() || decision.answers[q.question]!.length > 4000)) throw new DomainError('invalid_answers');
     } else if (decision.answers) throw new DomainError('unexpected_answers');
     interaction.status = 'resolved'; interaction.response = decision;
-    this.resolve(interaction, decision);
+    this.resolve(interaction, decision, afterResolve);
     return interaction;
   }
-  private resolve(interaction: Interaction, decision: Decision) {
+  private resolve(interaction: Interaction, decision: Decision, afterResolve?: () => void) {
     const waiter = this.pending.get(interaction.id);
     if (!waiter) return;
-    clearTimeout(waiter.timer); this.pending.delete(interaction.id);
     const event = this.store.transaction(() => {
       if (decision.remember) this.store.rememberPermission(interaction.conversationId, interaction.deviceId, interaction.permissionOptions!.find(option => option.id === decision.remember)!);
       this.store.saveInteraction(interaction);
       const status = this.store.run(interaction.runId).status;
-      const remaining = [...this.pending.values()].some(value => value.runId === interaction.runId);
+      afterResolve?.();
+      const remaining = [...this.pending].some(([id, value]) => id !== interaction.id && value.runId === interaction.runId);
       if (!remaining && (status === 'waiting_input' || status === 'waiting_approval')) this.store.status(interaction.runId, 'running');
       return this.store.append(interaction.conversationId, interaction.runId, { type: 'interaction.resolved', payload: { id: interaction.id, status: interaction.status, decision } });
     });
+    clearTimeout(waiter.timer); this.pending.delete(interaction.id);
     this.writer.publish(event);
     waiter.resolve(decision);
   }

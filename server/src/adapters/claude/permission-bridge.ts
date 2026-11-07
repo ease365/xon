@@ -95,7 +95,7 @@ export class ClaudePermissionBridge {
   }
   async listen() {
     try {
-      this.server.requestTimeout = 160000;
+      this.server.requestTimeout = 640000;
       this.server.listen(0, '127.0.0.1');
       await once(this.server, 'listening');
       const address = this.server.address();
@@ -105,7 +105,7 @@ export class ClaudePermissionBridge {
   }
   settings() {
     const hook = {
-      type: 'command', command: process.execPath, args: [fileURLToPath(new URL('./hook-client.mjs', import.meta.url))], timeout: 155, onFailure: 'block',
+      type: 'command', command: process.execPath, args: [fileURLToPath(new URL('./hook-client.mjs', import.meta.url))], timeout: 635, onFailure: 'block',
     };
     return { hooks: {
       PreToolUse: [{ matcher: 'Read|Glob|Grep|Write|Edit|Bash|AskUserQuestion', hooks: [hook] }],

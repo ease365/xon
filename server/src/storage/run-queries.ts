@@ -20,6 +20,10 @@ export class RunQueries {
   speechEventCount(id: string): number {
     return Number(this.db.prepare("SELECT count(*) AS count FROM events WHERE json_extract(data,'$.runId')=? AND json_extract(data,'$.type') LIKE 'speech.%'").get(id)!.count);
   }
+  recentAnswer(runId: string) {
+    return this.db.prepare("SELECT substr(text,-12000) AS text FROM messages WHERE runId=? AND role='assistant' ORDER BY rowid DESC LIMIT 16")
+      .all(runId).reverse().map(row => String(row.text)).join('\n').slice(-12000);
+  }
   hasPendingInteractions(id: string): boolean {
     return !!this.db.prepare("SELECT 1 FROM interactions WHERE runId=? AND json_extract(data,'$.status')='pending' LIMIT 1").get(id);
   }

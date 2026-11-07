@@ -11,6 +11,7 @@ import { modelPattern } from '../domain/types.js';
 import { attachmentLimit } from '../storage/attachments.js';
 import { disabledLiveKit, liveKitConfig } from '../speech/livekit-config.js';
 import { registerLiveKit } from '../speech/livekit-routes.js';
+import { registerAssistant } from './assistant-routes.js';
 
 declare module 'fastify' { interface FastifyRequest { deviceId: string } }
 
@@ -60,10 +61,11 @@ export async function buildServer(coordinator: Coordinator, tls?: { key: Buffer;
     schema: { body: object({ secret: string(128), name: string(80) }) },
   }, async request => coordinator.store.pair(request.body.secret, request.body.name));
   const computer = await computerInfo();
-  app.get('/v1/host', async () => ({ name: 'Xon', computer, protocolVersion: 1, provider: 'claude', agents: coordinator.agents(), capabilities: { agentSelection: true, agentWorkspaces: true, text: true, streaming: true, resume: true, approvals: true, questions: true, cancel: true, workspaceManagement: !!registry, workspacePathPlanning: !!registry, workspaceDeletion: !!registry, workspaceRenaming: !!registry, tracing: true, executionProcess: true, permissionRules: true, approvalModes: true, thinkingSummary: true, conversationDeletion: true, conversationTitles: true, titleSuggestions: true, fileChanges: true, modelSelection: true, attachments: true }, speech: { provider: 'volcengine', configured: speech.configured, maxRecordingSeconds: recordingSeconds, livekit: { configured: livekit.configured, available: await livekit.available(), xonNarration:livekit.configured && !!speech.streamSynthesize && coordinator.agents().some(agent => coordinator.narration.available(agent.id)) } }, configuration: 'isolated-settings-and-mcp' }));
+  app.get('/v1/host', async () => ({ name: 'Xon', computer, protocolVersion: 1, provider: 'claude', agents: coordinator.agents(), capabilities: { agentSelection: true, agentWorkspaces: true, text: true, streaming: true, resume: true, approvals: true, questions: true, cancel: true, workspaceManagement: !!registry, workspacePathPlanning: !!registry, workspaceDeletion: !!registry, workspaceRenaming: !!registry, tracing: true, executionProcess: true, permissionRules: true, approvalModes: true, thinkingSummary: true, conversationDeletion: true, conversationTitles: true, titleSuggestions: true, fileChanges: true, modelSelection: true, attachments: true }, speech: { provider: 'volcengine', configured: speech.configured, maxRecordingSeconds: recordingSeconds, livekit: { configured: livekit.configured, available: await livekit.available(), ...(livekit.configured ? { assistant: coordinator.agents().filter(agent => coordinator.narration.available(agent.id)).map(agent => agent.id) } : {}), xonNarration:livekit.configured && !!speech.streamSynthesize && coordinator.agents().some(agent => coordinator.narration.available(agent.id)) } }, configuration: 'isolated-settings-and-mcp' }));
   app.get<{ Querystring: { provider?: Provider } }>('/v1/models', { schema: { querystring: object({ provider: { enum: providers } }, []) } }, async request => coordinator.models(request.query.provider));
   registerSpeech(app, coordinator, speech);
   registerLiveKit(app, livekit);
+  registerAssistant(app, coordinator);
   const providerQuery = object({ provider: { enum: providers } }, []);
   app.post<{ Params: { id: string }; Body: { provider: Provider; clientRequestId: string } }>('/v1/workspaces/:id/history-sync', {
     schema: { params: object({ id: string(80) }), body: object({ provider: { enum: providers }, clientRequestId: string(128) }) },

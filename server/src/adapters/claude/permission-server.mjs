@@ -18,7 +18,7 @@ async function handle(request) {
         const response = await fetch(process.env.XON_HOOK_URL, {
           method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.XON_HOOK_TOKEN}` },
           body: JSON.stringify({ hook_event_name: 'XonPermissionPrompt', tool_name, tool_input: input }),
-          signal: AbortSignal.timeout(150_000),
+          signal: AbortSignal.timeout(630_000),
         });
         if (!response.ok) throw new Error('bridge_unavailable');
         const value = await response.json();

@@ -7,7 +7,9 @@
 - Coordinator 仅装配及处理跨模块策略，services/ 内 TitleService、RunExecutor、InteractionService、RunEventWriter 各自拥有状态，不反向导入 Coordinator。业务/HTTP 层不直接 SQL，查询放 storage；详见 local/docs/server-service-boundaries.md。
 - 请求去重+全局执行槽+用户消息/queued 事件、状态+事件、消息/思考投影+事件、交互/授权+状态+事件、删除核对仍保留原子事务，不能按单表拆散。先提交后发布、再通知 CLI。
 - 80ms 合并相邻正文/可见思考，消息/块不能混合，完成块替换待写增量，其余事件/文件核对/终态前 flush。不能逐 token 同步 fsync 堵住 stdout。文件核对失败不能掩盖原任务错误。
-- migrations.ts 维护 schema 10，列检查兼容旧库，DDL/版本标记同事务；重启恢复过期交互/未完任务/标题及未完成讲解，不重跑模型、不伪造结束时间或文件基线。Store.trace 保留原只读导出兼容。
+- migrations.ts 维护 schema 11，列检查兼容旧库，DDL/版本标记同事务；重启恢复过期交互/未完任务/标题及未完成讲解，不重跑模型、不伪造结束时间或文件基线。Store.trace 保留原只读导出兼容。
+
+- 助手交流、事项、回电和代答独立于 LiveKit 房间。助手使用同 Agent 受限无工具辅助会话，通过现有执行槽派发。关联执行与提交同事务，用户回复与代答通过同一交互校验。助手跟进期间最多等待 10 分钟，重启记录中断并等待用户明确续办。
 
 ## Agent 适配器
 

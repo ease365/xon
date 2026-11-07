@@ -9,7 +9,7 @@ export class HistorySyncService {
   private jobs = new Map<string, { abort: AbortController; done: Promise<void> }>();
   private locked = new Set<string>();
   private closing = false;
-  constructor(private store: Store, private adapter: AgentAdapter, private workspace: (id: string) => Workspace) { store.history.recover(); }
+  constructor(private store: Store, private adapter: AgentAdapter, private workspace: (id: string) => Workspace, private unlocked?: () => void) { store.history.recover(); }
   available(provider: import('../domain/types.js').Provider) { return this.adapter.canSyncHistory?.(provider) ?? !!this.adapter.historyReader; }
   private reader(workspace: Workspace) {
     if (!this.available(workspaceProvider(workspace)) || !this.adapter.historyReader) throw new DomainError('history_unavailable', 503);
@@ -69,7 +69,7 @@ export class HistorySyncService {
           else job.failed++;
           this.issue(job, native.id, error);
         } finally {
-          if (id) this.locked.delete(id);
+          if (id && this.locked.delete(id)) this.unlocked?.();
           job.processed++; this.store.history.saveJob(job);
         }
         await setImmediate();

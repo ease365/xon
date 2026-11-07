@@ -9,6 +9,7 @@ import { InteractionService } from '../services/interaction-service.js';
 import { RunExecutor } from '../services/run-executor.js';
 import { NarrationService } from '../services/narration-service.js';
 import { HistorySyncService } from '../services/history-sync.js';
+import { AssistantService } from '../services/assistant-service.js';
 
 export { canonical } from './canonical.js';
 
@@ -23,6 +24,7 @@ export class Coordinator {
   private runs: RunExecutor;
   readonly narration: NarrationService;
   readonly history: HistorySyncService;
+  readonly assistant: AssistantService;
   constructor(readonly store: Store, readonly workspaces: Workspace[], private adapter: AgentAdapter, interactionTimeoutMs = 120000) {
     store.recover();
     this.events.setMaxListeners(100);
@@ -37,8 +39,20 @@ export class Coordinator {
     });
     this.titles = new TitleService(store, adapter, publish, id => this.workspace(id));
     this.interactions = new InteractionService(store, this.writer, interactionTimeoutMs);
-    this.history = new HistorySyncService(store, adapter, id => this.workspace(id));
-    this.runs = new RunExecutor(store, adapter, this.writer, this.interactions, id => this.workspace(id), run => this.titles.generate(run), this.history);
+    this.history = new HistorySyncService(store, adapter, id => this.workspace(id), () => this.assistant.pump());
+    this.runs = new RunExecutor(store, adapter, this.writer, this.interactions, id => this.workspace(id), run => {
+      this.titles.generate(run);
+      this.assistant.pump();
+    }, this.history);
+    this.assistant = new AssistantService(store, adapter, {
+      submit: task => this.submit(task.conversationId, task.requestId, task.nextPrompt, task.deviceId, 'voice_conversation',
+        store.approval(task.conversationId, task.deviceId).mode, task.model, [], undefined, task.id).run,
+      respond: (interaction, decision, save) => this.interactions.respond(interaction.id, interaction.digest, decision, interaction.deviceId, save),
+      cancel: id => this.cancel(id),
+    });
+    this.events.on('event', (event: ServerEvent) => {
+      void Promise.resolve().then(() => this.assistant.event(event)).catch(() => {});
+    });
   }
   workspace(id: string, provider?: Provider): Workspace {
     if (this.deletingWorkspaces.has(id)) throw new DomainError('workspace_busy', 409);
@@ -93,7 +107,7 @@ export class Coordinator {
   }
   renameConversation(id: string, title: string, revision: number) { return this.titles.renameConversation(id, title, revision); }
   suggestTitle(id: string, deviceId: string, clientRequestId: string, revision: number, model: string) { return this.titles.suggestTitle(id, deviceId, clientRequestId, revision, model); }
-  submit(conversationId: string, requestId: string, prompt: string, deviceId: string, inputSource?: InputSource, approvalMode?: ApprovalMode, model?: string, attachmentIds: string[] = [], voiceSessionId?: string) {
+  submit(conversationId: string, requestId: string, prompt: string, deviceId: string, inputSource?: InputSource, approvalMode?: ApprovalMode, model?: string, attachmentIds: string[] = [], voiceSessionId?: string, assistantTaskId?: string) {
     if (this.stopping) throw new DomainError('host_stopping', 503);
     const conversation = this.store.conversation(conversationId);
     this.workspace(conversation.workspaceId, conversation.provider);
@@ -108,7 +122,7 @@ export class Coordinator {
     if (!replay && approvalMode && this.store.approval(conversationId, deviceId).mode !== approvalMode) throw new DomainError('approval_mode_changed', 409);
     const attachments = replay ? this.store.run(replay.id).attachments ?? [] : this.store.attachments.resolve(conversationId, attachmentIds);
     if (replay && JSON.stringify(attachments.map(a => a.id)) !== JSON.stringify(attachmentIds)) throw new DomainError('request_id_conflict', 409);
-    const submitted = this.store.submit(conversationId, requestId, prompt, inputSource, approvalMode, model, attachments,voiceSessionId);
+    const submitted = this.store.submit(conversationId, requestId, prompt, inputSource, approvalMode, model, attachments,voiceSessionId,assistantTaskId);
     if (!submitted.replayed) {
       this.runs.start(submitted.run, deviceId,submitted.event,submitted.run.voiceSessionId
         ? () => { if (submitted.event) this.narration.start(submitted.run,submitted.event); } : undefined);
@@ -158,13 +172,19 @@ export class Coordinator {
         throw new DomainError('approval_mode_unconfirmed', 409);
       }
       throw error;
-    } finally { this.modeUpdates.delete(key); }
+    } finally { this.modeUpdates.delete(key); this.assistant.pump(); }
+  }
+  adoptAssistantRun(conversationId: string, deviceId: string) {
+    const run = this.runs.ownedRun(conversationId, deviceId);
+    if (!run) throw new DomainError('assistant_run_unavailable', 409);
+    return this.assistant.adopt(run, deviceId);
   }
   respond(id: string, digest: string, decision: Decision, deviceId: string) { return this.interactions.respond(id, digest, decision, deviceId); }
   cancel(id: string) { return this.runs.cancel(id); }
   async shutdown() {
     this.stopping = true;
     this.titles.stop();
+    await this.assistant.shutdown();
     await this.history.shutdown();
     await Promise.all([this.narration.shutdown(),this.runs.shutdown()]);
     await this.titles.settled();

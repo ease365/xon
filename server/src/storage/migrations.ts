@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { readSchemaVersion, supportsSchemaVersion } from './schema-version.mjs';
 
-export const schemaVersion = 10;
+export const schemaVersion = 11;
 
 function requireSupportedSchema(db: DatabaseSync) {
   if (!supportsSchemaVersion(readSchemaVersion(db), schemaVersion, true)) {
@@ -75,6 +75,25 @@ export function migrate(db: DatabaseSync) {
     if (!db.prepare('PRAGMA table_info(native_history_bindings)').all().some(row => row.name === 'updatedAt')) {
       db.exec('ALTER TABLE native_history_bindings ADD COLUMN updatedAt TEXT');
     }
+    db.exec(`CREATE TABLE IF NOT EXISTS assistant_sessions (
+      id TEXT PRIMARY KEY, conversationId TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+      deviceId TEXT NOT NULL, UNIQUE(conversationId,deviceId));
+      CREATE TABLE IF NOT EXISTS assistant_turns (
+        sessionId TEXT NOT NULL REFERENCES assistant_sessions(id) ON DELETE CASCADE, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(sessionId,id));
+      CREATE TABLE IF NOT EXISTS assistant_tasks (
+        id TEXT PRIMARY KEY, sessionId TEXT NOT NULL REFERENCES assistant_sessions(id) ON DELETE CASCADE,
+        deviceId TEXT NOT NULL, status TEXT NOT NULL, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS assistant_runs (
+        runId TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, taskId TEXT NOT NULL REFERENCES assistant_tasks(id) ON DELETE CASCADE);
+      CREATE TABLE IF NOT EXISTS assistant_calls (
+        id TEXT PRIMARY KEY, taskId TEXT NOT NULL REFERENCES assistant_tasks(id) ON DELETE CASCADE,
+        deviceId TEXT NOT NULL, source TEXT NOT NULL, data TEXT NOT NULL, UNIQUE(taskId,source));
+      CREATE TABLE IF NOT EXISTS assistant_answers (
+        id TEXT PRIMARY KEY, taskId TEXT NOT NULL REFERENCES assistant_tasks(id) ON DELETE CASCADE, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS assistant_events (seq INTEGER PRIMARY KEY AUTOINCREMENT, deviceId TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS assistant_events_device ON assistant_events(deviceId,seq);
+      CREATE INDEX IF NOT EXISTS assistant_tasks_session ON assistant_tasks(sessionId,status);
+      CREATE INDEX IF NOT EXISTS assistant_calls_device ON assistant_calls(deviceId);`);
     db.exec(`PRAGMA user_version=${schemaVersion}`);
     db.exec('COMMIT');
   } catch (error) {

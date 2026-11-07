@@ -10,6 +10,7 @@ import { RunQueries } from './run-queries.js';
 import { NarrationRepository } from './narrations.js';
 import { readTrace } from '../trace.js';
 import { HistoryRepository } from './history.js';
+import { AssistantRepository } from './assistant.js';
 
 export const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const now = () => new Date().toISOString();
@@ -22,6 +23,7 @@ export class Store {
   readonly runQueries: RunQueries;
   readonly narrations: NarrationRepository;
   readonly history: HistoryRepository;
+  readonly assistant: AssistantRepository;
   constructor(path: string) {
     this.db = new DatabaseSync(path);
     try {
@@ -33,6 +35,7 @@ export class Store {
     this.titleContext = new TitleContextRepository(this.db);
     this.runQueries = new RunQueries(this.db);
     this.narrations = new NarrationRepository(this.db);
+    this.assistant = new AssistantRepository(this.db);
     this.history = new HistoryRepository(this.db, fn => this.transaction(fn));
     this.attachments = new Attachments(this.db, path);
     this.attachments.prune();
@@ -58,6 +61,7 @@ export class Store {
       if (this.db.prepare(`SELECT id FROM runs WHERE conversationId=? AND status IN (${placeholders}) LIMIT 1`).get(id, ...activeStatuses)) {
         throw new DomainError('conversation_busy', 409);
       }
+      if (this.assistant.busy(id)) throw new DomainError('conversation_busy', 409);
       // Delete only Xon records, never workspace files or native CLI history.
       this.history.remove(id);
       for (const table of ['narrations', 'attachments', 'interactions', 'reasoning_blocks', 'messages', 'events', 'conversation_permissions', 'conversation_approval', 'runs']) {
@@ -68,6 +72,7 @@ export class Store {
     this.attachments.prune();
   }
   assertWorkspaceIdle(id: string) {
+    if (this.assistant.busy(undefined, id)) throw new DomainError('workspace_busy', 409);
     if (this.db.prepare(`SELECT r.id FROM runs r JOIN conversations c ON c.id=r.conversationId WHERE c.workspaceId=? AND r.status IN (${placeholders}) LIMIT 1`).get(id, ...activeStatuses)) {
       throw new DomainError('workspace_busy', 409);
     }
@@ -144,7 +149,7 @@ export class Store {
     return { ...row, attachments: JSON.parse(String(row.attachments ?? '[]')) } as unknown as Run;
   }
   status(id: string, status: RunStatus, error: string | null = null) { this.db.prepare('UPDATE runs SET status=?, error=? WHERE id=?').run(status, error, id); }
-  submit(conversationId: string, requestId: string, prompt: string, inputSource?: InputSource, approvalMode: ApprovalMode = 'ask', model?: string, attachments: Attachment[] = [], voiceSessionId?: string): { run: Run; replayed: boolean; event?: ServerEvent } {
+  submit(conversationId: string, requestId: string, prompt: string, inputSource?: InputSource, approvalMode: ApprovalMode = 'ask', model?: string, attachments: Attachment[] = [], voiceSessionId?: string, assistantTaskId?: string): { run: Run; replayed: boolean; event?: ServerEvent } {
     return this.transaction(() => {
       const conversation = this.conversation(conversationId);
       const previous = this.db.prepare('SELECT * FROM runs WHERE conversationId=? AND requestId=?').get(conversationId, requestId) as unknown as Run | undefined;
@@ -166,6 +171,7 @@ export class Store {
         this.db.prepare('UPDATE runs SET voiceSessionId=? WHERE id=?').run(voiceSessionId, run.id);
       }
       const event = this.append(conversationId, run.id, { type: 'run.queued', payload: { inputSource: run.inputSource, approvalMode, model: run.model, ...(voiceSessionId ? { voiceSessionId } : {}) } });
+      if (assistantTaskId) this.assistant.bindRun(assistantTaskId, run.id, requestId, conversationId);
       return { run, replayed: false, event };
     });
   }
@@ -260,6 +266,7 @@ export class Store {
         const value = JSON.parse(String(row.data)) as Interaction;
         if (value.status === 'pending') { value.status = 'expired'; this.saveInteraction(value); }
       }
+      this.assistant.recover();
       return [...cancelled,...events];
     });
   }
@@ -285,5 +292,6 @@ export class Store {
     const row = this.db.prepare('SELECT id FROM devices WHERE tokenHash=? AND revoked=0').get(hash(token));
     return row ? String(row.id) : null;
   }
+  deviceActive(id: string) { return !!this.db.prepare('SELECT 1 FROM devices WHERE id=? AND revoked=0').get(id); }
   revokeDevice(id: string) { this.db.prepare('UPDATE devices SET revoked=1 WHERE id=?').run(id); }
 }

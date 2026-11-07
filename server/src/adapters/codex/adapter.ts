@@ -4,12 +4,12 @@ import { wireList, wireObject, wireText } from '../native-wire.js';
 import { codexModels, codexThread } from './wire.js';
 import { CodexHistory } from './history.js';
 import { openCliNarrator } from '../narrator.js';
-import type { AgentAdapter, AgentEvent, Decision, ProviderModel, RunRequest, ToolRequest } from '../../domain/types.js';
+import type { AgentAdapter, AgentEvent, Decision, ProviderModel, Provider, RunRequest, ToolRequest } from '../../domain/types.js';
 
 export class CodexAdapter implements AgentAdapter {
   constructor(private binary: string) {}
   historyReader() { return new CodexHistory(this.binary); }
-  openNarrator(model: string, signal: AbortSignal) { return openCliNarrator('codex',this.binary,model,signal); }
+  openNarrator(model: string, signal: AbortSignal, _provider?: Provider, instructions?: string) { return openCliNarrator('codex',this.binary,model,signal,instructions); }
   private async connect(cwd: string, signal?: AbortSignal) {
     const rpc = new RpcProcess(this.binary, ['app-server'], cwd, false, signal);
     try {

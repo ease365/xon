@@ -7,6 +7,7 @@ import { VAD } from '@livekit/agents-plugin-silero';
 import { Room, RoomEvent } from '@livekit/rtc-node';
 import { AccessToken, RoomServiceClient, TokenVerifier, TrackSource } from 'livekit-server-sdk';
 import type { Coordinator } from '../domain/coordinator.js';
+import type { AssistantSession } from '../domain/assistant.js';
 import { DomainError } from '../domain/types.js';
 import type { SpeechProvider } from './volcengine.js';
 import { LiveKitSTT, LiveKitTTS, compatibleVAD } from './livekit-speech.js';
@@ -16,6 +17,7 @@ export type { LiveKitConfig } from './livekit-config.js';
 type Session = {
   id: string; conversationId: string; deviceId: string; authToken: string;
   roomName: string; phone: string; token: string; room: Room; agent: voice.AgentSession; xonNarration: boolean;
+  assistant?: AssistantSession; callId?: string; assistantConnected?: boolean;
   timer?: NodeJS.Timeout; authTimer?: NodeJS.Timeout; speechId?: string; narrationRunId?: string; closed: boolean; turns: Map<string, string>;
 };
 class BridgeAgent extends voice.Agent {
@@ -49,14 +51,20 @@ export class LiveKitVoice {
     token.addGrant({ roomJoin: true, room: roomName, canPublish: true, canPublishSources: [TrackSource.MICROPHONE], canSubscribe: true, canPublishData: identity.startsWith('agent-'), canUpdateOwnMetadata: false });
     return token.toJwt();
   }
-  async create(id: string, conversationId: string, deviceId: string, authToken: string, xonNarration = false) {
+  async create(id: string, conversationId: string, deviceId: string, authToken: string, xonNarration = false, assistantSessionId?: string, callId?: string) {
     if (!await this.available()) throw new DomainError('livekit_unavailable', 503);
     const existing = this.sessions.get(id);
     if (existing) {
-      if (existing.deviceId !== deviceId || existing.conversationId !== conversationId || existing.xonNarration !== xonNarration) throw new DomainError('voice_session_conflict', 409);
+      if (existing.deviceId !== deviceId || existing.conversationId !== conversationId || existing.xonNarration !== xonNarration || existing.assistant?.id !== assistantSessionId || existing.callId !== callId) throw new DomainError('voice_session_conflict', 409);
       return this.response(existing);
     }
     const conversation = this.coordinator.store.conversation(conversationId);
+    const assistant = assistantSessionId ? this.coordinator.assistant.validateSession(assistantSessionId, conversationId, deviceId) : undefined;
+    if (callId) {
+      if (!assistant) throw new DomainError('invalid_request');
+      this.coordinator.assistant.validateCall(callId, assistant);
+    }
+    if (assistant && (xonNarration || !this.coordinator.assistant.available(conversationId))) throw new DomainError('assistant_unavailable', 503);
     if (xonNarration && (!this.speech.streamSynthesize || !this.coordinator.narration.available(conversation.provider))) throw new DomainError('narration_unavailable',503);
     this.coordinator.workspace(conversation.workspaceId, conversation.provider);
     if (this.creating.has(deviceId)) throw new DomainError('speech_busy', 409);
@@ -76,7 +84,7 @@ export class LiveKitVoice {
           interruption: { mode: 'vad', minDuration: 500, falseInterruptionTimeout: 2000, resumeFalseInterruption: true },
           preemptiveGeneration: { enabled: false } },
       });
-      const s: Session = { id, conversationId, deviceId, authToken, roomName, phone, token: await this.token(roomName, phone), room, agent, closed: false, turns: new Map(),xonNarration };
+      const s: Session = { id, conversationId, deviceId, authToken, roomName, phone, token: await this.token(roomName, phone), room, agent, closed: false, turns: new Map(),xonNarration,assistant,callId };
       this.sessions.set(id, s);
       s.authTimer = setInterval(() => { if (this.coordinator.store.authenticate(authToken) !== deviceId) void this.close(id, deviceId); }, 1000);
       s.timer = setTimeout(() => { void this.close(id, deviceId); }, 30000);
@@ -94,8 +102,18 @@ export class LiveKitVoice {
         await room.connect(this.config!.url, await this.token(roomName, `agent-${id}`), { autoSubscribe: true, dynacast: false });
         await agent.start({ room, record: false, inputOptions: { participantIdentity: phone, textEnabled: false }, outputOptions: { transcriptionEnabled: false },
           agent: new BridgeAgent(text => {
-            this.coordinator.narration.utterance(s.id);
+            if (s.closed || this.coordinator.store.authenticate(s.authToken) !== s.deviceId) return;
             const turnId = randomUUID();
+            if (s.assistant) {
+              try {
+                this.coordinator.assistant.receive(s.assistant, turnId, text, s.id);
+                void this.send(s, { type: 'assistant.received', turnId, text });
+              } catch {
+                void this.send(s, { type: 'assistant.turn', turnId, status: 'failed' });
+              }
+              return;
+            }
+            this.coordinator.narration.utterance(s.id);
             s.turns.set(turnId, text);
             if (s.turns.size > 8) { void this.close(id, deviceId); return; }
             void this.send(s, { type: 'final', turnId, text });
@@ -132,7 +150,7 @@ export class LiveKitVoice {
       } catch { await this.close(id, deviceId); throw new DomainError('livekit_unavailable', 503); }
     } finally { this.creating.delete(deviceId); }
   }
-  private response(s: Session) { return { id: s.id, token: s.token, path: '/v1/livekit', xonNarration:s.xonNarration, narrationBusy:this.coordinator.narration.busy(s.id), pending: [...s.turns].map(([turnId, text]) => ({ type: 'final', turnId, text })) }; }
+  private response(s: Session) { return { id: s.id, token: s.token, path: '/v1/livekit', xonNarration:s.xonNarration, ...(s.assistant ? { assistant: true } : {}), narrationBusy:this.coordinator.narration.busy(s.id), pending: [...s.turns].map(([turnId, text]) => ({ type: 'final', turnId, text })) }; }
   private owned(id: string, deviceId: string) {
     const s = this.sessions.get(id);
     if (!s || s.closed || s.deviceId !== deviceId || this.coordinator.store.authenticate(s.authToken) !== deviceId) throw new DomainError('voice_session_not_found', 404);
@@ -154,7 +172,17 @@ export class LiveKitVoice {
   async control(id: string, deviceId: string, body: { type: string; speechId?: string; turnId?: string; text?: string; runId?: string; purpose?: string }) {
     const s = this.owned(id, deviceId);
     if (body.type === 'ack') { if (body.turnId) s.turns.delete(body.turnId); }
-    else if (body.type === 'sync') return { pending: this.response(s).pending,narrationBusy:this.coordinator.narration.busy(s.id) };
+    else if (body.type === 'sync') {
+      if (s.assistant && !s.assistantConnected) {
+        if (s.callId) this.coordinator.assistant.validateCall(s.callId, s.assistant);
+        s.assistantConnected = true;
+        this.coordinator.assistant.connect(s.id, s.assistant, {
+          notice: event => { void this.send(s, event); },
+          speak: text => this.speakAssistant(s, text),
+        }, s.callId);
+      }
+      return { pending: this.response(s).pending,narrationBusy:this.coordinator.narration.busy(s.id) };
+    }
     else if (body.type === 'skip') { this.coordinator.narration.skip(s.id); s.agent.interrupt(); }
     else if (body.type === 'stop') { if (!body.speechId || body.speechId === s.speechId) s.agent.interrupt(); }
     else if (body.type === 'finish') s.agent.commitUserTurn();
@@ -171,12 +199,27 @@ export class LiveKitVoice {
     } else throw new DomainError('invalid_request');
     return { accepted: true };
   }
+  private async speakAssistant(s: Session, text: string) {
+    if (s.closed) return false;
+    const speechId = randomUUID();
+    s.speechId = speechId;
+    void this.send(s, { type: 'assistant.reply', speechId, text });
+    let completed = false;
+    try {
+      const handle = s.agent.say(text, { allowInterruptions: true, addToChatCtx: false });
+      await handle.waitForPlayout();
+      completed = !s.closed && !handle.interrupted && !handle.exception();
+    } catch { /* Keep the reply in assistant records on playback failure. */ }
+    void this.send(s, { type: 'speech.done', speechId, completed });
+    return completed;
+  }
   async close(id: string, deviceId: string) {
     const s = this.sessions.get(id);
     if (!s) return;
     if (s.deviceId !== deviceId) throw new DomainError('voice_session_not_found', 404);
     if (s.closed) return;
     this.coordinator.narration.disconnect(s.id);
+    this.coordinator.assistant.disconnect(s.id);
     s.closed = true; this.sessions.delete(id); clearTimeout(s.timer); clearInterval(s.authTimer); s.turns.clear();
     await s.agent.close().catch(() => {});
     await s.room.disconnect().catch(() => {});

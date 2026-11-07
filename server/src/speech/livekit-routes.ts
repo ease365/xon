@@ -4,11 +4,11 @@ import { DomainError } from '../domain/types.js';
 import type { LiveKitService } from './livekit-config.js';
 
 export function registerLiveKit(app: FastifyInstance, voice: LiveKitService) {
-  app.post<{ Body: { id: string; conversationId: string; xonNarration?: boolean } }>('/v1/voice/sessions', { schema: { body: {
+  app.post<{ Body: { id: string; conversationId: string; xonNarration?: boolean; assistantSessionId?: string; callId?: string } }>('/v1/voice/sessions', { schema: { body: {
     type: 'object', additionalProperties: false, required: ['id', 'conversationId'], properties: {
-      id: { type: 'string', pattern: '^[a-f0-9]{32}$' }, conversationId: { type: 'string', format: 'uuid' },xonNarration:{type:'boolean'},
+      id: { type: 'string', pattern: '^[a-f0-9]{32}$' }, conversationId: { type: 'string', format: 'uuid' },xonNarration:{type:'boolean'}, assistantSessionId: { type: 'string', format: 'uuid' }, callId: { type: 'string', format: 'uuid' },
     },
-  } } }, request => voice.create(request.body.id, request.body.conversationId, request.deviceId, request.headers.authorization!.slice(7),request.body.xonNarration));
+  } } }, request => voice.create(request.body.id, request.body.conversationId, request.deviceId, request.headers.authorization!.slice(7),request.body.xonNarration,request.body.assistantSessionId,request.body.callId));
   app.delete<{ Params: { id: string } }>('/v1/voice/sessions/:id', async request => { await voice.close(request.params.id, request.deviceId); return { closed: true }; });
   app.post<{ Params: { id: string }; Body: { type: string; speechId?: string; turnId?: string; text?: string; runId?: string; purpose?: string } }>('/v1/voice/sessions/:id/control', { schema: { body: {
     type: 'object', additionalProperties: false, required: ['type'], properties: {

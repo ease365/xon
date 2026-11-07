@@ -9,7 +9,7 @@ try {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.XON_HOOK_TOKEN}` },
     body: input,
-    signal: AbortSignal.timeout(150_000),
+    signal: AbortSignal.timeout(630_000),
   });
   if (!response.ok) throw new Error('Bridge unavailable');
   const output = await response.json();

@@ -8,7 +8,7 @@ import { PiHistory } from './history.js';
 import { wireList, wireObject, wireText } from '../native-wire.js';
 import { piTools, piToolInput } from './tools.js';
 import { xonInstructions } from '../narrator.js';
-import type { AgentAdapter, AgentEvent, Decision, NarratorSession, ProviderModel, RunRequest, ToolRequest } from '../../domain/types.js';
+import type { AgentAdapter, AgentEvent, Decision, NarratorSession, ProviderModel, Provider, RunRequest, ToolRequest } from '../../domain/types.js';
 
 const gate = fileURLToPath(new URL('./permission-gate.mjs', import.meta.url));
 
@@ -90,10 +90,10 @@ export class PiAdapter implements AgentAdapter {
       return { done, interrupt };
     } catch (error) { await close(); throw error; }
   }
-  async openNarrator(model: string, signal: AbortSignal): Promise<NarratorSession> {
+  async openNarrator(model: string, signal: AbortSignal, _provider?: Provider, instructions = xonInstructions): Promise<NarratorSession> {
     signal.throwIfAborted();
     const cwd = await mkdtemp(join(tmpdir(), 'xon-pi-narrator-'));
-    const session = new PiSession(this.binary, [...piIsolation, '--no-session', '--no-tools', '--no-skills', '--no-prompt-templates', '--no-context-files', '--model', model, '--system-prompt', xonInstructions], cwd);
+    const session = new PiSession(this.binary, [...piIsolation, '--no-session', '--no-tools', '--no-skills', '--no-prompt-templates', '--no-context-files', ...(model === 'default' ? [] : ['--model', model]), '--system-prompt', instructions], cwd);
     let closing: Promise<void> | undefined;
     const close = () => closing ??= (async () => { signal.removeEventListener('abort', abort); await session.close(); await rm(cwd, { recursive: true, force: true }); })();
     const abort = () => { void close(); };
@@ -101,7 +101,7 @@ export class PiAdapter implements AgentAdapter {
     try {
       if (signal.aborted) throw new Error('narration_provider_failed');
       const state = wireObject(await session.rpc.request('get_state', {}));
-      if (readPiModel(state.model)?.value !== model) throw new Error('narration_provider_failed');
+      if (model !== 'default' && readPiModel(state.model)?.value !== model) throw new Error('narration_provider_failed');
       return { close, generate: async (prompt, onText) => {
         const timer = setTimeout(abort, 60000);
         const streamed = new Map<string, string>();

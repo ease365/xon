@@ -1,3 +1,4 @@
+import { schemaVersion } from '../src/storage/migrations.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -98,6 +99,6 @@ test('attachment migration, restart, missing files, and conversation deletion pr
   store.close(); store = new Store(path);
   assert.equal(store.run(previous.id).prompt, 'Original text');
   assert.deepEqual(store.run(previous.id).attachments, []);
-  assert.equal(store.db.prepare('PRAGMA user_version').get()!.user_version, 10);
+  assert.equal(store.db.prepare('PRAGMA user_version').get()!.user_version, schemaVersion);
   store.close();
 });
