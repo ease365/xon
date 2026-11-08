@@ -138,6 +138,8 @@ Pi 使用原生 RPC，复用电脑上的登录和模型配置，支持精确续�
 
 需要保存当前登录 shell 的代理或模型认证环境时，显式执行 `node scripts/export-runtime-env.mjs`。它写入配置旁的私有 `runtime.env`，不输出变量值。
 
+电脑端配置 `ANTHROPIC_BASE_URL` 后，Xon 查询模型目录时默认开启 Claude Code 网关发现。支持发现的 Claude Code 会从兼容网关的 `/v1/models` 获取模型，按 Claude Code 的规则收录 ID 中含 `claude` 或 `anthropic` 的条目。可在 `runtime.env` 设置 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY="0"` 关闭。详见 [Claude Code 网关发现规则](https://code.claude.com/docs/en/llm-gateway-protocol#model-discovery)。
+
 ```sh
 ./scripts/status.sh
 ./scripts/start.sh             # 未运行则启动，运行中则重启

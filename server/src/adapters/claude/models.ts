@@ -9,9 +9,13 @@ import { validModel, type ProviderModel } from '../../domain/types.js';
 // model inference, workspace tools or session persistence are needed.
 export function queryClaudeModels(binary: string, timeoutMs = 20000): Promise<ProviderModel[]> {
   return new Promise((resolve, reject) => {
+    const env = { ...process.env };
+    if (env.ANTHROPIC_BASE_URL) {
+      env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY ??= '1';
+    }
     const child = spawn(binary, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
       '--setting-sources', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--tools', '', '--no-session-persistence'],
-    { cwd: tmpdir(), detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    { cwd: tmpdir(), env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
     const id = randomUUID();
     let buffer = '', settled = false;
     const stop = (signal: NodeJS.Signals) => {

@@ -95,6 +95,34 @@ readline.createInterface({input:process.stdin}).on('line', line => {
   await assert.rejects(queryClaudeModels(join(root, 'missing')), /models_unavailable/);
 });
 
+test('Claude model catalog enables gateway discovery by default and preserves an explicit opt-out', async t => {
+  const keys = ['ANTHROPIC_BASE_URL', 'CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY'];
+  const previous = keys.map(key => [key, process.env[key]] as const);
+  t.after(() => {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  for (const key of keys) delete process.env[key];
+  const binary = join(await testWorkspace(t), 'fake-claude');
+  await writeFile(binary, `#!${process.execPath}
+const readline = require('node:readline');
+readline.createInterface({input:process.stdin}).once('line', line => {
+  const { request_id } = JSON.parse(line);
+  const value = process.env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY ?? 'unset';
+  const models = [{ value, displayName: 'Discovery flag' }];
+  console.log(JSON.stringify({ type:'control_response', response:{ subtype:'success', request_id, response:{ models } } }));
+});`, { mode: 0o700 });
+
+  assert.equal((await queryClaudeModels(binary))[0]?.value, 'unset');
+  process.env.ANTHROPIC_BASE_URL = 'http://127.0.0.1:1';
+  assert.equal((await queryClaudeModels(binary))[0]?.value, '1');
+  assert.equal(process.env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY, undefined);
+  process.env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY = '0';
+  assert.equal((await queryClaudeModels(binary))[0]?.value, '0');
+});
+
 test('CLI starts selected and default models explicitly even when resuming', async t => {
   const root = await testWorkspace(t), binary = join(root, 'fake-run');
   await writeFile(binary, `#!${process.execPath}
