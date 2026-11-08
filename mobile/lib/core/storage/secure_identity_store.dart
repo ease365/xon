@@ -12,24 +12,48 @@ class SecureIdentityStore implements IdentityStore {
   SecureIdentityStore({FlutterSecureStorage? storage})
     : storage = storage ?? const FlutterSecureStorage();
   @override
-  Future<ServerIdentity?> read() =>
+  Future<ComputerPairings> read() =>
       guardStorage(FailureSource.identity, StorageOperation.read, () async {
-        final value = await storage.read(key: 'xon_host');
-        return value == null
-            ? null
-            : ServerIdentity.fromJson(jsonDecode(value) as Json);
+        final raw = await storage.read(key: 'xon_host');
+        if (raw == null) return const ComputerPairings.empty();
+        final value = jsonDecode(raw) as Json;
+        if (!value.containsKey('version')) {
+          final computer = ServerIdentity.fromJson(value);
+          return ComputerPairings([computer], computer.fingerprint);
+        }
+        if (value['version'] != 1) throw const FormatException();
+        final computers = (value['computers'] as List)
+            .map((entry) => ServerIdentity.fromJson(entry as Json))
+            .toList();
+        final fingerprints = computers
+            .map((computer) => computer.fingerprint)
+            .toSet();
+        final active = value['activeFingerprint'] as String?;
+        if (fingerprints.length != computers.length ||
+            (computers.isEmpty
+                ? active != null
+                : !fingerprints.contains(active))) {
+          throw const FormatException();
+        }
+        return ComputerPairings(computers, active);
       });
 
   @override
-  Future<void> write(ServerIdentity? identity) =>
+  Future<void> write(ComputerPairings pairings) =>
       guardStorage(FailureSource.identity, StorageOperation.write, () async {
-        if (identity == null) {
+        if (pairings.computers.isEmpty) {
           await storage.delete(key: 'xon_host');
           return;
         }
         await storage.write(
           key: 'xon_host',
-          value: jsonEncode(identity.toJson()),
+          value: jsonEncode({
+            'version': 1,
+            'activeFingerprint': pairings.activeFingerprint,
+            'computers': pairings.computers
+                .map((computer) => computer.toJson())
+                .toList(),
+          }),
         );
       });
 }

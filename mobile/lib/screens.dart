@@ -156,9 +156,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                '连接电脑',
-                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600),
+              Text(
+                c.identity == null ? '连接电脑' : '添加电脑',
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
               const SizedBox(height: 8),
               const Text('在电脑上生成配对信息，连接同一局域网。', style: TextStyle(color: muted)),
@@ -295,8 +298,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         );
       case ConnectionAction.pair:
         unawaited(pair());
-      case ConnectionAction.forget:
-        unawaited(c.forget());
     }
   }
 

@@ -207,7 +207,7 @@ void main() {
     api.suggestionGate = Completer<Json>();
     final pending2 = c.suggestConversationTitle('c1', 'request2', 0, 'sonnet');
     final rejected2 = expectLater(pending2, throwsA(isA<ApiFailure>()));
-    await c.forget();
+    await c.removeComputer(c.identity!.fingerprint);
     api.suggestionGate!.complete({'title': '旧电脑建议', 'revision': 0});
     await rejected2;
     expect(c.computerAccountName, isNull);

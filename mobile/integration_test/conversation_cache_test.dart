@@ -17,7 +17,9 @@ class InterruptedCache implements TransactionalCache {
   @override
   Future<void> write(String key, dynamic value) => delegate.write(key,value);
   @override
-  Future<void> clear() => delegate.clear();
+  Future<bool> hasPendingSends(String computer) => delegate.hasPendingSends(computer);
+  @override
+  Future<void> clear({String? computer}) => delegate.clear(computer: computer);
 }
 class InterruptedRows implements LocalCache {
   final LocalCache delegate;
@@ -31,7 +33,9 @@ class InterruptedRows implements LocalCache {
     await delegate.write(key,value);
   }
   @override
-  Future<void> clear() => delegate.clear();
+  Future<bool> hasPendingSends(String computer) => delegate.hasPendingSends(computer);
+  @override
+  Future<void> clear({String? computer}) => delegate.clear(computer: computer);
 }
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();

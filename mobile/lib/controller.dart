@@ -115,13 +115,14 @@ class ChatController extends ChangeNotifier {
             online &&
             !agentSelectionRequired &&
             !changingAgent &&
+            !changingComputer &&
             deletingConversationId == null &&
             !changingApprovalMode &&
             !changingModel &&
             activeRun == null &&
             !localRecoveryBlocked &&
             workspaceId != null,
-        canRetry: online && !localRecoveryBlocked,
+        canRetry: online && !changingComputer && !localRecoveryBlocked,
         attachmentsAvailable: attachmentsAvailable,
         conversationTitles: conversationTitles,
         approvalModesAvailable: approvalModesAvailable,
@@ -201,6 +202,12 @@ class ChatController extends ChangeNotifier {
     );
   }
   ServerIdentity? identity;
+  ComputerPairings? _pairings;
+  final _computerLabels = <String, String>{};
+  List<ServerIdentity> get savedComputers => _pairings?.computers ?? const [];
+  bool changingComputer = false;
+  String savedComputerLabel(ServerIdentity computer) =>
+      _computerLabels[computer.fingerprint] ?? computer.url.host;
   String? selectedAgent;
   bool agentSelectionAvailable = false;
   bool agentWorkspacesAvailable = false;
@@ -230,7 +237,8 @@ class ChatController extends ChangeNotifier {
         pending != null ||
         changingModel ||
         changingApprovalMode ||
-        changingAgent) {
+        changingAgent ||
+        changingComputer) {
       throw ApiFailure('message_sending');
     }
     if (provider == selectedAgent) return;
@@ -743,7 +751,7 @@ class ChatController extends ChangeNotifier {
   bool get _foreground => connection.foreground;
   bool _disposed = false;
   Timer? _cacheTimer;
-  String? _cacheTimerKey;
+  (String, Json)? _queuedSnapshot;
   String get _serverPrefix => identity?.fingerprint ?? 'unpaired';
   String get _prefix => selectedAgent == null || selectedAgent == 'claude'
       ? _serverPrefix
@@ -766,7 +774,8 @@ class ChatController extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  Future<void> startVoiceConversation() => _startVoiceConversation();
+  Future<void> startVoiceConversation() =>
+      changingComputer ? Future.value() : _startVoiceConversation();
   Future<void> retryVoiceConversation() =>
       _startVoiceConversation(callId: voiceConversation.retryCallId);
 
@@ -785,83 +794,112 @@ class ChatController extends ChangeNotifier {
   ]) => voiceConversation.endVoiceConversation(note, preservePage);
 
   Future<void> restore() async {
+    if (changingComputer) return;
+    changingComputer = true;
     try {
-      identity = await identities.read();
+      final pairings = _pairings ??= await identities.read();
       autoRead = await _readLocal(
         'voice:autoRead',
         () async => await cache.read('voice:autoRead') == true,
         false,
       );
-      if (identity == null) {
-        _notify();
-        return;
+      for (final computer in pairings.computers) {
+        final key = '${computer.fingerprint}:computerLabel';
+        final label = await _readLocal(
+          key,
+          () async => await cache.read(key) as String?,
+          null,
+        );
+        if (label != null) _computerLabels[computer.fingerprint] = label;
       }
-      selectedAgent = await _readLocal(
-        '$_serverPrefix:agent',
-        () async => await cache.read('$_serverPrefix:agent') as String?,
-        null,
-      );
-      if (!const [
-        'claude',
-        'codex',
-        'opencode',
-        'pi',
-      ].contains(selectedAgent)) {
-        selectedAgent = null;
-      }
-      computerAccountName = await _readLocal(
-        '$_prefix:computerAccountName',
-        () async =>
-            computerText(await cache.read('$_prefix:computerAccountName')),
-        null,
-      );
-      computerSystemName = await _readLocal(
-        '$_prefix:computerSystemName',
-        () async =>
-            computerText(await cache.read('$_prefix:computerSystemName')),
-        null,
-      );
-      conversations = await _readLocal(
-        '$_prefix:conversations',
-        () async => _list(await cache.read('$_prefix:conversations')),
-        <Json>[],
-      );
-      models = await _readLocal(
-        '$_prefix:models',
-        () async => _list(await cache.read('$_prefix:models')),
-        <Json>[],
-      );
-      workspaces = await _readLocal(
-        '$_prefix:workspaces',
-        () async => _list(await cache.read('$_prefix:workspaces')),
-        <Json>[],
-      );
-      workspaces = workspaces
-          .where(
-            (w) => (w['provider'] ?? 'claude') == (selectedAgent ?? 'claude'),
-          )
-          .toList();
-      workspaceId = workspaces.firstOrNull?['id'] as String?;
-      _api = apiFactory(identity!);
-      if (conversations.isNotEmpty) {
-        await select(conversations.first['id'] as String);
-      }
-      await reconnect();
+      identity = pairings.active;
+      await _restoreComputer();
     } catch (failure) {
       diagnostics.record(
         'local_restore_failed',
         source: failureSource(failure).name,
       );
       error = '无法读取本地连接信息，请稍后重试。已保存的配对信息没有被清除。';
+      return;
+    } finally {
+      changingComputer = false;
       _notify();
+    }
+    if (identity != null) await reconnect();
+  }
+
+  Future<void> _restoreComputer() async {
+    final target = identity;
+    if (target == null || _disposed) return;
+    final agentKey = '$_serverPrefix:agent';
+    selectedAgent = await _readLocal(
+      agentKey,
+      () async => await cache.read(agentKey) as String?,
+      null,
+    );
+    if (!const ['claude', 'codex', 'opencode', 'pi'].contains(selectedAgent)) {
+      selectedAgent = null;
+    }
+    computerAccountName = await _readLocal(
+      '$_prefix:computerAccountName',
+      () async =>
+          computerText(await cache.read('$_prefix:computerAccountName')),
+      null,
+    );
+    computerSystemName = await _readLocal(
+      '$_prefix:computerSystemName',
+      () async => computerText(await cache.read('$_prefix:computerSystemName')),
+      null,
+    );
+    if (computerAccountName != null || computerSystemName != null) {
+      _computerLabels[target.fingerprint] = computerLabel;
+    }
+    conversations = await _readLocal(
+      '$_prefix:conversations',
+      () async => _list(await cache.read('$_prefix:conversations')),
+      <Json>[],
+    );
+    models = await _readLocal(
+      '$_prefix:models',
+      () async => _list(await cache.read('$_prefix:models')),
+      <Json>[],
+    );
+    workspaces = await _readLocal(
+      '$_prefix:workspaces',
+      () async => _list(await cache.read('$_prefix:workspaces')),
+      <Json>[],
+    );
+    workspaces = workspaces
+        .where(
+          (w) => (w['provider'] ?? 'claude') == (selectedAgent ?? 'claude'),
+        )
+        .toList();
+    final view = await _readLocal(
+      '$_prefix:lastView',
+      () async => await cache.read('$_prefix:lastView') as Json?,
+      null,
+    );
+    final savedWorkspace = view?['workspaceId'];
+    workspaceId = workspaces.any((w) => w['id'] == savedWorkspace)
+        ? savedWorkspace as String
+        : workspaces.firstOrNull?['id'] as String?;
+    if (_disposed) return;
+    _api = apiFactory(target);
+    final savedConversation = view?['conversationId'];
+    if (view?['newConversation'] == true && workspaceId != null) {
+      await _newConversation(workspaceId);
+    } else if (conversations.isNotEmpty) {
+      final id = conversations.any((c) => c['id'] == savedConversation)
+          ? savedConversation as String
+          : conversations.first['id'] as String;
+      await _select(id);
     }
   }
 
   static List<Json> _list(dynamic value) => value is List
       ? value.map((e) => Map<String, dynamic>.from(e as Map)).toList()
       : [];
-  Future<void> pair(String text) async {
-    await endVoiceConversation();
+  Future<void> pair(String text) => _changeComputer((pairings) async {
     final payload = jsonDecode(text) as Json;
     if (payload['type'] != 'xon-pair' ||
         payload['protocolVersion'] != 1 ||
@@ -869,6 +907,7 @@ class ChatController extends ChangeNotifier {
       throw const FormatException('请使用电脑生成的 Xon 配对信息');
     }
     final target = ServerIdentity.fromJson(payload);
+    await _saveComputerView();
     final pairingApi = apiFactory(target);
     Json paired;
     try {
@@ -879,63 +918,124 @@ class ChatController extends ChangeNotifier {
     } finally {
       pairingApi.close();
     }
-    await AssistantStandby.stop();
-    _assistantProviders = {};
-    _invalidateConnection();
-    await conversationSync.cancel();
-    conversationSync.invalidate();
-    _api?.close();
-    identity = ServerIdentity(
+    final computer = ServerIdentity(
       target.url,
       target.fingerprint,
       token: paired['token'] as String,
       deviceId: paired['deviceId'] as String,
     );
-    await identities.write(identity);
-    selectedAgent = null;
-    agentSelectionAvailable = false;
-    agentWorkspacesAvailable = false;
-    agents = [];
-    _api = apiFactory(identity!);
-    conversations = [];
-    workspaces = [];
-    _deletedWorkspaceIds.clear();
-    deletingWorkspaceId = null;
-    workspaceDeletion = false;
-    workspaceRenaming = false;
-    computerAccountName = null;
-    computerSystemName = null;
-    titleSuggestions = false;
-    renamingWorkspaceId = null;
-    _workspaceGeneration++;
-    models = [];
-    selectedModel = 'default';
-    modelSelectionAvailable = false;
-    attachmentsAvailable = false;
-    draftAttachments = [];
-    _stayInNewConversation = false;
-    messages = [];
-    narrations = [];
-    runs = [];
-    backgroundTasks = {'count': 0, 'state': 'none'};
-    interactions = [];
-    tools = [];
-    reasoning = [];
-    executionEvents = {};
-    executionSummaries = {};
-    _executionRequests.clear();
-    executionLoaded.clear();
-    executionLoading.clear();
-    executionErrors.clear();
-    conversationId = null;
-    workspaceId = null;
-    pending = null;
-    activeRun = null;
-    await reconnect();
+    await _activateComputer(
+      ComputerPairings([
+        for (final saved in pairings.computers)
+          if (saved.fingerprint != computer.fingerprint) saved,
+        computer,
+      ], computer.fingerprint),
+    );
+    return true;
+  });
+
+  Future<void> switchComputer(String fingerprint) => _changeComputer((
+    pairings,
+  ) async {
+    if (identity?.fingerprint == fingerprint) return false;
+    if (!pairings.computers.any(
+      (computer) => computer.fingerprint == fingerprint,
+    )) {
+      throw ApiFailure('computer_not_saved');
+    }
+    await _saveComputerView();
+    await _activateComputer(ComputerPairings(pairings.computers, fingerprint));
+    return true;
+  });
+
+  Future<void> _changeComputer(
+    Future<bool> Function(ComputerPairings pairings) change,
+  ) async {
+    if (changingComputer ||
+        changingAgent ||
+        changingModel ||
+        changingApprovalMode ||
+        sending ||
+        pending != null ||
+        (identity != null && localRecoveryBlocked)) {
+      throw ApiFailure('computer_switch_busy');
+    }
+    changingComputer = true;
+    _notify();
+    final previousApi = _api;
+    var reconnectNeeded = false;
+    try {
+      reconnectNeeded = await change(_pairings ??= await identities.read());
+    } finally {
+      changingComputer = false;
+      _notify();
+      if (!reconnectNeeded &&
+          !identical(previousApi, _api) &&
+          identity != null) {
+        unawaited(reconnect());
+      }
+    }
+    if (reconnectNeeded && identity != null) await reconnect();
+  }
+
+  Json get _computerView => {
+    'workspaceId': workspaceId,
+    'conversationId': conversationId,
+    'newConversation': _stayInNewConversation,
+  };
+
+  Future<void> _saveComputerView() async {
+    if (identity == null) return;
+    if (localRecoveryBlocked ||
+        pending != null ||
+        await cache.hasPendingSends(_serverPrefix)) {
+      throw ApiFailure('computer_switch_busy');
+    }
+    final key = _draftKey;
+    final attachments = draftAttachments;
+    final prefix = _prefix;
+    final view = _computerView;
+    composer.cancelDraft();
+    await cache.write(key, draft);
+    await cache.write('attachments:$key', attachments);
+    await cache.write('$prefix:lastView', view);
+  }
+
+  Future<void> _activateComputer(ComputerPairings pairings) async {
+    if (_disposed) throw ApiFailure('connection_changed');
+    await AssistantStandby.stop();
+    await identities.write(pairings);
+    _pairings = pairings;
+    if (_disposed) return;
+    await _detachComputer();
+    identity = pairings.active;
+    await _restoreComputer();
+  }
+
+  Future<void> _detachComputer({bool removing = false}) async {
+    _invalidateConnection();
+    connection.reset();
+    conversationSync.invalidate();
+    final cancellation = conversationSync.cancel();
+    // End the phone's audio using the previous computer's context.
+    await Future.wait([endVoiceConversation(), voice.cancel()])
+        .catchError((Object _) => <void>[]);
+    _api?.close();
+    _api = null;
+    await cancellation;
+    composer.cancelDraft();
+    if (removing) {
+      _cacheTimer?.cancel();
+      _queuedSnapshot = null;
+    } else {
+      await _flushCachedSnapshot().catchError(_cacheFailure);
+    }
+    _resetComputerState();
+    identity = null;
   }
 
   Future<void> reconnect() async {
-    if (connecting || !_foreground || _disposed) return;
+    if (connecting || changingComputer || !_foreground || _disposed) return;
     if (_api == null) {
       await restore();
       return;
@@ -947,7 +1047,7 @@ class ChatController extends ChangeNotifier {
   }
 
   Future<void> _connect({bool retry = false}) async {
-    if (_api == null || !connection.canBegin) return;
+    if (_api == null || changingComputer || !connection.canBegin) return;
     if (retry && connection.exhausted) {
       _stopRetrying();
       return;
@@ -995,6 +1095,17 @@ class ChatController extends ChangeNotifier {
           agentCapability('titleSuggestions');
       computerAccountName = server.accountName;
       computerSystemName = server.systemName;
+      final fingerprint = identity!.fingerprint;
+      final label = computerAccountName == null && computerSystemName == null
+          ? null
+          : computerLabel;
+      if (label == null) {
+        _computerLabels.remove(fingerprint);
+      } else {
+        _computerLabels[fingerprint] = label;
+      }
+      await _saveLocal('$fingerprint:computerLabel', label);
+      if (!current()) return;
       final computerPrefix = _prefix;
       await _saveLocal(
         '$computerPrefix:computerAccountName',
@@ -1029,6 +1140,7 @@ class ChatController extends ChangeNotifier {
         models = [];
         workspaceId = null;
         await newConversation();
+        if (!current()) return;
         online = true;
         _connected();
         return;
@@ -1196,14 +1308,32 @@ class ChatController extends ChangeNotifier {
     String id, {
     bool afterSubmit = false,
     bool preserveDialogue = false,
+  }) => changingComputer
+      ? Future.value()
+      : _select(
+          id,
+          afterSubmit: afterSubmit,
+          preserveDialogue: preserveDialogue,
+        );
+
+  Future<void> _select(
+    String id, {
+    bool afterSubmit = false,
+    bool preserveDialogue = false,
   }) async {
     if ((sending && !afterSubmit) || id == deletingConversationId) return;
+    final target = identity, switching = changingComputer;
     if (!afterSubmit && !preserveDialogue) {
       if (dialogueActive || voiceStarting || voiceConversation.pageVisible) {
         await endVoiceConversation('会话已重新加载，语音对话已停止。');
       } else {
         await voice.cancel();
       }
+    }
+    if (_disposed ||
+        !identical(target, identity) ||
+        switching != changingComputer) {
+      return;
     }
     final generation = conversationSync.invalidate();
     _localRecoveryGeneration = generation;
@@ -1292,6 +1422,8 @@ class ChatController extends ChangeNotifier {
     draftAttachments = savedAttachments;
     _localRecoveryGeneration = null;
     draftSource = 'unknown';
+    if (identity != null) await _saveLocal('$_prefix:lastView', _computerView);
+    if (!conversationSync.current(generation)) return;
     _notify();
     if (!online || _api == null) return;
     try {
@@ -1647,10 +1779,9 @@ class ChatController extends ChangeNotifier {
   }
 
   void _cacheCurrent() {
-    _cacheTimer?.cancel();
     if (conversationId == null) return;
+    _cacheTimer?.cancel();
     final key = '$_prefix:snapshot:$conversationId';
-    _cacheTimerKey = key;
     final historyRevision = conversationSync.historyRevision(key);
     final snapshot = {
       'conversation': {
@@ -1677,19 +1808,32 @@ class ChatController extends ChangeNotifier {
       'interactions': interactions.toList(),
       'toolEvents': tools.toList(),
     };
+    _queuedSnapshot = (key, snapshot);
     _cacheTimer = Timer(
       const Duration(milliseconds: 200),
-      () => unawaited(
-        conversationCache
-            .writeSnapshot(key, snapshot)
-            .catchError(_cacheFailure),
-      ),
+      () => unawaited(_flushCachedSnapshot().catchError(_cacheFailure)),
     );
+  }
+
+  Future<void> _flushCachedSnapshot() async {
+    final queued = _queuedSnapshot;
+    _cacheTimer?.cancel();
+    _queuedSnapshot = null;
+    if (queued != null) {
+      await conversationCache.writeSnapshot(queued.$1, queued.$2);
+    }
+    await conversationCache.flush();
+  }
+
+  void _cancelCachedSnapshot(String scope) {
+    if (_queuedSnapshot?.$1 != scope) return;
+    _cacheTimer?.cancel();
+    _queuedSnapshot = null;
   }
 
   bool _mergeConversationTitle(Json value) => catalog.mergeTitle(value);
   Future<void> _cacheSnapshot(String scope, Json snapshot) {
-    if (_cacheTimerKey == scope) _cacheTimer?.cancel();
+    _cancelCachedSnapshot(scope);
     return conversationCache
         .writeSnapshot(scope, snapshot)
         .catchError(_cacheFailure);
@@ -1756,7 +1900,7 @@ class ChatController extends ChangeNotifier {
   Future<void> _removeConversationLocally(String id) async {
     final prefix = _prefix;
     final remaining = conversations.where((c) => c['id'] != id).toList();
-    if (_cacheTimerKey == '$prefix:snapshot:$id') _cacheTimer?.cancel();
+    _cancelCachedSnapshot('$prefix:snapshot:$id');
     composer.cancelDraftForKey('$prefix:draft:$id');
     await conversationCache.remove(
       '$prefix:snapshot:$id',
@@ -1800,11 +1944,21 @@ class ChatController extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> newConversation([String? workspace]) async {
+  Future<void> newConversation([String? workspace]) =>
+      changingComputer ? Future.value() : _newConversation(workspace);
+
+  Future<void> _newConversation([String? workspace]) async {
     if (sending || changingModel) return;
+    final target = identity, switching = changingComputer;
     await endVoiceConversation();
-    conversationSync.invalidate();
+    if (_disposed ||
+        !identical(target, identity) ||
+        switching != changingComputer) {
+      return;
+    }
+    final generation = conversationSync.invalidate();
     await conversationSync.cancel();
+    if (!conversationSync.current(generation)) return;
     workspaceId = workspace ?? workspaceId;
     conversationId = null;
     _stayInNewConversation = true;
@@ -1830,7 +1984,7 @@ class ChatController extends ChangeNotifier {
     approvalRevision = 0;
     effectiveApprovalMode = null;
     approvalModeNote = null;
-    final generation = _generation, key = _draftKey;
+    final key = _draftKey;
     _localRecoveryGeneration = generation;
     final savedDraft = await _readLocal(
       key,
@@ -1851,6 +2005,8 @@ class ChatController extends ChangeNotifier {
     _localRecoveryGeneration = null;
     draftSource = 'unknown';
     error = null;
+    if (identity != null) await _saveLocal('$_prefix:lastView', _computerView);
+    if (!conversationSync.current(generation)) return;
     _notify();
   }
 
@@ -1883,7 +2039,7 @@ class ChatController extends ChangeNotifier {
     if (!online || _api == null || !modelSelectionAvailable) {
       throw ApiFailure('connection_required');
     }
-    if (sending || changingModel || pending != null) {
+    if (sending || changingModel || changingComputer || pending != null) {
       throw ApiFailure('message_sending');
     }
     if (model != 'default' && !models.any((m) => m['value'] == model)) {
@@ -1930,6 +2086,7 @@ class ChatController extends ChangeNotifier {
   }
 
   void setDraft(String text, {String source = 'text'}) {
+    if (changingComputer) return;
     if (source == 'text') {
       if (voiceConversation.queuedVoice) voiceConversation.hidePresentation();
       voiceConversation.userEditedDraft();
@@ -1937,8 +2094,15 @@ class ChatController extends ChangeNotifier {
     composer.setDraft(text, source: source);
   }
 
-  Future<void> addAttachment(Json value) => composer.addAttachment(value);
-  Future<void> removeAttachment(String id) => composer.removeAttachment(id);
+  Future<void> addAttachment(Json value) async {
+    if (changingComputer) throw ApiFailure('computer_switch_busy');
+    await composer.addAttachment(value);
+  }
+
+  Future<void> removeAttachment(String id) async {
+    if (!changingComputer) await composer.removeAttachment(id);
+  }
+
   void setAutoRead(bool value) => voiceConversation.setAutoRead(value);
   void _read(String text, [String? runId]) =>
       voiceConversation.readAutomatically(text, runId);
@@ -1948,13 +2112,17 @@ class ChatController extends ChangeNotifier {
   Future<void> retryPending() => composer.retryPending();
 
   Future<void> stop() async {
+    final api = _api, id = conversationId, run = activeRun?['id'];
+    if (api == null || id == null || run == null || changingComputer) return;
     await endVoiceConversation();
-    if (activeRun == null) return;
+    if (!identical(api, _api) || id != conversationId || changingComputer) {
+      return;
+    }
     try {
-      await _api!.request('POST', '/v1/runs/${activeRun!['id']}/cancel');
-      await select(conversationId!);
+      await api.request('POST', '/v1/runs/$run/cancel');
+      if (identical(api, _api) && id == conversationId) await select(id);
     } catch (failure) {
-      _failed(failure);
+      if (identical(api, _api)) _failed(failure);
     }
   }
 
@@ -1963,12 +2131,13 @@ class ChatController extends ChangeNotifier {
     bool allow, [
     Map<String, String>? answers,
   ]) async {
+    final api = _api;
     if (dialogueActive &&
         voiceConversation.answering(interaction['id'] as String)) {
       // The manual answer wins over a pending automatic question recording.
       await endVoiceConversation('已改为手动回答，点击语音对话可继续。');
     }
-    await _respond(interaction, allow, answers);
+    if (identical(api, _api)) await _respond(interaction, allow, answers);
   }
 
   Future<bool> _respond(
@@ -1977,8 +2146,10 @@ class ChatController extends ChangeNotifier {
     Map<String, String>? answers,
     String? remember,
   ]) async {
+    final api = _api, id = conversationId;
+    if (api == null || changingComputer) return false;
     try {
-      await _api!.request(
+      await api.request(
         'POST',
         '/v1/interactions/${interaction['id']}/response',
         {
@@ -1988,11 +2159,13 @@ class ChatController extends ChangeNotifier {
           'remember': ?remember,
         },
       );
-      if (conversationId != null) {
-        await select(conversationId!, preserveDialogue: true);
+      if (!identical(api, _api)) return false;
+      if (id != null && conversationId == id) {
+        await select(id, preserveDialogue: true);
       }
       return true;
     } catch (failure) {
+      if (!identical(api, _api)) return false;
       error = failure is ApiFailure ? failure.toString() : '回答未确认，请恢复连接后重试。';
       _notify();
       return false;
@@ -2008,6 +2181,7 @@ class ChatController extends ChangeNotifier {
         await _connect(retry: _recovering);
       }
     } else {
+      final target = identity;
       _invalidateConnection();
       conversationSync.invalidate();
       final cancellation = conversationSync.cancel();
@@ -2015,6 +2189,7 @@ class ChatController extends ChangeNotifier {
       await endVoiceConversation('App 已进入后台，语音对话已停止。');
       await cancellation;
       await conversationCache.flush().catchError(_cacheFailure);
+      if (_disposed || !identical(target, identity) || changingComputer) return;
       await _saveLocal(_draftKey, draft);
       _notify();
     }
@@ -2034,6 +2209,7 @@ class ChatController extends ChangeNotifier {
   Future<void> setApprovalMode(String mode) async {
     if (!approvalModes.contains(mode) ||
         changingApprovalMode ||
+        changingComputer ||
         sending ||
         pending != null) {
       return;
@@ -2150,28 +2326,52 @@ class ChatController extends ChangeNotifier {
     await _api!.request('DELETE', '/v1/conversations/$id/permissions');
   }
 
-  Future<void> forget() async {
-    await AssistantStandby.stop();
-    if (sending) return;
-    _invalidateConnection();
-    await endVoiceConversation();
-    composer.cancelDraft();
-    _cacheTimer?.cancel();
-    conversationSync.invalidate();
-    await conversationSync.cancel();
-    _api?.close();
-    await identities.write(null);
-    await conversationCache.clear();
+  Future<void> removeComputer(String fingerprint) => _changeComputer((
+    pairings,
+  ) async {
+    final remaining = pairings.computers
+        .where((computer) => computer.fingerprint != fingerprint)
+        .toList();
+    if (remaining.length == pairings.computers.length) {
+      throw ApiFailure('computer_not_saved');
+    }
+    if (await cache.hasPendingSends(fingerprint)) {
+      throw ApiFailure('computer_switch_busy');
+    }
+    final removingActive = identity?.fingerprint == fingerprint;
+    final next = ComputerPairings(
+      remaining,
+      removingActive
+          ? remaining.firstOrNull?.fingerprint
+          : pairings.activeFingerprint,
+    );
+    if (removingActive) {
+      await AssistantStandby.stop();
+      await _detachComputer(removing: true);
+    }
+    try {
+      // Keep the saved pairing available for a retry if cache clearing fails.
+      await conversationCache.clear(computer: fingerprint);
+      await identities.write(next);
+      _pairings = next;
+      _computerLabels.remove(fingerprint);
+    } finally {
+      if (removingActive && !_disposed) {
+        identity = _pairings?.active;
+        await _restoreComputer();
+      }
+    }
+    return removingActive;
+  });
+
+  void _resetComputerState() {
     conversationSync.clearHistoryRevisions();
-    identity = null;
     selectedAgent = null;
     agents = [];
     agentSelectionAvailable = false;
     agentWorkspacesAvailable = false;
-    _api = null;
     _assistantProviders = {};
-    online = false;
-    connection.reset();
+    _serverOffset = Duration.zero;
     voiceConfigured = false;
     tracing = false;
     permissionRules = false;
@@ -2189,7 +2389,10 @@ class ChatController extends ChangeNotifier {
     _connectionReports.clear();
     workspaceManagement = false;
     workspacePathPlanning = false;
-    connecting = false;
+    conversationDeletion = false;
+    conversationTitles = false;
+    deletingConversationId = null;
+    renamingConversationId = null;
     conversations = [];
     workspaces = [];
     _deletedWorkspaceIds.clear();
@@ -2217,13 +2420,14 @@ class ChatController extends ChangeNotifier {
     conversationId = null;
     workspaceId = null;
     draft = '';
+    draftSource = 'unknown';
     pending = null;
     activeRun = null;
     error = null;
     _cacheNotice = null;
+    _localRecoveryGeneration = null;
     _unreadLocalKeys.clear();
     _localReadTokens.clear();
-    _notify();
   }
 
   @override

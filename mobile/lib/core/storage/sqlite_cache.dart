@@ -43,7 +43,12 @@ class SqliteCache implements TransactionalCache {
   Future<void> write(String key, dynamic value) =>
       _SqliteRows(database).write(key, value);
   @override
-  Future<void> clear() => _SqliteRows(database).clear();
+  Future<bool> hasPendingSends(String computer) =>
+      _SqliteRows(database).hasPendingSends(computer);
+
+  @override
+  Future<void> clear({String? computer}) =>
+      _SqliteRows(database).clear(computer: computer);
 }
 
 class _SqliteRows implements LocalCache {
@@ -89,8 +94,27 @@ class _SqliteRows implements LocalCache {
       });
 
   @override
-  Future<void> clear() =>
+  Future<bool> hasPendingSends(String computer) =>
+      guardStorage(FailureSource.cache, StorageOperation.read, () async {
+        final rows = await database.rawQuery(
+          'SELECT 1 FROM cache WHERE key GLOB ? OR key GLOB ? LIMIT 1',
+          ['$computer:pending:*', '$computer:agent:*:pending:*'],
+        );
+        return rows.isNotEmpty;
+      });
+
+  @override
+  Future<void> clear({String? computer}) =>
       guardStorage(FailureSource.cache, StorageOperation.clear, () async {
-        await database.delete('cache');
+        if (computer == null) {
+          await database.delete('cache');
+        } else {
+          final scope = '$computer:', attachments = 'attachments:$computer:';
+          await database.delete(
+            'cache',
+            where: 'substr(key,1,?)=? OR substr(key,1,?)=?',
+            whereArgs: [scope.length, scope, attachments.length, attachments],
+          );
+        }
       });
 }

@@ -33,6 +33,9 @@ class ConversationCache {
   final _buffer = <String, Map<String, List<Json>>>{};
   Timer? _timer;
   int _epoch = 0;
+  final _computerEpochs = <String, int>{};
+  (int, int) _version(String scope) =>
+      (_epoch, _computerEpochs[scope.split(':').first] ?? 0);
   static String snapshotKey(String scope) => scope;
   static String _indexKey(String scope) => '$scope:execution:index:v1';
   static String _runKey(String scope, String run) =>
@@ -116,10 +119,10 @@ class ConversationCache {
     return result;
   });
   Future<void> writeSnapshot(String scope, Json snapshot) async {
-    final epoch = _epoch;
+    final version = _version(scope);
     await flush();
     return _serial(() async {
-      if (epoch != _epoch || _deleted.contains(scope)) return;
+      if (version != _version(scope) || _deleted.contains(scope)) return;
       await _atomic((rows) async {
         if (!_prepared.contains(scope)) await _prepare(rows, scope);
         // Never overwrite an unmigrated legacy trace supplied by a caller.
@@ -224,10 +227,10 @@ class ConversationCache {
     List<Json> events, {
     required bool complete,
   }) async {
-    final epoch = _epoch;
+    final version = _version(scope);
     await flush();
     return _serial(() async {
-      if (epoch != _epoch || _deleted.contains(scope)) return {};
+      if (version != _version(scope) || _deleted.contains(scope)) return {};
       return _atomic(
         (rows) => _save(rows, scope, run, events, complete: complete),
       );
@@ -288,26 +291,30 @@ class ConversationCache {
     final batch = Map<String, Map<String, List<Json>>>.of(_buffer);
     _buffer.clear();
     if (batch.isEmpty) return _pending ?? Future.value();
-    final epoch = _epoch;
+    final versions = {for (final scope in batch.keys) scope: _version(scope)};
     return _serial(
       () => _atomic((rows) async {
         for (final scope in batch.entries) {
-          if (_deleted.contains(scope.key)) continue;
+          if (versions[scope.key] != _version(scope.key) ||
+              _deleted.contains(scope.key)) {
+            continue;
+          }
           for (final run in scope.value.entries) {
             await _save(rows, scope.key, run.key, run.value, complete: false);
           }
         }
       }),
     ).catchError((Object error, StackTrace stack) {
-      if (epoch == _epoch) {
-        for (final scope in batch.entries) {
-          if (_deleted.contains(scope.key)) continue;
-          for (final run in scope.value.entries) {
-            final pending = _buffer
-                .putIfAbsent(scope.key, () => {})
-                .putIfAbsent(run.key, () => []);
-            pending.insertAll(0, run.value);
-          }
+      for (final scope in batch.entries) {
+        if (versions[scope.key] != _version(scope.key) ||
+            _deleted.contains(scope.key)) {
+          continue;
+        }
+        for (final run in scope.value.entries) {
+          final pending = _buffer
+              .putIfAbsent(scope.key, () => {})
+              .putIfAbsent(run.key, () => []);
+          pending.insertAll(0, run.value);
         }
       }
       Error.throwWithStackTrace(error, stack);
@@ -342,15 +349,22 @@ class ConversationCache {
     );
   }
 
-  Future<void> clear() {
-    _epoch++;
-    _timer?.cancel();
-    _timer = null;
-    _buffer.clear();
-    _prepared.clear();
+  Future<void> clear({String? computer}) {
+    bool matches(String key) =>
+        computer == null || key.startsWith('$computer:');
+    if (computer == null) {
+      _epoch++;
+    } else {
+      _computerEpochs.update(computer, (value) => value + 1, ifAbsent: () => 1);
+    }
+    _buffer.removeWhere((key, _) => matches(key));
+    if (_buffer.isEmpty) {
+      _timer?.cancel();
+      _timer = null;
+    }
     return _serial(() async {
-      await cache.clear();
-      _prepared.clear();
+      await cache.clear(computer: computer);
+      _prepared.removeWhere(matches);
     });
   }
 

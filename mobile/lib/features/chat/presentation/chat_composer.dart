@@ -405,7 +405,11 @@ class _ChatComposerState extends State<ChatComposer> {
                     setState(() => attachmentPanelOpen = false);
                   }
                 },
-                enabled: !dictatingDraft && !c.sending && c.pending == null,
+                enabled:
+                    !dictatingDraft &&
+                    !c.sending &&
+                    !c.changingComputer &&
+                    c.pending == null,
                 onChanged: c.setDraft,
                 minLines: 1,
                 maxLines: keyboardOpen ? 3 : 5,

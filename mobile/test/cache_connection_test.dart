@@ -46,7 +46,7 @@ class LockedIdentity extends MemoryIdentity {
   bool locked = true;
   int writes = 0;
   @override
-  Future<ServerIdentity?> read() async {
+  Future<ComputerPairings> read() async {
     if (locked) {
       throw const StorageFailure(FailureSource.identity, StorageOperation.read);
     }
@@ -54,7 +54,7 @@ class LockedIdentity extends MemoryIdentity {
   }
 
   @override
-  Future<void> write(ServerIdentity? value) async {
+  Future<void> write(ComputerPairings value) async {
     writes++;
     await super.write(value);
   }

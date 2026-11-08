@@ -1,9 +1,8 @@
-import 'action_menu.dart';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'controller.dart';
+import 'data.dart';
 import 'features/assistant/assistant_standby_settings.dart';
 import 'features/chat/presentation/agent_logo.dart';
 import 'features/chat/presentation/chat_palette.dart' show dangerText, muted;
@@ -11,7 +10,7 @@ import 'xon_bottom_sheet.dart';
 
 const _soft = Color(0xfff3f3f5);
 
-enum ConnectionAction { reconnect, diagnostics, pair, forget, agent }
+enum ConnectionAction { reconnect, diagnostics, pair, agent }
 
 class ComputerConnectionSheet extends StatelessWidget {
   final ChatController controller;
@@ -22,6 +21,10 @@ class ComputerConnectionSheet extends StatelessWidget {
     listenable: controller,
     builder: (context, _) {
       final c = controller;
+      final active = c.identity;
+      final saved = c.savedComputers.where(
+        (computer) => computer.fingerprint != active?.fingerprint,
+      );
       return SafeArea(
         top: false,
         child: ConstrainedBox(
@@ -85,9 +88,59 @@ class ComputerConnectionSheet extends StatelessWidget {
                           ],
                         ),
                       ),
+                      if (active != null) _computerMenu(context, active),
                     ],
                   ),
                 ),
+                if (saved.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  const Text(
+                    '已保存的电脑',
+                    style: TextStyle(color: muted, fontSize: 13),
+                  ),
+                  const SizedBox(height: 6),
+                  for (final computer in saved)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Material(
+                        color: _soft,
+                        borderRadius: BorderRadius.circular(12),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: ListTile(
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                leading: const Icon(Icons.computer_rounded),
+                                title: Text(c.savedComputerLabel(computer)),
+                                subtitle:
+                                    c.savedComputerLabel(computer) ==
+                                        computer.url.host
+                                    ? null
+                                    : Text(
+                                        computer.url.authority,
+                                        style: const TextStyle(color: muted),
+                                      ),
+                                trailing: const Icon(
+                                  Icons.chevron_right_rounded,
+                                ),
+                                onTap: c.changingComputer
+                                    ? null
+                                    : () => _runComputerAction(
+                                        context,
+                                        () => c.switchComputer(
+                                          computer.fingerprint,
+                                        ),
+                                      ),
+                              ),
+                            ),
+                            _computerMenu(context, computer),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
                 const SizedBox(height: 16),
                 if (c.agentSelectionAvailable)
                   _action(
@@ -98,14 +151,21 @@ class ComputerConnectionSheet extends StatelessWidget {
                     leadingWidget: c.selectedAgent == null
                         ? null
                         : AgentLogo(provider: c.selectedAgent!, size: 26),
-                    enabled: c.online && !c.sending && c.pending == null,
+                    enabled:
+                        c.online &&
+                        !c.changingComputer &&
+                        !c.sending &&
+                        c.pending == null,
                   ),
                 _action(
                   context,
                   '重新连接',
                   Icons.refresh_rounded,
                   ConnectionAction.reconnect,
-                  enabled: c.identity != null && !c.connecting,
+                  enabled:
+                      c.identity != null &&
+                      !c.connecting &&
+                      !c.changingComputer,
                 ),
                 _action(
                   context,
@@ -116,19 +176,11 @@ class ComputerConnectionSheet extends StatelessWidget {
                 const Divider(height: 24),
                 _action(
                   context,
-                  c.identity == null ? '配对电脑' : '配对其他电脑',
+                  '添加电脑',
                   Icons.add_to_queue_rounded,
                   ConnectionAction.pair,
+                  enabled: !c.changingComputer,
                 ),
-                if (c.identity != null)
-                  _action(
-                    context,
-                    '清除本机配对和缓存',
-                    Icons.link_off_rounded,
-                    ConnectionAction.forget,
-                    destructive: true,
-                    subtitle: '电脑上的执行任务会继续',
-                  ),
               ],
             ),
           ),
@@ -137,29 +189,89 @@ class ComputerConnectionSheet extends StatelessWidget {
     },
   );
 
+  Widget _computerMenu(BuildContext context, ServerIdentity computer) =>
+      PopupMenuButton<String>(
+        tooltip: '管理${controller.savedComputerLabel(computer)}',
+        enabled: !controller.changingComputer,
+        onSelected: (_) => _confirmRemove(context, computer),
+        itemBuilder: (_) => const [
+          PopupMenuItem(
+            value: 'remove',
+            child: Text('移除此电脑', style: TextStyle(color: dangerText)),
+          ),
+        ],
+      );
+
+  Future<void> _confirmRemove(
+    BuildContext context,
+    ServerIdentity computer,
+  ) async {
+    final label = controller.savedComputerLabel(computer);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('移除这台电脑？'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label),
+            const SizedBox(height: 8),
+            const Text('清除本机的配对和缓存。电脑上的任务会继续。'),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(foregroundColor: dangerText),
+            child: const Text('移除'),
+          ),
+        ],
+      ),
+    );
+    if (context.mounted && confirmed == true) {
+      await _runComputerAction(
+        context,
+        () => controller.removeComputer(computer.fingerprint),
+      );
+    }
+  }
+
+  Future<void> _runComputerAction(
+    BuildContext context,
+    Future<void> Function() action,
+  ) async {
+    try {
+      await action();
+    } catch (failure) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            failure is ApiFailure ? failure.toString() : '无法保存本机电脑连接，请重试。',
+          ),
+        ),
+      );
+    }
+  }
+
   Widget _action(
     BuildContext context,
     String label,
     IconData icon,
     ConnectionAction action, {
     bool enabled = true,
-    bool destructive = false,
-    String? subtitle,
     Widget? leadingWidget,
   }) => ListTile(
     contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
     enabled: enabled,
-    leading:
-        leadingWidget ??
-        Icon(icon, size: 22, color: destructive ? destructiveColor : null),
-    title: Text(
-      label,
-      style: TextStyle(fontSize: 14, color: destructive ? dangerText : null),
-    ),
-    subtitle: subtitle == null
-        ? null
-        : Text(subtitle, style: const TextStyle(fontSize: 11, color: muted)),
+    leading: leadingWidget ?? Icon(icon, size: 22),
+    title: Text(label, style: const TextStyle(fontSize: 14)),
     trailing: const Icon(Icons.chevron_right_rounded, size: 18, color: muted),
     onTap: enabled ? () => Navigator.pop(context, action) : null,
   );

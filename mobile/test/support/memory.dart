@@ -10,15 +10,42 @@ class MemoryCache implements LocalCache {
   }
 
   @override
-  Future<void> clear() async => values.clear();
+  Future<bool> hasPendingSends(String computer) async {
+    final prefix = RegExp(
+      '^${RegExp.escape(computer)}:(agent:[^:]+:)?pending:',
+    );
+    return values.entries.any(
+      (entry) => entry.value != null && prefix.hasMatch(entry.key),
+    );
+  }
+
+  @override
+  Future<void> clear({String? computer}) async {
+    if (computer == null) {
+      values.clear();
+    } else {
+      values.removeWhere(
+        (key, _) =>
+            key.startsWith('$computer:') ||
+            key.startsWith('attachments:$computer:'),
+      );
+    }
+  }
 }
 
 class MemoryIdentity implements IdentityStore {
-  ServerIdentity? value;
+  ComputerPairings pairings = const ComputerPairings.empty();
+  ServerIdentity? get value => pairings.active;
+  set value(ServerIdentity? identity) {
+    pairings = identity == null
+        ? const ComputerPairings.empty()
+        : ComputerPairings([identity], identity.fingerprint);
+  }
+
   @override
-  Future<ServerIdentity?> read() async => value;
+  Future<ComputerPairings> read() async => pairings;
   @override
-  Future<void> write(ServerIdentity? identity) async {
-    value = identity;
+  Future<void> write(ComputerPairings pairings) async {
+    this.pairings = pairings;
   }
 }

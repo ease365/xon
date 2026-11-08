@@ -48,13 +48,12 @@ class FailedCache extends MemoryCache {
 void main() {
   test('storage failures preserve their source and operation without private details', () async {
     final store = SecureIdentityStore(storage: FailedSecureStorage());
+    final computer = ServerIdentity(Uri.parse('https://localhost'), 'A' * 64);
     for (final operation in [StorageOperation.read, StorageOperation.write]) {
       await expectLater(
         operation == StorageOperation.read
             ? store.read()
-            : store.write(
-                ServerIdentity(Uri.parse('https://localhost'), 'A' * 64),
-              ),
+            : store.write(ComputerPairings([computer], computer.fingerprint)),
         throwsA(
           isA<StorageFailure>()
               .having((f) => f.source, 'source', FailureSource.identity)

@@ -88,7 +88,7 @@ void main() {
     c.activeRun = null;
     api.gate = Completer<void>();
     final deletion = c.deleteWorkspace('project');
-    await c.forget();
+    await c.removeComputer(c.identity!.fingerprint);
     api.gate!.complete();
     await deletion;
     expect(c.identity, isNull);
