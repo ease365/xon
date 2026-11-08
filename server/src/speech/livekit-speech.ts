@@ -5,6 +5,8 @@ import { AudioFrame } from '@livekit/rtc-node';
 import type { SpeechProvider, Recognition } from './volcengine.js';
 import { AsyncStream } from './async-stream.js';
 
+const transcriptStallMs = 3000;
+
 // The CLI remains the only language model. These adapters only handle audio.
 export class LiveKitSTT extends stt.STT {
   label = 'xon.volcengine';
@@ -25,17 +27,31 @@ class VolcengineStream extends stt.SpeechStream {
     let recognition: Recognition | undefined, pending: Buffer[] = [], pendingBytes = 0;
     let ready = false, finishing = false, bytes = 0, failed = false;
     let final: Promise<void> = Promise.resolve(), resolveFinal: (() => void) | undefined;
-    let timer: NodeJS.Timeout | undefined;
+    let timer: NodeJS.Timeout | undefined, progressTimer: NodeJS.Timeout | undefined;
+    let lastWords = '', activeTurn: object | undefined;
     const fail = () => { failed = true; this.abortController.abort(); if (!this.input.closed) this.input.close(); };
     const emit = (type: stt.SpeechEventType, text = '') => this.queue.put({ type,
       alternatives: [{ text, language: 'zh' as LanguageCode, confidence: 1, startTime: 0, endTime: 0 }] });
-    const cleanup = () => { clearTimeout(timer); recognition?.close(); recognition = undefined; pending = []; resolveFinal?.(); };
-    const finish = () => {
+    const cleanup = () => {
+      clearTimeout(timer);
+      clearTimeout(progressTimer);
+      activeTurn = undefined;
+      recognition?.close();
+      recognition = undefined;
+      pending = [];
+      resolveFinal?.();
+    };
+    const finish = (resetVad = false) => {
       if (!recognition || finishing) return;
       finishing = true;
       clearTimeout(timer);
+      clearTimeout(progressTimer);
       timer = setTimeout(fail, 12000);
-      if (ready) recognition.finish();
+      try {
+        // A noisy room may never produce VAD END_OF_SPEECH. Re-arm for the next turn.
+        if (resetVad) detector.flush();
+        if (ready) recognition.finish();
+      } catch { fail(); }
     };
     const write = (frame: AudioFrame) => {
       if (!recognition || finishing) return;
@@ -56,14 +72,25 @@ class VolcengineStream extends stt.SpeechStream {
         if (this.abortController.signal.aborted) break;
         if (event.type === VADEventType.START_OF_SPEECH) {
           await final;
+          if (this.closed || this.abortController.signal.aborted) break;
           ready = false; finishing = false; bytes = 0; pendingBytes = 0; pending = [];
+          lastWords = '';
+          const turn = activeTurn = {};
           final = new Promise<void>(resolve => { resolveFinal = resolve; });
           emit(stt.SpeechEventType.START_OF_SPEECH);
           recognition = this.speech.recognize((text, done) => {
-            if (this.closed || this.abortController.signal.aborted) return;
+            if (activeTurn !== turn || this.closed || this.abortController.signal.aborted) return;
             if (text.trim()) emit(done ? stt.SpeechEventType.FINAL_TRANSCRIPT : stt.SpeechEventType.INTERIM_TRANSCRIPT, text);
             if (done) { if (!text.trim()) this.empty(); emit(stt.SpeechEventType.END_OF_SPEECH, text); cleanup(); }
-          }, fail);
+            else if (!finishing) {
+              const words = text.normalize('NFKC').replace(/[^\p{L}\p{N}\p{M}]/gu, '');
+              if (words && words !== lastWords) {
+                lastWords = words;
+                clearTimeout(progressTimer);
+                progressTimer = setTimeout(() => finish(true), transcriptStallMs);
+              }
+            }
+          }, () => { if (activeTurn === turn) fail(); });
           const current = recognition;
           void current.ready.then(() => {
             if (recognition !== current) return;
@@ -71,7 +98,7 @@ class VolcengineStream extends stt.SpeechStream {
             for (const chunk of pending) current.write(chunk);
             pending = []; pendingBytes = 0;
             if (finishing) current.finish();
-          }).catch(fail);
+          }).catch(() => { if (activeTurn === turn) fail(); });
           timer = setTimeout(finish, 60000);
           for (const frame of event.frames) write(frame);
         } else if (event.type === VADEventType.INFERENCE_DONE && recognition) {

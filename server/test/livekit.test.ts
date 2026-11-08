@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { setImmediate } from 'node:timers/promises';
 import { Store } from '../src/storage/store.js';
 import { Coordinator } from '../src/domain/coordinator.js';
 import { FakeAdapter, testWorkspace } from './helpers.js';
 import { buildServer } from '../src/api/server.js';
 import { LiveKitVoice, liveKitConfig } from '../src/speech/livekit.js';
-import { LiveKitTTS } from '../src/speech/livekit-speech.js';
-import { initializeLogger } from '@livekit/agents';
+import { LiveKitSTT, LiveKitTTS } from '../src/speech/livekit-speech.js';
+import { AsyncStream } from '../src/speech/async-stream.js';
+import { initializeLogger, stt, VADEventType, type VAD as Detector, type VADEvent } from '@livekit/agents';
 import { VAD } from '@livekit/agents-plugin-silero';
 import { RoomServiceClient } from 'livekit-server-sdk';
 
@@ -80,6 +82,82 @@ test('streaming TTS is explicitly enabled for Xon sessions and legacy sessions r
   const legacy = new LiveKitTTS(provider), xon = new LiveKitTTS(provider,true);
   try { assert.equal(legacy.capabilities.streaming,false); assert.equal(xon.capabilities.streaming,true); }
   finally { await legacy.close(); await xon.close(); }
+});
+test('stalled transcript ends a noisy turn, waits for final text and re-arms the next turn', async t => {
+  initializeLogger({ pretty: false, level: 'silent' });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const detector = new AsyncStream<VADEvent>();
+  let flushes = 0;
+  const vad = { stream: () => Object.assign(detector, { flush() { flushes++; } }) } as unknown as Detector;
+  const turns: { text: (text: string, final: boolean) => void; finishes: number; closes: number }[] = [];
+  const provider = new LiveKitSTT({
+    configured: true,
+    synthesize: async () => Buffer.alloc(0),
+    recognize(text) {
+      const turn = { text, finishes: 0, closes: 0 };
+      turns.push(turn);
+      return { ready: Promise.resolve(), write() {}, finish() { turn.finishes++; }, close() { turn.closes++; } };
+    },
+  }, vad);
+  const stream = provider.stream();
+  const transcripts: string[] = [];
+  const received = (async () => {
+    for await (const event of stream) {
+      if (event.type === stt.SpeechEventType.FINAL_TRANSCRIPT) transcripts.push(event.alternatives![0]!.text);
+    }
+  })();
+  const vadEvent = (type: VADEventType) => detector.push({ type, frames: [],
+    samplesIndex: 0, timestamp: 0, speechDuration: 0, silenceDuration: 0, probability: 0,
+    inferenceDuration: 0, speaking: type === VADEventType.START_OF_SPEECH,
+    rawAccumulatedSilence: 0, rawAccumulatedSpeech: 0 });
+  try {
+    vadEvent(VADEventType.START_OF_SPEECH);
+    t.mock.timers.tick(0);
+    await setImmediate();
+    const first = turns[0]!;
+    first.text('……', false);
+    t.mock.timers.tick(3000);
+    assert.equal(first.finishes, 0);
+
+    first.text('请检查', false);
+    t.mock.timers.tick(2000);
+    first.text('请检查日志', false);
+    t.mock.timers.tick(2000);
+    first.text('请检查 日志。', false);
+    t.mock.timers.tick(999);
+    assert.equal(first.finishes, 0);
+    t.mock.timers.tick(1);
+    assert.equal(first.finishes, 1);
+    assert.equal(flushes, 1);
+    assert.deepEqual(transcripts, []);
+
+    vadEvent(VADEventType.START_OF_SPEECH);
+    await setImmediate();
+    assert.equal(turns.length, 1);
+    first.text('请检查日志。', true);
+    await setImmediate();
+    const second = turns[1]!;
+    first.text('迟到的重复结果', true);
+    second.text('再看错误', false);
+    vadEvent(VADEventType.END_OF_SPEECH);
+    await setImmediate();
+    assert.equal(second.finishes, 1);
+    second.text('再看错误。', true);
+    await setImmediate();
+    t.mock.timers.tick(3000);
+    assert.equal(flushes, 1);
+    assert.equal(second.finishes, 1);
+    assert.deepEqual(transcripts, ['请检查日志。', '再看错误。']);
+
+    vadEvent(VADEventType.START_OF_SPEECH);
+    await setImmediate();
+    const third = turns[2]!;
+    third.text('取消之前的识别', false);
+    stream.close();
+    t.mock.timers.tick(60000);
+    assert.equal(third.finishes, 0);
+    assert.equal(third.closes, 1);
+  } finally { stream.close(); await received; }
 });
 test('voice routes require device authorization, unavailable services are explicit, and signaling cannot proxy admin APIs', async () => {
   const store = new Store(':memory:');
