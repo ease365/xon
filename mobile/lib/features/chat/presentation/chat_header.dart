@@ -18,8 +18,10 @@ class ChatHeader extends StatefulWidget {
   static const _contextSize = 12.0;
   static const _contextLineHeight = 1.25;
   static const _touchSize = 48.0;
-  static const _lineGap = 3.0;
-  static const _verticalPadding = 4.0;
+  static const _compactContextHeight = 36.0;
+  static const _badgeVerticalPadding = 3.0;
+  static const _lineGap = 2.0;
+  static const _verticalPadding = 3.0;
 
   final ChatController controller;
   final ChatReadingState reading;
@@ -43,11 +45,20 @@ class ChatHeader extends StatefulWidget {
   static double toolbarHeightOf(BuildContext context) =>
       MediaQuery.textScalerOf(context).scale(_titleSize) * _titleLineHeight +
       _lineGap +
-      _contextHeightOf(context).clamp(_touchSize, double.infinity) +
+      _contextControlHeightOf(context) +
       2 * _verticalPadding;
 
   static double _contextHeightOf(BuildContext context) =>
       MediaQuery.textScalerOf(context).scale(_contextSize) * _contextLineHeight;
+
+  static double _contextControlHeightOf(BuildContext context) {
+    final lineHeight = _contextHeightOf(context);
+    final minimum =
+        MediaQuery.accessibleNavigationOf(context) || lineHeight >= 22.5
+        ? _touchSize
+        : _compactContextHeight;
+    return (lineHeight + 8).clamp(minimum, double.infinity);
+  }
 
   @override
   State<ChatHeader> createState() => _ChatHeaderState();
@@ -86,13 +97,11 @@ class _ChatHeaderState extends State<ChatHeader> {
     listenable: updates,
     select: () => [headerSelection(c), collapseAllAnswers],
     builder: (context) {
-      // The context row's extra hit area sits below its visible labels.
-      // Exclude that padding when centering the side buttons.
+      // Align the side buttons with the two visible text lines.
       final bottomInset =
-          (ChatHeader._touchSize - ChatHeader._contextHeightOf(context)).clamp(
-            0.0,
-            ChatHeader._touchSize,
-          );
+          ChatHeader._contextControlHeightOf(context) -
+          ChatHeader._contextHeightOf(context) -
+          ChatHeader._badgeVerticalPadding;
       Widget alignWithHeading(Widget button) => Padding(
         padding: EdgeInsets.only(bottom: bottomInset),
         child: button,
@@ -200,6 +209,7 @@ class _ChatHeaderState extends State<ChatHeader> {
                       ? '电脑已连接，点击查看连接设置'
                       : '${c.identity == null ? connection : c.connectionStatus}，点击查看连接设置',
                   onTap: connectionSettings,
+                  emphasis: c.connectionFailed,
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -221,7 +231,9 @@ class _ChatHeaderState extends State<ChatHeader> {
                           connection,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: _contextStyle,
+                          style: c.connectionFailed
+                              ? _contextStyle.copyWith(color: dangerText)
+                              : _contextStyle,
                         ),
                       ),
                     ],
@@ -240,6 +252,7 @@ class _ChatHeaderState extends State<ChatHeader> {
     required String label,
     required VoidCallback onTap,
     required Widget child,
+    bool emphasis = false,
   }) => Tooltip(
     message: label,
     excludeFromSemantics: true,
@@ -250,18 +263,30 @@ class _ChatHeaderState extends State<ChatHeader> {
       excludeSemantics: true,
       child: InkWell(
         key: key,
-        borderRadius: BorderRadius.circular(5),
+        borderRadius: BorderRadius.circular(10),
         onTap: onTap,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(
+          constraints: BoxConstraints(
             minWidth: ChatHeader._touchSize,
-            minHeight: ChatHeader._touchSize,
+            minHeight: ChatHeader._contextControlHeightOf(context),
           ),
           child: Align(
             alignment: AlignmentDirectional.topStart,
             widthFactor: 1,
             heightFactor: 1,
-            child: child,
+            child: Ink(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 4,
+                vertical: ChatHeader._badgeVerticalPadding,
+              ),
+              decoration: BoxDecoration(
+                color: emphasis
+                    ? const Color(0xfffff2ef)
+                    : const Color(0xfff3f3f5),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: child,
+            ),
           ),
         ),
       ),

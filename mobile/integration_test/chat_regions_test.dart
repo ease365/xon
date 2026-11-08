@@ -96,7 +96,7 @@ void main() {
         for (final key in ['header-project-control', 'header-connection']) {
           final size = tester.getSize(find.byKey(ValueKey(key)));
           expect(size.width, greaterThanOrEqualTo(48));
-          expect(size.height, greaterThanOrEqualTo(48));
+          expect(size.height, closeTo(36, 1));
         }
         if (const bool.fromEnvironment('XON_CAPTURE_UI')) {
           final originalTitle = c.conversations.single['title'];
@@ -106,9 +106,14 @@ void main() {
           c.refresh();
           await tester.pumpAndSettle();
           await preview('HEADER_SHORT');
+          c.online = false;
+          c.connectionFailed = true;
+          c.refresh();
+          await tester.pumpAndSettle();
+          await preview('HEADER_FAILED');
           c.conversations.single['title'] = originalTitle;
           c.workspaces.single['name'] = projectName;
-          c.online = false;
+          c.connectionFailed = false;
           c.refresh();
           await tester.pumpAndSettle();
         }

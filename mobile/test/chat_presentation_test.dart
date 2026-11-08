@@ -201,15 +201,13 @@ void main() {
       expect(tester.widget<InkWell>(choice).onTap, isNotNull);
     },
   );
-  testWidgets('long header fits narrow screens with enlarged text', (
-    tester,
-  ) async {
+  testWidgets('compact header fits narrow screens', (tester) async {
     final semantics = tester.ensureSemantics();
     tester.view.devicePixelRatio = 1;
-    tester.platformDispatcher.textScaleFactorTestValue = 1.7;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
     final c = setup()
       ..workspaceId = 'p1'
       ..workspaces = [
@@ -221,8 +219,16 @@ void main() {
       ..connectionFailed = true;
     addTearDown(c.dispose);
     try {
-      for (final width in [320.0, 360.0]) {
+      for (final (width, scale, accessible, hitHeight) in [
+        (320.0, 1.0, false, 36.0),
+        (320.0, 1.7, false, 48.0),
+        (360.0, 1.7, false, 48.0),
+        (360.0, 1.0, true, 48.0),
+      ]) {
         tester.view.physicalSize = Size(width, 1600);
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            FakeAccessibilityFeatures(accessibleNavigation: accessible);
         await tester.pumpWidget(XonApp(controller: c));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
@@ -252,10 +258,15 @@ void main() {
           lessThan(tester.getTopLeft(context).dy),
         );
         expect(tester.getSize(title).width, greaterThan(0));
+        final toolbar = tester.widget<AppBar>(find.byType(AppBar));
+        expect(
+          toolbar.toolbarHeight,
+          closeTo(18 * 1.2 * scale + 8 + hitHeight, 1),
+        );
         for (final key in ['header-project-control', 'header-connection']) {
           final hitArea = tester.getSize(find.byKey(ValueKey(key)));
           expect(hitArea.width, greaterThanOrEqualTo(48));
-          expect(hitArea.height, greaterThanOrEqualTo(48));
+          expect(hitArea.height, closeTo(hitHeight, 1));
         }
         expect(find.byTooltip('选择项目 · 很长的项目名称用于验证顶部可用空间'), findsOneWidget);
         expect(
