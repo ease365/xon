@@ -171,12 +171,14 @@ Android 可在设置中开启“接听待命”。手机保持到电脑的连接
 
 ## 手机构建与语音
 
+手机 APK 在开发机构建，不在运行电脑端服务的 Debian 上构建。Flutter 3.47.7 经 fvm 管理（`brew install fvm` + `fvm install 3.47.7`），项目用 `mobile/.fvmrc` 固定版本：
+
 ```sh
 cd mobile
-flutter build apk --debug --target-platform android-arm64
+fvm flutter build apk --debug --target-platform android-arm64
 ```
 
-跨电脑覆盖调试包需使用同一签名，可通过 `XON_DEBUG_KEYSTORE` 指定已有开发密钥。不要卸载或清数据来规避签名问题。手机工程及真机测试说明见 [mobile/README.md](mobile/README.md)。
+覆盖调试包需使用同一签名，通过 `XON_DEBUG_KEYSTORE` 指向原调试密钥的本机副本；不覆盖 SDK 默认密钥，不提交密钥到 Git。构建后核对签名证书与手机已装包一致再覆盖安装。不要卸载或清数据来规避签名问题。手机工程及真机测试说明见 [mobile/README.md](mobile/README.md)。
 
 语音为可选功能。电脑配置旁的私有 `speech.env` 使用 `VOLCENGINE_SPEECH_API_KEY`、`VOLCENGINE_ASR_RESOURCE_ID`、`VOLCENGINE_TTS_RESOURCE_ID` 和 `VOLCENGINE_TTS_SPEAKER`；密钥不发送到手机。连续语音还需在 Debian x64 运行：
 

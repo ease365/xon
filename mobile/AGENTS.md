@@ -40,7 +40,7 @@
 
 ## 真机与测试
 
-- 默认运行 flutter analyze、flutter test，再按改动运行独立数据的原生模拟器集成。集成显式设备及 --no-uninstall，最后同签名覆盖普通 main.dart APK，不交付测试包、不卸载/清配对。使用 XON_DEBUG_KEYSTORE 指定 Debian 原签名，不覆盖 SDK 默认密钥，不提交密钥。
+- 默认运行 flutter analyze、flutter test，再按改动运行独立数据的原生模拟器集成。集成显式设备及 --no-uninstall，最后同签名覆盖普通 main.dart APK，不交付测试包、不卸载/清配对。使用 XON_DEBUG_KEYSTORE 指向原签名本机副本（原签名来自 Debian，副本放仓库外），不覆盖 SDK 默认密钥，不提交密钥。
 - 真实网络/VPN、厂商安全键盘、硬件相机/音频、性能需按问题保留真机证据，不能用 Widget 测试声称真机耗时。普通模拟器不连接生产发问题或调用真实模型/云语音。
 - 模拟点击前核对当前页面与可见控件。锁屏由用户解锁；系统拒绝不能绕过，不改安全/超时设置。dimming state 1 时首触只唤亮，在已观察空白处恢复后再核对响应；adb input 成功不代表点击生效，不盲目双击保存/删除。
 - 键盘延迟分别查点击、显示请求及 ImeTracker.onShown；按真实焦点/动画证据排查。--no-dds 可能有 GoldenFileComparator streamId 框架兼容错误，业务断言与退出状态分别报告，不能用局部成功冒充全通过。

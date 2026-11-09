@@ -1,14 +1,14 @@
 # Xon mobile
 
-Android 优先的 Flutter 客户端。使用 Flutter 3.47.7 / Dart 3.13.5。
+Android 优先的 Flutter 客户端。使用 Flutter 3.47.7 / Dart 3.13.5，经 fvm 管理（项目 `mobile/.fvmrc` 固定版本，命令统一用 `fvm flutter`）。手机 APK 在开发机构建，不在电脑端服务所在的 Debian 构建。
 
 从仓库根目录的 README 查看电脑端服务部署、配对和测试说明。iOS 工程已生成，尚未完成 iOS 构建及真机验证。
 
 ```sh
-flutter pub get
-flutter analyze
-flutter test
-flutter build apk --debug --target-platform android-arm64
+fvm flutter pub get
+fvm flutter analyze
+fvm flutter test
+fvm flutter build apk --debug --target-platform android-arm64
 ```
 
 历史同步的独立假服务 UI 验证：`flutter test --no-uninstall integration_test/history_sync_test.dart -d DEVICE_ID`。也可用 `flutter drive --keep-app-running --driver=test_driver/integration.dart --target=integration_test/history_sync_test.dart -d DEVICE_ID`；drive 必须加 `--keep-app-running`，否则默认会在结束时卸载测试包。结束后覆盖安装同签名的普通 `lib/main.dart` 包。
