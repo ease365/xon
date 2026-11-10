@@ -122,7 +122,7 @@ void main() {
       await tester.pump();
       expect(find.text('Xon 小助手'), findsOneWidget);
       expect(room.recordings, isEmpty);
-      room.assistantHandoff = '已接单，挂断后任务继续。';
+      room.assistantHandoff = '好，我记下了，挂断后也会继续做。';
       room.changed();
       await tester.pump();
       expect(find.text(room.assistantHandoff), findsOneWidget);
@@ -131,7 +131,7 @@ void main() {
       await tester.pump();
       expect(c.dialogueActive, false);
       expect(c.activeRun?['id'], 'current');
-      expect(c.dialogueNote, '已接单，挂断后任务继续。');
+      expect(c.dialogueNote, '好，我记下了，挂断后也会继续做。');
       expect(api.submissions, isEmpty);
     },
   );

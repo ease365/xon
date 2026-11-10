@@ -163,7 +163,7 @@ class _AssistantRecordsState extends State<AssistantRecords> {
                 ExpansionTile(
                   title: Text(task['instruction'] as String),
                   subtitle: Text(switch (task['status']) {
-                    'queued' => '已接单，正在排队',
+                    'queued' => '排队中，马上开始',
                     'running' => '执行中',
                     'waiting' => '等待回答或审批',
                     'reviewing' => '正在核对结果',

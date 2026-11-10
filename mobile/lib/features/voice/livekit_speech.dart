@@ -325,16 +325,16 @@ class LiveKitSpeech extends SpeechController {
       case 'assistant.received':
         assistantUnconfirmed = false;
         transcript = '';
-        assistantHandoff = '已收到这句话，正在处理。';
+        assistantHandoff = '听到了，我想想。';
         assistantTurns.add({'id': event['turnId'], 'user': event['text']});
         state = 'synthesizing';
         _notify();
       case 'assistant.turn':
         assistantHandoff = event['taskId'] != null
-            ? '已接单，挂断后任务继续。'
+            ? '好，我记下了，挂断后也会继续做。'
             : event['status'] == 'failed'
-            ? '这句话处理失败，请查看助手记录。'
-            : '这句话已处理。';
+            ? '这句没处理好，稍后到助手记录里看看。'
+            : '好，说完了。';
         _notify();
       case 'assistant.reply':
         _speechId = event['speechId'] as String;
