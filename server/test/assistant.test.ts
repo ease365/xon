@@ -159,6 +159,37 @@ test('restart marks received turns and accepted queued tasks interrupted without
   assert.equal(adapter.calls.length, 1);
 });
 
+test('helper input anchors the project name and speech never leaks sandbox paths', async t => {
+  const { adapter, store, assistant, session } = await fixture(t);
+  let seen: any;
+  adapter.decide = request => {
+    seen = request;
+    return { action: 'say', text: '目录 /tmp/xon-narrator-XGeLMg 是空的，要不要我让 Coding Agent 列一下 /tmp/xon-narrator-XGeLMg？' };
+  };
+  const id = randomUUID();
+  assistant.receive(session, id, '这个项目是空的吗？');
+  await until(() => store.assistant.turn(session.id, id)?.status === 'completed');
+  assert.equal(seen.project.name, 'P');
+  const turn = store.assistant.turn(session.id, id)!;
+  assert.doesNotMatch(turn.reply!, /xon-narrator|\/tmp\//u);
+  assert.match(turn.reply!, /临时目录/u);
+});
+
+test('task summaries are scrubbed of sandbox paths', async t => {
+  const { adapter, store, device, assistant, session } = await fixture(t);
+  adapter.decide = request => request.mode === 'result'
+    ? { action: 'complete', text: '已在 /tmp/xon-narrator-XGeLMg 里确认是空的。' }
+    : { action: 'dispatch', quote: request.current, reportBack: false };
+  assistant.receive(session, randomUUID(), '执行确认空目录');
+  await until(() => adapter.calls.length === 1);
+  adapter.emit({ type: 'message.completed', payload: { messageId: 'result', text: '确认完成。' } });
+  adapter.finish({ cancelled: false });
+  await until(() => store.assistant.tasks(device.deviceId)[0]?.status === 'completed');
+  const task = store.assistant.tasks(device.deviceId)[0]!;
+  assert.doesNotMatch(task.summary!, /xon-narrator|\/tmp\//u);
+  assert.match(task.summary!, /临时目录/u);
+});
+
 test('a missed question expires without releasing approval and a later spoken choice resumes exactly once', async t => {
   const { store, adapter, device, assistant, session } = await fixture(t);
   const original = adapter.decide;

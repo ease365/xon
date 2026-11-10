@@ -49,7 +49,7 @@ export class Coordinator {
         store.approval(task.conversationId, task.deviceId).mode, task.model, [], undefined, task.id).run,
       respond: (interaction, decision, save) => this.interactions.respond(interaction.id, interaction.digest, decision, interaction.deviceId, save),
       cancel: id => this.cancel(id),
-    });
+    }, id => this.workspace(id));
     this.events.on('event', (event: ServerEvent) => {
       void Promise.resolve().then(() => this.assistant.event(event)).catch(() => {});
     });
