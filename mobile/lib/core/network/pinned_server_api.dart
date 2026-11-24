@@ -10,11 +10,14 @@ import '../errors/api_failure.dart';
 import 'server_identity.dart';
 import 'server_api.dart';
 import '../protocol/json_decoding.dart';
+import 'relay/relay_proxy.dart';
 
 class PinnedServerApi implements ServerApi {
   final ServerIdentity identity;
   final ConnectionDiagnostics? diagnostics;
   late final HttpClient client;
+  Future<RelayProxy>? _proxy;
+  bool _closed = false;
   PinnedServerApi(this.identity, {this.diagnostics}) {
     // Empty trust roots force every peer through the fingerprint check, even for
     // a publicly trusted certificate. Secrets are sent only after TLS succeeds.
@@ -32,6 +35,17 @@ class PinnedServerApi implements ServerApi {
         return accepted;
       };
   }
+  Future<void> _prepare() async {
+    if (_closed) throw const SocketException('connection_closed');
+    if (!identity.usingRelay) return;
+    final proxy = await (_proxy ??= RelayProxy.start(identity));
+    if (_closed) {
+      proxy.close();
+      throw const SocketException('connection_closed');
+    }
+    client.findProxy = (_) => proxy.address;
+  }
+
   @override
   Future<Json> request(String method, String path, [Json? body]) async {
     final watch = Stopwatch()..start();
@@ -44,6 +58,7 @@ class PinnedServerApi implements ServerApi {
     var stage = 'connect_tls';
     int? status;
     try {
+      await _prepare();
       final timeout = Duration(
         seconds:
             path.startsWith('/v1/speech/') ||
@@ -223,6 +238,7 @@ class PinnedServerApi implements ServerApi {
       operation: connectionOperation(path),
     );
     try {
+      await _prepare();
       final socket = await WebSocket.connect(
         identity.url
             .replace(scheme: 'wss', path: path, queryParameters: query)
@@ -250,5 +266,9 @@ class PinnedServerApi implements ServerApi {
   }
 
   @override
-  void close() => client.close(force: true);
+  void close() {
+    _closed = true;
+    client.close(force: true);
+    unawaited(_proxy?.then((proxy) => proxy.close()).catchError((Object _) {}));
+  }
 }

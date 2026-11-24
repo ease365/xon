@@ -12,6 +12,7 @@ import { attachmentLimit } from '../storage/attachments.js';
 import { disabledLiveKit, liveKitConfig } from '../speech/livekit-config.js';
 import { registerLiveKit } from '../speech/livekit-routes.js';
 import { registerAssistant } from './assistant-routes.js';
+import type { RelayAccess } from '../relay/identity.js';
 
 declare module 'fastify' { interface FastifyRequest { deviceId: string } }
 
@@ -20,7 +21,7 @@ const object = (properties: Record<string, unknown>, required = Object.keys(prop
 const uuidParams = object({ id: { type: 'string', format: 'uuid' } });
 const modelId = { type: 'string', pattern: modelPattern, maxLength: 200 };
 
-export async function buildServer(coordinator: Coordinator, tls?: { key: Buffer; cert: Buffer }, speech: SpeechProvider = new VolcengineSpeech(speechConfig()), registry?: WorkspaceRegistry) {
+export async function buildServer(coordinator: Coordinator, tls?: { key: Buffer; cert: Buffer }, speech: SpeechProvider = new VolcengineSpeech(speechConfig()), registry?: WorkspaceRegistry, relay?: RelayAccess) {
   const app = Fastify({ logger: false, bodyLimit: 128000, ...(tls ? { https: tls } : {}) });
   await app.register(websocket, { options: { maxPayload: 64000 } });
   const voiceConfig = liveKitConfig();
@@ -59,7 +60,14 @@ export async function buildServer(coordinator: Coordinator, tls?: { key: Buffer;
   app.get('/health', async () => ({ status: 'ok' }));
   app.post<{ Body: { secret: string; name: string } }>('/v1/pair', {
     schema: { body: object({ secret: string(128), name: string(80) }) },
-  }, async request => coordinator.store.pair(request.body.secret, request.body.name));
+  }, async request => {
+    const paired = coordinator.store.pair(request.body.secret, request.body.name);
+    return { ...paired, ...(relay ? { relay: relay.device(paired.deviceId) } : {}) };
+  });
+  app.get('/v1/relay', async request => {
+    if (!relay) throw new DomainError('relay_unavailable', 503);
+    return relay.device(request.deviceId);
+  });
   const computer = await computerInfo();
   app.get('/v1/host', async () => ({ name: 'Xon', computer, protocolVersion: 1, provider: 'claude', agents: coordinator.agents(), capabilities: { agentSelection: true, agentWorkspaces: true, text: true, streaming: true, resume: true, approvals: true, questions: true, cancel: true, workspaceManagement: !!registry, workspacePathPlanning: !!registry, workspaceDeletion: !!registry, workspaceRenaming: !!registry, tracing: true, executionProcess: true, permissionRules: true, approvalModes: true, thinkingSummary: true, conversationDeletion: true, conversationTitles: true, titleSuggestions: true, fileChanges: true, modelSelection: true, attachments: true }, speech: { provider: 'volcengine', configured: speech.configured, maxRecordingSeconds: recordingSeconds, livekit: { configured: livekit.configured, available: await livekit.available(), ...(livekit.configured ? { assistant: coordinator.agents().filter(agent => coordinator.narration.available(agent.id)).map(agent => agent.id) } : {}), xonNarration:livekit.configured && !!speech.streamSynthesize && coordinator.agents().some(agent => coordinator.narration.available(agent.id)) } }, configuration: 'isolated-settings-and-mcp' }));
   app.get<{ Querystring: { provider?: Provider } }>('/v1/models', { schema: { querystring: object({ provider: { enum: providers } }, []) } }, async request => coordinator.models(request.query.provider));

@@ -19,7 +19,8 @@ class AssistantStandby {
   }
 
   static Future<bool> start(ServerIdentity identity) async =>
-      await platform.invokeMethod<bool>('start', identity.toJson()) ?? false;
+      !identity.usingRelay &&
+      (await platform.invokeMethod<bool>('start', identity.toJson()) ?? false);
 
   static Future<void> stop() async {
     try {
@@ -47,6 +48,7 @@ Future<void> runAssistantStandby() async {
       .invokeMapMethod<String, dynamic>('identity');
   if (raw == null) return;
   final identity = ServerIdentity.fromJson(raw);
+  if (identity.usingRelay) return;
   final api = PinnedServerApi(identity);
   final feed = AssistantFeed();
   feed.addListener(() {

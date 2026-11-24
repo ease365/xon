@@ -35,6 +35,42 @@ void main() {
     store = WriteFailedIdentity()..value = work.identity;
   });
 
+  test('transport switching preserves the device, draft and selected conversation and is blocked by unknown sends', () async {
+    work = ComputerBackend(
+      'work.test',
+      'A' * 64,
+      '工作电脑',
+      relay: RelayIdentity(Uri.https('relay.example.test'), 'a' * 64, 'r' * 43),
+    );
+    store.value = work.identity;
+    final c = computerController(cache, store, [work]);
+    addTearDown(c.dispose);
+    await c.restore();
+    c.setDraft('切换前的草稿');
+    final conversation = c.conversationId, device = c.identity!.deviceId;
+    await c.selectTransport('relay');
+    expect(c.identity!.usingRelay, true);
+    expect(c.identity!.deviceId, device);
+    expect(c.conversationId, conversation);
+    expect(c.draft, '切换前的草稿');
+    expect(c.savedComputers, hasLength(1));
+    expect(c.livekitAvailable, false);
+    c.setDraft('');
+    c.voiceConfigured = true;
+    expect(c.canStartDialogue, false);
+    c.setDraft('切换前的草稿');
+    await cache.write('${work.prefix}:pending:other', {
+      'clientRequestId': 'unknown',
+    });
+    await expectLater(c.selectTransport('lan'), throwsA(isA<ApiFailure>()));
+    expect(c.identity!.usingRelay, true);
+    await cache.write('${work.prefix}:pending:other', null);
+    await c.selectTransport('lan');
+    expect(c.identity!.usingRelay, false);
+    expect(c.draft, '切换前的草稿');
+    expect(work.calls, isNot(contains('POST /v1/pair')));
+  });
+
   test('adding keeps both credentials and switching restores each view and draft without pairing again', () async {
     final c = computerController(cache, store, [work, home]);
     addTearDown(c.dispose);

@@ -264,6 +264,7 @@ class VoiceConversationController {
       context.online &&
       context.configured &&
       context.identity != null &&
+      context.identity?.usingRelay != true &&
       context.hasWorkspace &&
       !context.pending &&
       !context.recoveryBlocked &&

@@ -34,6 +34,25 @@ test('bad setup input and unknown commands do not initialize data',async t=>{
   const f=await fixture(t);assert.equal((await f.run('setup','--host','0.0.0.0','--no-voice')).code,1);assert.equal((await f.run('nonsense')).code,1);
   await assert.rejects(readFile(f.env.XON_CONFIG),{code:'ENOENT'});
 });
+test('relay setup preserves TLS identity and database version, and never recreates a missing configured relay key',async t=>{
+  const f=await fixture(t);assert.equal((await f.run('setup','--host','127.0.0.1','--no-voice')).code,0);
+  const config=JSON.parse(await readFile(f.env.XON_CONFIG,'utf8'));
+  const cert=await readFile(config.tls.cert),keyPath=join(dirname(f.env.XON_CONFIG),'relay-identity.pem');
+  const db=new DatabaseSync(join(config.dataDir,'xon.sqlite'));db.exec('PRAGMA user_version=9');
+  try {
+    assert.equal((await f.run('relay','enable','http://untrusted.example.test')).code,1);
+    const enabled=await f.run('relay','enable','https://relay.example.test');assert.equal(enabled.code,0,enabled.stderr);
+    assert.ok(!enabled.stdout.includes('PRIVATE KEY'));assert.equal(db.prepare('PRAGMA user_version').get().user_version,9);
+    const relayKey=await readFile(keyPath);
+    assert.equal((await f.run('relay','enable','https://relay.example.test')).code,0);
+    assert.deepEqual(await readFile(keyPath),relayKey);assert.deepEqual(await readFile(config.tls.cert),cert);
+    await rm(keyPath);assert.equal((await f.run('relay','enable','https://relay.example.test')).code,1);
+    await assert.rejects(readFile(keyPath),{code:'ENOENT'});
+    assert.equal((await f.run('relay','disable')).code,0);
+    assert.equal(JSON.parse(await readFile(f.env.XON_CONFIG,'utf8')).relay,undefined);
+    assert.deepEqual(await readFile(config.tls.cert),cert);
+  } finally { db.close(); }
+});
 
 test('pairing from a newer installation cannot migrate an older running database',async t=>{
   const f=await fixture(t);assert.equal((await f.run('setup','--host','127.0.0.1','--no-voice')).code,0);

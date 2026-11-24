@@ -1,0 +1,14 @@
+{
+  "name": "@xon/relay",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/src/main.js",
+    "test": "node --import tsx --test test/*.test.ts"
+  },
+  "engines": { "node": ">=22.16.0" },
+  "dependencies": { "ws": "^8.22.0" },
+  "devDependencies": { "@types/node": "^26.6.5", "@types/ws": "^8.18.2", "tsx": "^4.23.15", "typescript": "^7.0.2" }
+}

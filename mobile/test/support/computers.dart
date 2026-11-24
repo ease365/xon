@@ -12,13 +12,18 @@ class ComputerBackend extends AgentsBackend {
   bool offline = false;
   Completer<void>? hostRequested, hostGate;
 
-  ComputerBackend(String host, String fingerprint, this.name)
-    : identity = ServerIdentity(
-        Uri.https(host),
-        fingerprint,
-        token: 'fake-token-$host',
-        deviceId: 'fake-phone-$host',
-      );
+  ComputerBackend(
+    String host,
+    String fingerprint,
+    this.name, {
+    RelayIdentity? relay,
+  }) : identity = ServerIdentity(
+         Uri.https(host),
+         fingerprint,
+         token: 'fake-token-$host',
+         deviceId: 'fake-phone-$host',
+         relay: relay,
+       );
 
   String get pairing => jsonEncode({
     'type': 'xon-pair',
@@ -47,10 +52,17 @@ class ComputerApi extends AgentsApi {
       return {
         'deviceId': computer.identity.deviceId,
         'token': computer.identity.token,
+        if (computer.identity.relay != null)
+          'relay': computer.identity.relay!.toJson(),
       };
     }
     if (identity.token != computer.identity.token) {
       throw ApiFailure('unauthorized');
+    }
+    if (path == '/v1/relay') {
+      final relay = computer.identity.relay;
+      if (relay == null) throw ApiFailure('relay_unavailable');
+      return relay.toJson();
     }
     if (path == '/v1/host') {
       computer.hostRequested?.complete();

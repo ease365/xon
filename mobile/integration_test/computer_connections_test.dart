@@ -41,7 +41,12 @@ void main() {
       ),
     );
     final cache = SqliteCache(db);
-    final work = ComputerBackend('work.test', 'A' * 64, '工作电脑');
+    final work = ComputerBackend(
+      'work.test',
+      'A' * 64,
+      '工作电脑',
+      relay: RelayIdentity(Uri.https('relay.example.test'), 'a' * 64, 'r' * 43),
+    );
     final home = ComputerBackend('home.test', 'B' * 64, '家里电脑');
     await storage.write(
       key: 'xon_host',
@@ -58,6 +63,13 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('header-connection')));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('Xon 中继'));
+      await waitFor(tester, () => c.identity?.usingRelay == true && c.online);
+      expect((await store.read()).active?.transport, 'relay');
+      expect(c.draft, '工作草稿');
+      expect(c.savedComputers, hasLength(1));
+      await tester.tap(find.text('局域网'));
+      await waitFor(tester, () => c.identity?.usingRelay == false && c.online);
       await tester.tap(find.text('添加电脑'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('粘贴配对信息'));

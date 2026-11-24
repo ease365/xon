@@ -1,10 +1,10 @@
 # Xon 协作约定
 
-最后更新：2026-11-01。先读本文件，再遵循所改目录中的 AGENTS.md。本文件及 server/mobile 的 AGENTS.md 是公开协作规则。local/docs 存在时可查阅专项规则和历史；公开构建、测试不依赖该目录，历史状态不能当作当前运行状态或部署授权。
+最后更新：2026-11-24。先读本文件，再遵循所改目录中的 AGENTS.md。本文件及 server/mobile/relay 的 AGENTS.md 是公开协作规则。local/docs 存在时可查阅专项规则和历史；公开构建、测试不依赖该目录，历史状态不能当作当前运行状态或部署授权。
 
 ## 产品与协作
 
-- Xon 是 Flutter 手机 App，通过同一局域网 HTTPS/WSS 调用电脑当前用户的 coding agent CLI。Android 优先，一期个人自用；支持 Claude Code、Codex、OpenCode、Pi，连接电脑后先选择 Agent；会话和项目固定 provider，各 Agent 独立登记项目，认证留在 Debian。语音使用火山云 ASR/TTS，连续语音统一使用 Debian 本地 LiveKit，普通听写与手动播报独立保留；iOS 只预留工程。
+- Xon 是 Flutter 手机 App，通过局域网 HTTPS/WSS 或 Xon 公网中继调用电脑当前用户的 coding agent CLI。中继无账号/开通邀请码，仅验证设备、路由和转发手机到电脑的 TLS 密文；业务与 Agent 认证留在电脑。支持 Claude Code、Codex、OpenCode、Pi，连接电脑后先选择 Agent；会话和项目固定 provider，各 Agent 独立登记项目。语音使用火山云 ASR/TTS，连续语音统一使用 Debian 本地 LiveKit，暂仅局域网可用；普通听写与手动播报也支持中继。Android 优先；iOS 只预留工程。
 - 用中文交流，完成已授权工作；用户要求先讨论时不实施。重要决策更新相应文档，和已有约定冲突时先说明。
 - 仅实施用户确认的范围，按组验证、提交、同步并说明；补充记录保存在本地 local/docs，缺少该目录时按源码、测试和这些协作规则执行。涉及手机行为才安装；纯服务端/仓库整理不操作手机。
 - 默认用 Android 模拟器验证普通 UI/交互/SQLite；厂商权限、安全键盘、真实音频/网络切换和设备性能才用真机。模拟器不是这些场景的替代证据。
@@ -12,6 +12,7 @@
 ## 目录与所有权
 
 - server/：Node/TypeScript、HTTP/WSS、SQLite、应用服务和 CLI 适配器；细则见 server/AGENTS.md。
+- relay/：独立部署的公网中继，细则见 relay/AGENTS.md；电脑连接器留在 server/src/relay，手机隧道留在 mobile/lib/core/network/relay。
 - mobile/：Flutter、连接/缓存/发送/语音编排及 UI；细则见 mobile/AGENTS.md。
 - test/shared/：手机与服务端共用的匿名测试数据，两端自身测试分别留在 mobile/test、mobile/integration_test 和 server/test。CLI 差异留在适配器，App 只依赖 Xon 协议；未接入校验的事件 schema 仅留在 local。
 - scripts/：统一保存编译、start/stop/status 管理、环境配置、诊断与验证脚本；server-process.mjs 是管理实现。local/ 保存个人 probe、预留部署脚本和示例，均不作为默认入口。
@@ -30,6 +31,7 @@
 ## 开发与同步
 
 - 开始修改及推送前检查工作区、fetch 并核对远端；不强推覆盖他人改动。连接信息、个人目录和设备记录保存在被忽略的 local/docs，不写入公开说明。
+- 主分支改动先合入本地 `main`；更新 `origin/main` 时必须切换到本地 `main`，从本地 `main` 推送，禁止从非 `main` 分支用 `HEAD:main` 等映射直接更新 `origin/main`。同步 GitHub 主分支也使用本地 `main`。
 
 - 提交前检查暂存内容，排除依赖、产物、日志、签名和敏感状态。Git push 不会启用服务。
 - npm run check:server：构建及服务端/脚本测试；npm run check:mobile：Flutter analyze/test。依赖版本、环境路径、命令和真实/假服务测试分层见 README.md；本机路径和同步信息仅在可选 local/docs/development.md 中记录。

@@ -2,6 +2,7 @@ import { homedir } from 'node:os';
 import { join, isAbsolute } from 'node:path';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { providers, workspaceProvider, type Workspace, type WorkspaceAgentMove } from './domain/types.js';
+import { relayOrigin } from './relay/identity.js';
 
 export interface Config {
   host: string;
@@ -12,6 +13,7 @@ export interface Config {
   piBinary?: string;
   dataDir: string;
   tls: { key: string; cert: string };
+  relay?: { url: string };
   workspaces: Workspace[];
   pendingWorkspaceAgentMoves?: WorkspaceAgentMove[];
   pendingWorkspaceDeletions?: string[];
@@ -22,6 +24,10 @@ export async function loadConfig(path = configPath(), validateDirectories = true
   const value = JSON.parse(await readFile(path, 'utf8')) as Config;
   if (!value || typeof value.host !== 'string' || !Number.isInteger(value.port) || value.port < 1 || value.port > 65535 || typeof value.claudeBinary !== 'string' || !isAbsolute(value.claudeBinary) || typeof value.dataDir !== 'string' || !isAbsolute(value.dataDir) || !value.tls || !isAbsolute(value.tls.key) || !isAbsolute(value.tls.cert) || !Array.isArray(value.workspaces)) throw new Error('Invalid Xon configuration');
   for (const binary of [value.codexBinary, value.opencodeBinary, value.piBinary]) if (binary !== undefined && (typeof binary !== 'string' || !isAbsolute(binary))) throw new Error('Invalid agent binary');
+  if (value.relay !== undefined) {
+    if (!value.relay || typeof value.relay.url !== 'string') throw new Error('Invalid relay configuration');
+    relayOrigin(value.relay.url);
+  }
   const ids = new Set<string>(), paths = new Set<string>();
   for (const list of [value.pendingWorkspaceDeletions, value.deletedWorkspaceIds]) {
     if (list !== undefined && (!Array.isArray(list) || list.some(id => typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)))) throw new Error('Invalid workspace deletion journal');

@@ -99,6 +99,7 @@ class LiveKitSpeech extends SpeechController {
     String? assistantSessionId,
     String? callId,
   }) async {
+    if (identity.usingRelay) throw ApiFailure('relay_voice_unavailable');
     final report = onStartupTiming, progress = onStartupStage;
     final watch = Stopwatch()..start();
     void mark(String stage) {

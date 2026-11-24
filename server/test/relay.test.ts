@@ -1,0 +1,33 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { generateKeyPairSync, createHash } from 'node:crypto';
+import { Store } from '../src/storage/store.js';
+import { RelayAccess } from '../src/relay/identity.js';
+import { Coordinator } from '../src/domain/coordinator.js';
+import { buildServer } from '../src/api/server.js';
+import { FakeAdapter, testWorkspace } from './helpers.js';
+
+test('relay provisioning keeps device authorization local and revocation removes relay access', async t => {
+  const store = new Store(':memory:');
+  const pem = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+  const relay = new RelayAccess('https://relay.example.test', pem, store);
+  const coordinator = new Coordinator(store, [{ id: 'project', name: 'Project', path: await testWorkspace(t) }], new FakeAdapter());
+  const app = await buildServer(coordinator, undefined, { configured: false } as never, undefined, relay);
+  t.after(async () => { await app.close(); store.close(); });
+  assert.equal((await app.inject('/v1/relay')).statusCode, 401);
+  const pairing = store.newPairing();
+  const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+  assert.equal(relay.authorized(digest(relay.pairing(pairing.secret).credential)), true);
+  const response = await app.inject({ method: 'POST', url: '/v1/pair', payload: { secret: pairing.secret, name: 'Fixture phone' } });
+  assert.equal(response.statusCode, 200);
+  const paired = response.json();
+  assert.equal(relay.authorized(digest(relay.pairing(pairing.secret).credential)), false);
+  assert.notEqual(paired.relay.credential, paired.token);
+  assert.equal(relay.authorized(digest(paired.relay.credential)), true);
+  const headers = { authorization: `Bearer ${paired.token}` };
+  assert.deepEqual((await app.inject({ url: '/v1/relay', headers })).json(), paired.relay);
+  store.revokeDevice(paired.deviceId);
+  assert.equal((await app.inject({ url: '/v1/relay', headers })).statusCode, 401);
+  assert.equal(relay.authorized(digest(paired.relay.credential)), false);
+  assert.equal(relay.authorized(digest(paired.token)), false);
+});

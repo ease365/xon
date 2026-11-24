@@ -284,6 +284,8 @@ class _ChatComposerState extends State<ChatComposer> {
         ? '请先连接电脑。'
         : !c.online
         ? '请先恢复与电脑的连接。'
+        : c.identity?.usingRelay == true
+        ? '连续语音暂仅支持局域网，普通听写和播报可用。'
         : !c.voiceConfigured
         ? '请在 Debian 配置豆包语音 API Key，然后重启电脑端服务。'
         : c.pending != null

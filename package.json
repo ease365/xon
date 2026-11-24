@@ -3,16 +3,18 @@
   "private": true,
   "type": "module",
   "workspaces": [
-    "server"
+    "server",
+    "relay"
   ],
   "scripts": {
-    "build": "npm run build --workspace @xon/server",
+    "build": "npm run build --workspace @xon/server && npm run build --workspace @xon/relay",
     "test": "npm run test --workspace @xon/server && npm run test:scripts",
     "test:scripts": "node --test scripts/*.test.mjs",
     "build:release": "node scripts/build-release.mjs",
     "dev": "npm run dev --workspace @xon/server",
     "check:server": "npm run build && npm test",
-    "check:mobile": "cd mobile && flutter pub get --enforce-lockfile && flutter analyze --no-pub && flutter test --no-pub",
+    "check:relay": "npm run build && npm run test --workspace @xon/relay && node --test scripts/relay-transport.test.mjs",
+    "check:mobile": "npm run build && cd mobile && flutter pub get --enforce-lockfile && flutter analyze --no-pub && flutter test --no-pub",
     "verify:claude-local": "node scripts/verify-execution-process.mjs && node scripts/verify-conversation-title.mjs",
     "verify:pi-local": "node scripts/verify-pi-local.mjs",
     "verify:history-local": "node scripts/verify-history-local.mjs"

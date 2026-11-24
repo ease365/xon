@@ -27,7 +27,7 @@ async function main() {
   }
   if (['--version', 'version'].includes(command)) { console.log(`Xon ${release?.version ?? 'development'}`); return; }
   if (['help', '--help', '-h'].includes(command)) {
-    console.log('xon setup [--host IP --port PORT --no-voice]\nxon start | status | stop | restart\nxon pair [https://LAN_IP:PORT]\nxon doctor | env\nxon upgrade [VERSION]\nxon autostart enable | disable | status\n\nstart 重复执行不会重启；安装/升级不启动服务，自启动需显式启用。'); return;
+    console.log('xon setup [--host IP --port PORT --no-voice]\nxon start | status | stop | restart\nxon pair [https://LAN_IP:PORT] [--transport lan|relay]\nxon relay enable HTTPS_ORIGIN | disable | status\nxon doctor | env\nxon upgrade [VERSION]\nxon autostart enable | disable | status\n\nstart 重复执行不会重启；安装/升级不启动服务，自启动需显式启用。'); return;
   }
   if (command === '_check-release') {
     if (Number(process.versions.node.split('.')[0]) < 22) throw new Error('需要 Node.js 22.16+。');
@@ -52,6 +52,9 @@ async function main() {
   }
   const config = await optionalJson(configFile());
   if (!config) throw new Error('尚未配置电脑端服务，请先运行 xon setup。');
+  if (command === 'relay') {
+    process.exitCode = await execute(process.execPath, [join(root, 'server/dist/src/main.js'), 'relay', ...args], { env: { ...process.env, XON_CONFIG: configFile() } }); return;
+  }
   if (command === 'doctor') {
     const { discoverAgents } = await import('./xon/setup.mjs');
     const env = { ...process.env, ...await runtimeEnvironment() };
@@ -62,14 +65,16 @@ async function main() {
     return;
   }
   if (command === 'pair') {
-    if (args.length > 1) throw new Error('用法：xon pair [https://LAN_IP:PORT]');
+    const index = args.indexOf('--transport');
+    const transport = index < 0 ? 'lan' : args.splice(index, 2)[1];
+    if (!['lan', 'relay'].includes(transport) || args.length > 1 || args[0]?.startsWith('--')) throw new Error('用法：xon pair [https://LAN_IP:PORT] [--transport lan|relay]');
     const { requireDatabaseVersion } = await import('./xon/service-state.mjs');
     const { schemaVersion } = await import('../server/dist/src/storage/migrations.js');
     await requireDatabaseVersion(config, schemaVersion);
     if (config.host === '0.0.0.0' || config.host === '::') {
       if (!args[0]) throw new Error('请指定手机可访问的地址：xon pair https://LAN_IP:PORT');
     }
-    process.exitCode = await execute(process.execPath, [join(root, 'server/dist/src/main.js'), 'pair', args[0] ?? `https://${config.host}:${config.port}`], { env: { ...process.env, ...await runtimeEnvironment(), XON_CONFIG: configFile() } }); return;
+    process.exitCode = await execute(process.execPath, [join(root, 'server/dist/src/main.js'), 'pair', args[0] ?? `https://${config.host}:${config.port}`, '--transport', transport], { env: { ...process.env, ...await runtimeEnvironment(), XON_CONFIG: configFile() } }); return;
   }
   if (!['start', 'restart', 'stop', 'status', '_supervise'].includes(command) || args.length) throw new Error('未知命令或参数；请运行 xon --help。');
   const action = { start: 'ensure', restart: 'start', stop: 'stop', status: 'status', _supervise: 'ensure' }[command];

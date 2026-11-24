@@ -4,6 +4,10 @@ Android 优先的 Flutter 客户端。使用 Flutter 3.47.7 / Dart 3.13.5，经 
 
 从仓库根目录的 README 查看电脑端服务部署、配对和测试说明。iOS 工程已生成，尚未完成 iOS 构建及真机验证。
 
+支持局域网与 Xon 中继两种手动连接方式，同一电脑共用原配对、缓存和草稿。中继支持普通听写与手动播报；连续语音和接听待命暂仅局域网可用。节点配置和电脑启用方式见 [中继说明](../relay/README.md)。
+
+中继传输测试使用 Node/OpenSSL 和独立 loopback 夹具。单独运行 `fvm flutter test` 前先在仓库根目录执行 `npm run build`；根目录 `npm run check:mobile` 会自动构建夹具依赖。Android 的 `integration_test/relay_network_test.dart` 使用 `XON_RELAY_IDENTITY` 测试定义和独立假服务，通过临时 `adb reverse` 端口连接；不能传入生产配对。原生集成使用 `--no-uninstall`，测试结束后同签名覆盖普通 main.dart 包。
+
 ```sh
 fvm flutter pub get
 fvm flutter analyze

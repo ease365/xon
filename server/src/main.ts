@@ -15,6 +15,8 @@ import { buildServer } from './api/server.js';
 import { checkClaude } from './doctor.js';
 import qrcode from 'qrcode-terminal';
 import { WorkspaceRegistry, saveConfig } from './workspaces.js';
+import { loadRelayKey, RelayAccess, relayOrigin } from './relay/identity.js';
+import { RelayConnector } from './relay/connector.js';
 
 async function main() {
   const command = process.argv[2] ?? 'serve';
@@ -42,6 +44,24 @@ async function main() {
     return;
   }
   const config = await loadConfig(path);
+  const relayKeyPath = join(dirname(path), 'relay-identity.pem');
+  if (command === 'relay') {
+    const [action, url, ...extra] = process.argv.slice(3);
+    if (extra.length) throw new Error('Usage: relay enable HTTPS_ORIGIN | disable | status');
+    if (action === 'enable' && url) {
+      relayOrigin(url);
+      await loadRelayKey(relayKeyPath, !config.relay);
+      config.relay = { url };
+      await saveConfig(path, config);
+      console.log('中继配置已保存。服务下次启动生效；未重启当前服务。');
+    } else if (action === 'disable' && !url) {
+      delete config.relay;
+      await saveConfig(path, config);
+      console.log('中继已配置为关闭，服务下次启动生效；原身份和配对保留。');
+    } else if (action === 'status' && !url) console.log(config.relay ? `已配置中继：${config.relay.url}（运行状态需检查服务）` : '未配置中继');
+    else throw new Error('Usage: relay enable HTTPS_ORIGIN | disable | status');
+    return;
+  }
   if (command === 'workspace') {
     const [operation, id, directory, agent] = process.argv.slice(3);
     if (operation !== 'add' || !id || !/^[a-zA-Z0-9_-]{1,80}$/.test(id) || !directory) throw new Error('Usage: workspace add <id> <trusted-directory> [claude|codex|opencode|pi]');
@@ -57,14 +77,20 @@ async function main() {
   }
   await mkdir(config.dataDir, { recursive: true, mode: 0o700 });
   const store = new Store(join(config.dataDir, 'xon.sqlite'));
+  const relay = config.relay && command !== 'revoke' ? new RelayAccess(config.relay.url, await loadRelayKey(relayKeyPath), store) : undefined;
   if (command === 'pair') {
     try {
-      const endpoint = new URL(process.argv[3] ?? `https://127.0.0.1:${config.port}`);
+      const args = process.argv.slice(3).filter(value => value !== '--json');
+      const transportIndex = args.indexOf('--transport');
+      const transport = transportIndex < 0 ? 'lan' : args.splice(transportIndex, 2)[1];
+      if (!['lan', 'relay'].includes(transport ?? '') || args.length > 1 || args[0]?.startsWith('--')) throw new Error('Usage: pair [HTTPS_ORIGIN] [--transport lan|relay]');
+      if (transport === 'relay' && !relay) throw new Error('请先运行 xon relay enable HTTPS_ORIGIN 并在没有活动任务后重启服务。');
+      const endpoint = new URL(args[0] ?? `https://127.0.0.1:${config.port}`);
       if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.pathname !== '/' || endpoint.search || endpoint.hash) throw new Error('Pairing requires a plain HTTPS origin');
       const fingerprint = new X509Certificate(await readFile(config.tls.cert)).fingerprint256;
       const pairing = store.newPairing();
       // Interactive command only: never run this command in the systemd service.
-      const payload = { type: 'xon-pair', protocolVersion: 1, url: endpoint.origin, fingerprint, ...pairing };
+      const payload = { type: 'xon-pair', protocolVersion: 1, url: endpoint.origin, fingerprint, ...pairing, ...(transport === 'relay' ? { transport, relay: relay!.pairing(pairing.secret) } : {}) };
       console.log(JSON.stringify(payload, null, 2));
       if (!process.argv.includes('--json')) qrcode.generate(JSON.stringify(payload), { small: true });
     } finally { store.close(); }
@@ -86,9 +112,11 @@ async function main() {
   const livekit = new LiveKitProcess();
   const voiceConfig = liveKitConfig();
   await livekit.start(voiceConfig);
-  const app = await buildServer(coordinator, { key: await readFile(config.tls.key), cert: await readFile(config.tls.cert) }, undefined, registry)
+  const app = await buildServer(coordinator, { key: await readFile(config.tls.key), cert: await readFile(config.tls.cert) }, undefined, registry, relay)
     .catch(async error => { await livekit.stop(); store.close(); throw error; });
   app.addHook('onClose', () => livekit.stop());
+  const connector = relay ? new RelayConnector(relay, { host: ['0.0.0.0', '::'].includes(config.host) ? '127.0.0.1' : config.host, port: config.port }) : undefined;
+  app.addHook('preClose', () => { connector?.stop(); });
   let shutdownTask: Promise<void> | undefined;
   const shutdown = () => shutdownTask ??= (async () => {
     await app.close();
@@ -101,6 +129,7 @@ async function main() {
   process.once('SIGTERM', () => { void shutdown(); });
   process.once('SIGINT', () => { void shutdown(); });
   await app.listen({ host: config.host, port: config.port });
+  connector?.start();
   console.log(`Xon Server ready on ${config.host}:${config.port}; Agents: ${agents.agents().filter(agent => agent.available).map(agent => agent.name).join(', ')}`);
 }
 

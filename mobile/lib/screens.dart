@@ -146,37 +146,63 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> pair() async {
+    var transport = 'lan';
     final action = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                c.identity == null ? '连接电脑' : '添加电脑',
-                style: const TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w600,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  c.identity == null ? '连接电脑' : '添加电脑',
+                  style: const TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              const Text('在电脑上生成配对信息，连接同一局域网。', style: TextStyle(color: muted)),
-              const SizedBox(height: 20),
-              ListTile(
-                leading: const Icon(Icons.qr_code_scanner_rounded),
-                title: const Text('扫描配对二维码'),
-                onTap: () => Navigator.pop(context, 'scan'),
-              ),
-              ListTile(
-                leading: const Icon(Icons.content_paste_rounded),
-                title: const Text('粘贴配对信息'),
-                onTap: () => Navigator.pop(context, 'paste'),
-              ),
-            ],
+                const SizedBox(height: 8),
+                SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(
+                      value: 'lan',
+                      label: Text('局域网'),
+                      icon: Icon(Icons.wifi_rounded),
+                    ),
+                    ButtonSegment(
+                      value: 'relay',
+                      label: Text('Xon 中继'),
+                      icon: Icon(Icons.cloud_outlined),
+                    ),
+                  ],
+                  selected: {transport},
+                  onSelectionChanged: (selection) =>
+                      update(() => transport = selection.single),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  transport == 'lan'
+                      ? '在电脑上生成配对信息，连接同一局域网。'
+                      : '电脑启用中继后，生成中继配对二维码。无需账号或开通邀请码。',
+                  style: const TextStyle(color: muted),
+                ),
+                const SizedBox(height: 20),
+                ListTile(
+                  leading: const Icon(Icons.qr_code_scanner_rounded),
+                  title: const Text('扫描配对二维码'),
+                  onTap: () => Navigator.pop(context, 'scan'),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.content_paste_rounded),
+                  title: const Text('粘贴配对信息'),
+                  onTap: () => Navigator.pop(context, 'paste'),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -198,7 +224,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final messenger = ScaffoldMessenger.of(context);
     messenger.showSnackBar(const SnackBar(content: Text('正在与电脑建立连接…')));
     try {
-      await c.pair(payload);
+      await c.pair(payload, transport: transport);
     } catch (error) {
       if (mounted) {
         messenger.showSnackBar(
@@ -206,7 +232,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             content: Text(
               error is ApiFailure || error is FormatException
                   ? error.toString()
-                  : '配对失败，请核对信息、证书和局域网连接。',
+                  : '配对失败，请核对信息、证书和所选连接方式。',
             ),
           ),
         );

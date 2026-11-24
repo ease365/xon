@@ -1,0 +1,11 @@
+*
+!package.json
+!package-lock.json
+!server/
+server/*
+!server/package.json
+!relay/
+!relay/package.json
+!relay/tsconfig.json
+!relay/src/
+!relay/src/**

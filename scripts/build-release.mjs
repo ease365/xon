@@ -44,7 +44,7 @@ try {
   run('tar', ['-xJf', join(temporary, archive), '--strip-components=1', '-C', runtime]);
   const node = join(runtime, 'bin/node'), npm = join(runtime, 'lib/node_modules/npm/bin/npm-cli.js');
   run(process.execPath, [join(source, 'node_modules/typescript/bin/tsc'), '-p', join(source, 'server/tsconfig.json')]);
-  for (const path of ['package.json', 'package-lock.json', 'server/package.json']) {
+  for (const path of ['package.json', 'package-lock.json', 'server/package.json', 'relay/package.json']) {
     await mkdir(dirname(join(packageRoot, path)), { recursive: true }); await cp(join(source, path), join(packageRoot, path));
   }
   const env = { ...process.env, PATH: `${dirname(node)}:${process.env.PATH ?? ''}`, ONNXRUNTIME_NODE_INSTALL: 'skip' };

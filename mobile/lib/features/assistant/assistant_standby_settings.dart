@@ -75,7 +75,9 @@ class _AssistantStandbySettingsState extends State<AssistantStandbySettings>
         SwitchListTile(
           title: const Text('接听待命', style: TextStyle(fontSize: 14)),
           subtitle: Text(
-            note ??
+            (widget.controller.identity?.usingRelay == true
+                    ? '连续语音与接听待命暂仅支持局域网连接'
+                    : note) ??
                 (running
                     ? status['online'] == true
                           ? '已连接电脑'
@@ -83,7 +85,11 @@ class _AssistantStandbySettingsState extends State<AssistantStandbySettings>
                     : '开启后，小助手可以在后台和锁屏时来电'),
           ),
           value: running,
-          onChanged: busy || (!running && !widget.controller.online)
+          onChanged:
+              busy ||
+                  (!running &&
+                      (!widget.controller.online ||
+                          widget.controller.identity?.usingRelay == true))
               ? null
               : toggle,
         ),

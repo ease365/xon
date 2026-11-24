@@ -1,4 +1,6 @@
 String apiFailureMessage(String code) => switch (code) {
+  'relay_unavailable' => '电脑尚未启用 Xon 中继，请配置并启用电脑端服务后重试。',
+  'relay_voice_unavailable' => '连续语音暂仅支持局域网连接，普通听写和播报可用。',
   'history_unavailable' => '此 Agent 暂不支持历史同步，请检查电脑端版本和安装。',
   'history_sync_busy' => '历史同步正在处理，请稍后重试。',
   'history_sync_not_found' => '同步任务不存在或不属于当前设备，请重新开始同步。',

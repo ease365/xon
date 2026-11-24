@@ -397,6 +397,7 @@ class ChatController extends ChangeNotifier {
   Set<String> _assistantProviders = {};
   bool get hasAssistant => _assistantProviders.isNotEmpty;
   bool get assistantAvailable =>
+      identity?.usingRelay != true &&
       _assistantProviders.contains(selectedAgent ?? 'claude');
   Future<Json> assistantSnapshot({String? conversation}) async {
     if (!online || _api == null) throw ApiFailure('connection_required');
@@ -899,15 +900,50 @@ class ChatController extends ChangeNotifier {
   static List<Json> _list(dynamic value) => value is List
       ? value.map((e) => Map<String, dynamic>.from(e as Map)).toList()
       : [];
-  Future<void> pair(String text) => _changeComputer((pairings) async {
+  Future<void> pair(String text, {String? transport}) => _changeComputer((
+    pairings,
+  ) async {
     final payload = jsonDecode(text) as Json;
     if (payload['type'] != 'xon-pair' ||
         payload['protocolVersion'] != 1 ||
         payload['secret'] is! String) {
       throw const FormatException('请使用电脑生成的 Xon 配对信息');
     }
-    final target = ServerIdentity.fromJson(payload);
+    var target = ServerIdentity.fromJson(payload);
+    if (transport != null) target = target.withTransport(transport);
     await _saveComputerView();
+    final existing = pairings.computers
+        .where((computer) => computer.fingerprint == target.fingerprint)
+        .firstOrNull;
+    if (existing != null && target.relay != null) {
+      final linking = ServerIdentity(
+        target.url,
+        target.fingerprint,
+        token: existing.token,
+        deviceId: existing.deviceId,
+        relay: target.relay,
+        transport: target.transport,
+      );
+      final linkingApi = apiFactory(linking);
+      try {
+        final relay = RelayIdentity.fromJson(
+          await linkingApi.request('GET', '/v1/relay'),
+        );
+        final computer = linking.withTransport(linking.transport, relay: relay);
+        await _activateComputer(
+          ComputerPairings([
+            for (final saved in pairings.computers)
+              if (saved.fingerprint == computer.fingerprint)
+                computer
+              else
+                saved,
+          ], computer.fingerprint),
+        );
+      } finally {
+        linkingApi.close();
+      }
+      return true;
+    }
     final pairingApi = apiFactory(target);
     Json paired;
     try {
@@ -918,11 +954,20 @@ class ChatController extends ChangeNotifier {
     } finally {
       pairingApi.close();
     }
+    if (target.usingRelay && paired['relay'] == null) {
+      throw const FormatException('电脑未返回设备中继信息，请更新电脑端服务。');
+    }
     final computer = ServerIdentity(
       target.url,
       target.fingerprint,
       token: paired['token'] as String,
       deviceId: paired['deviceId'] as String,
+      relay: paired['relay'] == null
+          ? null
+          : RelayIdentity.fromJson(
+              Map<String, dynamic>.from(paired['relay'] as Map),
+            ),
+      transport: target.transport,
     );
     await _activateComputer(
       ComputerPairings([
@@ -930,6 +975,28 @@ class ChatController extends ChangeNotifier {
           if (saved.fingerprint != computer.fingerprint) saved,
         computer,
       ], computer.fingerprint),
+    );
+    return true;
+  });
+
+  Future<void> selectTransport(String transport) => _changeComputer((
+    pairings,
+  ) async {
+    final current = identity;
+    if (current == null) throw ApiFailure('connection_required');
+    if (current.transport == transport) return false;
+    var relay = current.relay;
+    if (transport == 'relay' && relay == null) {
+      if (!online || _api == null) throw ApiFailure('relay_unavailable');
+      relay = RelayIdentity.fromJson(await _api!.request('GET', '/v1/relay'));
+    }
+    final computer = current.withTransport(transport, relay: relay);
+    await _saveComputerView();
+    await _activateComputer(
+      ComputerPairings([
+        for (final saved in pairings.computers)
+          if (saved.fingerprint == current.fingerprint) computer else saved,
+      ], current.fingerprint),
     );
     return true;
   });
@@ -1131,8 +1198,10 @@ class ChatController extends ChangeNotifier {
       workspaceDeletion = server.capabilities.workspaceDeletion;
       workspaceRenaming = server.capabilities.workspaceRenaming;
       voiceConfigured = server.speechConfigured;
-      voiceConversation.livekitAvailable = server.livekitAvailable;
-      voiceConversation.narrationAvailable = server.xonNarrationAvailable;
+      voiceConversation.livekitAvailable =
+          server.livekitAvailable && identity?.usingRelay != true;
+      voiceConversation.narrationAvailable =
+          server.xonNarrationAvailable && identity?.usingRelay != true;
       _assistantProviders = server.assistantProviders;
       if (agentSelectionRequired) {
         conversations = [];

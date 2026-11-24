@@ -77,7 +77,9 @@ class ComputerConnectionSheet extends StatelessWidget {
                             if (c.identity != null) ...[
                               const SizedBox(height: 6),
                               Text(
-                                c.identity!.url.origin,
+                                c.identity!.usingRelay
+                                    ? c.identity!.relay!.url.origin
+                                    : c.identity!.url.origin,
                                 style: const TextStyle(
                                   fontSize: 12,
                                   height: 1.5,
@@ -92,6 +94,39 @@ class ComputerConnectionSheet extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (active != null) ...[
+                  const SizedBox(height: 12),
+                  SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(
+                        value: 'lan',
+                        label: Text('局域网'),
+                        icon: Icon(Icons.wifi_rounded),
+                      ),
+                      ButtonSegment(
+                        value: 'relay',
+                        label: Text('Xon 中继'),
+                        icon: Icon(Icons.cloud_outlined),
+                      ),
+                    ],
+                    selected: {active.transport},
+                    onSelectionChanged:
+                        c.changingComputer || c.sending || c.pending != null
+                        ? null
+                        : (selection) => _runComputerAction(
+                            context,
+                            () => c.selectTransport(selection.single),
+                          ),
+                  ),
+                  if (active.usingRelay)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: Text(
+                        '普通听写和播报可用；连续语音与接听待命暂仅支持局域网。',
+                        style: TextStyle(fontSize: 12, color: muted),
+                      ),
+                    ),
+                ],
                 if (saved.isNotEmpty) ...[
                   const SizedBox(height: 16),
                   const Text(

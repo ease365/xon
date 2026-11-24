@@ -1,230 +1,194 @@
+<p align="center">
+  <img src="mobile/assets/branding/xon-icon-ink-v2.png" width="88" alt="Xon 图标">
+</p>
+
 # Xon
 
-Xon 是 Android 优先的 Flutter App，通过同一局域网 HTTPS/WSS 连接电脑上的 coding agent CLI，支持 Claude Code、Codex、OpenCode 和 Pi。模型认证留在电脑端；当前为个人自用原型，iOS 仅预留工程。
+**用手机连接电脑上的 AI 编程助手。**
 
-## 功能
+在 Android 手机上交代任务、查看执行过程、确认权限和阅读代码改动。Claude Code、Codex、OpenCode 和 Pi 在你的电脑上运行，沿用电脑上的 CLI 登录与模型配置；手机通过局域网或 Xon 公网中继连接。
 
-- 按 Agent 独立管理项目、对话、模型和草稿，精确续聊原生会话。
-- 从项目长按菜单手动同步四种 Agent 在当前电脑账户下的历史提问和回答，并继续原生会话。
-- 流式 Markdown、代码与表格、执行过程、任务状态和文件变化。
-- 权限审批、结构化问答、会话内记住具体授权，以及手动/AI 标题。
-- 图片和文件附件、麦克风听写、手动播报、基于本地 LiveKit 的连续语音。
-- Xon 小助手可以在语音中接单，由当前 Agent 执行。挂断后可在助手记录查看任务进度、代答和回电事项。
-- 一次性配对、TLS 指纹固定、SQLite 缓存、发送去重和事件重放。
+[界面预览](#界面预览) · [快速开始](#快速开始) · [连接方式](#连接方式) · [支持范围](#支持范围) · [常见问题](#常见问题) · [开发与文档](#开发与文档)
 
-## 目录
+## 界面预览
 
-| 路径 | 用途 |
+<p align="center">
+  <img src="assets/readme/chat.png" width="240" alt="Xon 聊天示例：执行过程、代码、表格、完成状态和文件变化入口">
+  <img src="assets/readme/voice.png" width="240" alt="Xon 连续语音示例：可以说话的状态、文字切换和结束语音按钮">
+</p>
+
+聊天示例展示代码、表格与文件变化入口；语音示例展示全屏通话界面。截图来自 Android 模拟器，内容为演示数据。连续语音需要配置语音服务，暂仅局域网可用。
+
+## 可以做什么
+
+- **离开电脑，继续处理项目。** 选择电脑、Agent 和项目，在手机上提问、续聊和查看结果。多台电脑分别保存会话选择与草稿。
+- **在手机上跟进执行。** 查看流式回答、工具执行过程和任务状态，处理权限审批与结构化问答，按需查看文件变化及可用的行级差异。
+- **接着已有对话工作。** 手动同步当前电脑、当前 Agent 的项目历史，继续对应的原生 CLI 会话；各 Agent 的项目和对话独立管理。
+- **发送图片、文件或语音输入。** 普通听写先填入草稿，由你确认发送；回答可以手动播报。
+- **通过语音交代事项。** 局域网配置连续语音后，可以和 Xon 小助手交流。电脑确认接单后可挂断，之后查看助手记录、任务进度和回电事项。
+
+一次使用的过程是：**手机交代需求 → 电脑上的 Agent 执行 → 在手机处理审批或问题 → 查看回答和文件变化。** 任务是否完成，以电脑端服务确认的终态为准。
+
+## 快速开始
+
+当前通过源码体验：仓库为私有，GitHub 尚无正式 Release 下载，需要仓库读取权限。电脑端与手机端分别准备，先跑通局域网，再按需启用中继。
+
+### 1. 准备电脑端
+
+电脑端先以 Debian 12 / Ubuntu 22.04 及以上的 Linux x64（glibc）环境为目标。准备 Git、Node.js >=22.16（含 npm）、OpenSSL，以及至少一种**已安装并登录**的 Agent CLI。
+
+在准备运行 Agent 的电脑上执行：
+
+```sh
+git clone https://github.com/ease365/xon.git
+cd xon
+ONNXRUNTIME_NODE_INSTALL=skip npm ci
+npm run build
+./bin/xon setup --no-voice
+./bin/xon start
+./bin/xon status
+```
+
+`setup` 会检测 CLI，并询问手机可访问的电脑 IPv4 地址和端口，默认端口为 `8765`。先跳过语音即可使用文字对话；已有配置、证书和项目会保留。
+
+**成功标志：**所用 CLI 显示“已找到”，`status` 显示电脑端服务运行中及其 HTTPS 地址。`./bin/xon start` 重复执行不会重启已有服务。
+
+### 2. 准备 Android App
+
+在装有 Android SDK 和 fvm 的开发机上获取同一份源码，从仓库根目录执行。下面构建普通 ARM64 调试包：
+
+```sh
+cd mobile
+fvm install 3.47.7
+export PUB_HOSTED_URL=https://pub.flutter-io.cn
+export FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn
+fvm flutter pub get --enforce-lockfile
+fvm flutter build apk --debug --target-platform android-arm64 --target lib/main.dart
+```
+
+将生成的 `build/app/outputs/flutter-apk/app-debug.apk` 传到 Android 手机上安装。手机最低要求为 Android 7.0（API 24）。已有安装更新时先沿用原签名，方法见[手机构建说明](mobile/README.md)。
+
+### 3. 配对并开始对话
+
+让手机和电脑处于可互相访问的同一局域网，在电脑的仓库根目录执行：
+
+```sh
+./bin/xon pair
+```
+
+在手机选择“连接电脑 → 局域网”，扫描二维码或粘贴配对信息。配对信息五分钟内有效，且只能使用一次，请勿分享。
+
+连接后选择 Agent，再创建或登记项目并发起对话。**成功标志：**手机显示“已连接”，能够选择该电脑可用的 Agent 和项目。模型服务及其认证由电脑上的 CLI 提供。
+
+需要更细的配置、CLI 路径或运行管理说明，见[电脑端指南](server/README.md)。
+
+## 连接方式
+
+|  | 局域网 | Xon 公网中继 |
+| --- | --- | --- |
+| 适用场景 | 手机和电脑在同一局域网 | 手机与电脑不在同一局域网 |
+| 连接路径 | 手机直连电脑 HTTPS/WSS | 手机和电脑分别主动连接中继 WSS |
+| 额外部署 | 无需中继节点 | 需要一个已配置可信 HTTPS 的中继节点 |
+| 电脑公网 IP / 端口映射 | 无需 | 无需 |
+| 聊天、审批、附件、历史同步 | 支持 | 支持 |
+| 普通听写与手动播报 | 配置语音服务后支持 | 配置语音服务后支持 |
+| 连续语音、语音接听 | 配置本地 LiveKit 后支持 | 暂不支持 |
+
+```mermaid
+flowchart LR
+    Phone[Android 手机] <-->|局域网 HTTPS/WSS| Computer[电脑端 Xon 服务]
+    Phone <-->|公网 WSS| Relay[Xon 中继]
+    Computer <-->|由电脑主动建立 WSS| Relay
+    Computer -->|本机调用| Agent[Claude Code / Codex / OpenCode / Pi]
+```
+
+通过公网连接时，手机与电脑之间仍使用原有 TLS；中继转发其中的密文。已有局域网配对可以手动切换到中继，共用设备身份、缓存和草稿，同一电脑会记住你选择的连接方式。
+
+要启用中继，先按[中继部署说明](relay/README.md)准备节点，再在电脑的仓库根目录执行：
+
+```sh
+./bin/xon relay enable https://relay.example.com
+./bin/xon relay status
+```
+
+中继配置在服务下次启动时生效。先完成在途任务，再按原管理方式重启；源码版可使用 `./bin/xon restart`。已有局域网配对的手机连上电脑后，在“电脑连接”面板选择“Xon 中继”。首次直接通过中继配对的方法见[电脑端中继指南](server/README.md#xon-公网中继)。
+
+## 支持范围
+
+| 组件 | 当前范围 |
 | --- | --- |
-| server/ | Node/TypeScript 服务端、SQLite、CLI 适配器和测试 |
-| mobile/ | Flutter App、Android/iOS 工程和测试 |
-| test/shared/ | 手机端与服务端契约测试共用的匿名样例 |
-| scripts/ | 编译、服务管理、环境配置、诊断及开发验证脚本 |
-| local/ | 个人文档、示例、预留部署流程和调试 probe；Git 忽略，公开构建不依赖它 |
+| 手机 App | Android 优先，最低 API 24；iOS 仅预留工程，尚未验证构建和真机 |
+| 电脑端 | Linux x64（glibc），以 Debian 12 / Ubuntu 22.04 及以上为目标；源码需要 Node.js >=22.16 |
+| Agent CLI | Claude Code、Codex、OpenCode、Pi；在电脑上分别安装并登录 |
+| 语音服务 | 火山云 ASR/TTS；连续语音还需要 Debian 本地 LiveKit |
+| 公网中继 | 独立 Node 服务，可信 HTTPS/WSS，首期单节点、单进程 |
 
-手机自身测试保留在 `mobile/test/` 和 `mobile/integration_test/`，服务端测试保留在 `server/test/`；共享样例的用途和两端引用见 [test/shared/README.md](test/shared/README.md)。
+各 Agent 独立管理项目、会话、模型与草稿，对话创建后固定归属。Pi 当前逐次人工确认工具，不提供三档审批切换、规则记忆或 AI 标题；更多差异见[Pi 说明](server/README.md#pi-的能力与权限)。
 
-## 环境与检查
+## 数据与认证
 
-服务端需要 Node.js >=22.16，使用原生 `node:sqlite`。手机使用 Flutter 3.47.7 / Dart 3.13.5，Android 最低 API 24。
+- **无需注册 Xon 账号或使用开通邀请码。** 手机通过一次性配对取得设备权限；Agent CLI 和模型服务的登录留在电脑。
+- **手机固定验证电脑的 TLS 证书指纹。** 中继只负责电脑身份验证、连接路由与密文转发，不保存聊天、附件或 Agent 凭据。
+- **数据随原电脑和设备保留。** 电脑保存项目、任务与会话，手机保存配对、缓存和草稿。切换连接方式不重新创建对话；手机断线不会停止电脑任务。
+- **执行权限以所用 CLI 与你的审批为准。** 完全访问需明确选择；项目登记不构成操作系统沙箱。停止任务不会撤销已发生的文件修改。
+
+## 常见问题
+
+### 手机连不上电脑，先查什么？
+
+先在电脑的仓库根目录运行 `./bin/xon status`。手动运行方式在电脑重启后需要重新启动服务；确认未运行时执行 `./bin/xon start`。局域网连接还需检查配对地址是否为当前电脑地址、手机能否访问该网络和端口，以及防火墙或 VPN 是否阻断局域网访问。
+
+中继连接还需确认电脑已启用中继、电脑与手机均能访问节点。节点 `/health` 正常只表示节点存活，不表示某台电脑在线。手机的“连接诊断”可辅助核对失败阶段。
+
+### 所用 Agent 没有出现怎么办？
+
+运行 `./bin/xon doctor` 检查 CLI 是否可运行，并在电脑终端的 CLI 中确认登录状态；自定义安装位置需配置对应的 binary 路径。保存终端登录或代理环境的方法见[环境与进程管理](server/README.md#环境与进程管理)。
+
+### 能继续终端里已有的对话吗？
+
+连接电脑并选择 Agent，长按对应项目，手动选择“同步历史对话”。支持可靠关联的原生会话可继续使用；历史读取不调用模型，不删除或迁移原生记录。同步边界和已验证的 CLI 版本见[历史同步说明](server/README.md#同步项目历史)。
+
+### 手机断线或切换电脑，会中断任务吗？
+
+原电脑上的任务会继续。重连后按原请求核对结果；发送结果未知时，不要另发一个新请求来代替。切换电脑会保存草稿，并停止手机当前的语音与接听待命。
+
+### 更新需要重新配对或清数据吗？
+
+沿用原配置、证书、数据库和 Android 签名即可保留已有身份。不要用卸载、清数据或重新生成证书来处理普通更新问题。电脑端更新先构建并确认任务结束，再按[管理说明](server/README.md#环境与进程管理)启用。
+
+## 开发与文档
+
+| 你要做什么 | 入口 |
+| --- | --- |
+| 配置电脑、管理进程、启用语音、同步历史 | [电脑端指南](server/README.md) |
+| 构建 Android、维护签名、运行手机集成测试 | [手机端指南](mobile/README.md) |
+| 部署公网节点、了解协议与资源限制 | [中继指南](relay/README.md) |
+| 构建服务端发布包、运行隔离安装验证 | [构建与发布](server/README.md#构建与发布服务端安装包) |
+| 修改源码前了解协作与安全边界 | [协作约定](AGENTS.md) |
+
+服务端和中继使用 Node.js >=22.16；手机使用 Flutter 3.47.7 / Dart 3.13.5。安装依赖后，从仓库根目录选择对应检查：
 
 ```sh
 ONNXRUNTIME_NODE_INSTALL=skip npm ci
 npm run check:server
+npm run check:relay
 ```
 
-`ONNXRUNTIME_NODE_INSTALL=skip` 避免下载额外 CUDA 运行时；语音 VAD 使用依赖提供的 CPU 运行时。手机检查按现有锁文件使用同一依赖源：
+手机检查需 Flutter 在 PATH 中可用，并沿用锁文件的依赖源；fvm 环境的单独检查命令见[手机端指南](mobile/README.md)：
 
 ```sh
 export PUB_HOSTED_URL=https://pub.flutter-io.cn
 npm run check:mobile
 ```
 
-普通检查使用临时数据和假适配器，不调用真实模型或云语音。已安装 Claude CLI 时，还可先构建，再运行它对本机假 API 的验证：
+普通检查使用临时数据与假适配器，不调用真实模型或云语音。真实 CLI 对本机假 API 的验证、依赖说明与脚本分层见[环境与检查](server/README.md#环境与检查)。
 
-```sh
-./scripts/build.sh
-npm run verify:claude-local
-```
-
-已安装 Pi 1.4.0 时，可运行真实 CLI 对本机假模型接口的隔离验证，覆盖模型目录、流式输出、工具允许/拒绝、精确续聊、讲解和取消，不调用真实模型：
-
-```sh
-npm run verify:pi-local -- /absolute/path/to/pi
-```
-
-四种 Agent 的历史读取和续聊可分别用隔离原生会话、本机假模型验证，先运行构建；同步步骤必须不产生模型请求：
-
-```sh
-npm run verify:history-local -- claude /absolute/path/to/claude
-npm run verify:history-local -- codex /absolute/path/to/codex
-npm run verify:history-local -- opencode /absolute/path/to/opencode
-npm run verify:history-local -- pi /absolute/path/to/pi
-```
-
-## 同步项目历史
-
-连接支持此能力的电脑端服务，选择 Agent，在侧边栏长按项目并选择“同步历史对话”。同步只读取该项目目录；进度显示新增、更新、跳过与失败数量。关闭进度面板后任务仍可继续，重新打开会查询尚未确认的原任务；取消保留已完成的导入。旧版服务端不显示入口。
-
-导入正文沿用普通聊天和离线缓存，保留能取得的时间，不生成历史任务状态、耗时或文件变化。再次同步按原生消息标识去重；手动改名优先，删除 Xon 对话不会删除原生历史，也不会在下次同步自动恢复。正在执行、来源变化或无法可靠关联的已有会话会跳过并提示，原生记录消失时保留已导入内容；缺失的原生会话不能继续发送，也不会自动创建替代。
-
-历史读取不调用模型、不改写原生文件。首次续聊仍使用 Xon 的模型及权限设置，不继承终端完全访问授权。当前验证版本为 Claude Code 2.1.302（官方历史 SDK 0.3.316）、Codex 0.164.0、OpenCode 2.0.32、Pi 1.4.0。Claude 使用 SDK 会话读取接口，Codex 使用 app-server 分页读取，OpenCode 使用本地 v2 API，Pi 只读解析当前分支并保留仍存在的压缩前正文；旧格式无法安全读取时明确失败，不迁移原文件。第一版不包含自动扫描、跨电脑搬迁、工具历史或分支选择器。
-
-## 电脑端服务
-
-### 发布包安装
-
-仓库目前为私有，首个服务端 Release 尚未发布。现在可用有仓库读取权限的 GitHub 账号获取代码，按[源码方式](#源码开发与运行)运行服务。
-
-第一版目标为 Debian 12 / Ubuntu 22.04 及以上的 Linux x64（glibc）。发布包自带 Node.js 22.22.3、编译后的服务和生产依赖，安装机器无需 Git、npm 或系统 Node；需要 curl、tar/gzip、coreutils 和 openssl。所用 Agent CLI 仍需自行安装并登录。
-
-仓库转为公开且 [GitHub Releases](https://github.com/ease365/xon/releases) 提供正式发布的服务端安装包后，可直接下载并运行安装器。
-
-```sh
-curl -fsSLo install-xon.sh https://github.com/ease365/xon/releases/latest/download/install.sh && sh install-xon.sh
-```
-
-安装器校验 SHA-256 和实际运行能力后才切换版本；缺少校验文件、校验失败或运行时不兼容均保留原安装。默认命令为 `~/.local/bin/xon`，版本放在 `~/.local/share/xon/releases/`，`current` 指向已安装版本。安装器会为 bash/zsh/fish 保存命令路径；当前终端尚未包含命令目录时，按输出执行 `export PATH=…`，或直接调用命令的绝对路径。配置、证书、配对和聊天数据保存在原用户目录，安装不初始化或重置它们。
-
-```sh
-xon setup               # 检测 CLI，配置电脑地址、证书和可选语音
-xon start               # 后台启动；重复执行保持现有进程
-xon pair                # 手机扫码配对，再选择 Agent 和项目
-```
-
-首次设置默认保留所有已找到的 CLI，Agent 和项目由手机管理；非交互初始化可用 `xon setup --host 192.168.1.10 --port 8765 --no-voice`。已有配置再次 setup 会保留地址、证书、项目和现有环境文件。后台所需的终端环境首次保存到私有 `runtime.env`，之后可显式运行 `xon env` 更新；不输出变量值。可选语音会引导填写火山语音配置并准备本地 LiveKit，不启动服务或改动 Agent 登录配置。
-
-```sh
-xon status
-xon doctor
-xon upgrade             # 安装最新版本，保留正在运行的进程
-xon upgrade 0.1.0       # 指定版本
-xon restart             # 确认任务结束后切到已安装版本
-xon stop
-
-xon autostart enable    # 显式启用 systemd 用户服务及用户开机运行
-xon autostart status
-xon autostart disable   # 取消 Xon 自启动，当前进程继续运行
-```
-
-停止、重启和安装升级会只读检查任务；仍有执行、后台任务、待确认操作或历史同步时拒绝操作，需先在手机完成或停止。自启动只在明确执行 `enable` 时配置，不在安装、setup 或 upgrade 时开启，也不接管已有的非 Xon 管理服务。默认仍可手动运行；自启动依赖可用的 systemd 用户会话与设置 linger 的权限。
-
-升级程序后，首次显式重启才加载新版并升级数据库；生成配对码不会提前迁移旧数据库。数据库版本比安装包更新时，拒绝安装此旧版本。
-
-下载时可用 `XON_VERSION=0.1.0` 固定版本；`XON_INSTALL_DIR` 和 `XON_BIN_DIR` 调整程序及命令目录，`XON_NO_MODIFY_PATH=1` 禁止修改 shell 路径配置。直接运行源码版 `install.sh` 时需提供 `XON_REPO=ease365/xon`；Release 中的安装器自动包含实际仓库地址。
-
-### 源码开发与运行
-
-在电脑上准备 Node.js 22.16 或更新版本，并登录所用的 Agent CLI。首次获取源码时，用有仓库读取权限的 Git 凭据克隆仓库。
-
-```sh
-git clone https://github.com/ease365/xon.git
-cd xon
-```
-
-在仓库根目录安装依赖、构建并初始化一次配置。
-
-```sh
-ONNXRUNTIME_NODE_INSTALL=skip npm ci
-./scripts/build.sh
-node server/dist/src/main.js init
-```
-
-配置默认位于 `~/.config/xon/config.json`，可用 `XON_CONFIG` 指定其他路径。将 `host` 调整为电脑的局域网地址，并按需要设置 `claudeBinary`、`codexBinary`、`opencodeBinary`、`piBinary` 的绝对路径。Pi 默认使用 `~/.local/bin/pi`，可用 `XON_PI_BIN` 覆盖。默认端口为 8765。已有配置、证书和数据库沿用，不重复初始化。
-
-要在 Android 的「本轮文件变化」中查看行级差异，可在 Debian 配置中为对应 Agent 的项目条目添加 `"fileDiff": true`，在电脑端服务下次启动后对新任务生效。清单按本轮前后核对，可能包含同时运行的其他程序的改动。符合条件的文本补丁在电脑上保留 30 天，由发起任务的配对设备联网按需读取。Git 项目的正文采集使用本机 Git 的忽略规则，非 Git 项目也支持。旧任务和未开启的项目显示文件清单。
-
-Pi 使用原生 RPC，复用电脑上的登录和模型配置，支持精确续聊、模型选择、流式回复、工具过程、停止及独立语音讲解。当前每次工具调用均需手机确认，不提供三档审批切换、规则记忆或 AI 标题；可手动改名。为使工具确认可靠，Xon 在自己的 Pi 子进程中关闭自动扩展发现和 MCP，仅加载 Xon 权限扩展及明确的内置工具，不修改原 Pi 配置；依赖自定义扩展的 provider 暂不支持。Pi 不提供系统沙箱，项目登记也不构成系统隔离。协议依据 [Pi RPC 文档](https://pi.dev/docs/latest/rpc)，当前验证版本为 1.4.0。
-
-需要保存当前登录 shell 的代理或模型认证环境时，显式执行 `node scripts/export-runtime-env.mjs`。它写入配置旁的私有 `runtime.env`，不输出变量值。
-
-电脑端配置 `ANTHROPIC_BASE_URL` 后，Xon 查询模型目录时默认开启 Claude Code 网关发现。支持发现的 Claude Code 会从兼容网关的 `/v1/models` 获取模型，按 Claude Code 的规则收录 ID 中含 `claude` 或 `anthropic` 的条目。可在 `runtime.env` 设置 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY="0"` 关闭。详见 [Claude Code 网关发现规则](https://code.claude.com/docs/en/llm-gateway-protocol#model-discovery)。
-
-```sh
-./scripts/status.sh
-./scripts/start.sh             # 未运行则启动，运行中则重启
-./scripts/stop.sh
-./scripts/start.sh --foreground
-```
-
-日常管理脚本加载配置旁的 `runtime.env`、`speech.env` 和 `livekit.env`。数据默认保存在 `~/.local/state/xon/`，日志与 PID 路径由状态脚本显示。当前使用源码目录手动运行，不自动启用 systemd 或开机启动。
-
-源码更新后先编译，确认没有前台或后台任务，再运行 `start.sh`；已有编译产物时它不会自动重建。Git 推送不会自动启用服务，手机断线也不会停止电脑任务。
-
-源码目录也可用 `./bin/xon setup|start|status|stop|restart|pair|doctor`；需要本机 Node 和已编译服务。`scripts/start.sh` 保持“运行中则重启”，新 `xon start` 则只确保启动；两种入口共用进程所有权核对和活动任务保护。
-
-在电脑交互终端生成一次性配对二维码，手机选择“连接电脑”后扫码或粘贴 JSON；将下面的 `LAN_IP` 换成电脑地址：
-
-```sh
-node server/dist/src/main.js pair https://LAN_IP:8765
-```
-
-配对信息五分钟过期、仅能使用一次，不分享输出。连接后选择 Agent，再登记项目和开始对话。
-
-手机的「电脑连接」面板可添加多台电脑。点击已保存的电脑即可切换，并恢复这台电脑上次使用的 Agent 和会话。切换时原电脑上的任务会继续。通过单台电脑的菜单移除时，只清理这台电脑的本机配对和缓存。
-
-## Xon 小助手
-
-在已配置 LiveKit 的对话开启连续语音即可与小助手交流。明确交代的事项由当前项目和 Agent 办理，电脑确认接单后可挂断。当前执行中也可用“和小助手说话”交代后续事项。审批在手机屏幕处理，小助手的低风险代答可在助手记录核对。
-
-Android 可在设置中开启“接听待命”。手机保持到电脑的连接时，可以接收待回答的问题和重要结果来电。可在系统设置检查 Xon 通知、锁屏通知和后台运行条件。错过的来电保存在助手记录。
-
-## 手机构建与语音
-
-手机 APK 在开发机构建，不在运行电脑端服务的 Debian 上构建。Flutter 3.47.7 经 fvm 管理（`brew install fvm` + `fvm install 3.47.7`），项目用 `mobile/.fvmrc` 固定版本：
-
-```sh
-cd mobile
-fvm flutter build apk --debug --target-platform android-arm64
-```
-
-覆盖调试包需使用同一签名，通过 `XON_DEBUG_KEYSTORE` 指向原调试密钥的本机副本；不覆盖 SDK 默认密钥，不提交密钥到 Git。构建后核对签名证书与手机已装包一致再覆盖安装。不要卸载或清数据来规避签名问题。手机工程及真机测试说明见 [mobile/README.md](mobile/README.md)。
-
-语音为可选功能。电脑配置旁的私有 `speech.env` 使用 `VOLCENGINE_SPEECH_API_KEY`、`VOLCENGINE_ASR_RESOURCE_ID`、`VOLCENGINE_TTS_RESOURCE_ID` 和 `VOLCENGINE_TTS_SPEAKER`；密钥不发送到手机。连续语音还需在 Debian x64 运行：
-
-```sh
-node scripts/setup-livekit.mjs LAN_IP
-```
-
-此命令下载并核验固定版本的 LiveKit，生成私有配置，不启动或重启电脑端服务。启用前仍需核对活动任务。信令/API 仅监听 loopback，手机通过原 HTTPS/WSS 入口连接。
-
-连续语音通常在检测到约 1.2 秒停顿后收句。背景噪声持续时，已有转写连续 3 秒没有实质文字变化也会收句，等待火山 ASR 返回最终文本后才提交。
-
-语音开通话的分段耗时记录在手机「连接诊断」中。服务端建房和手机信令、媒体就绪、启麦使用毫秒计时。
-
-若同一局域网连接的媒体建立偏慢，可给本工具生成的配置启用 ICE Lite。对经过 NAT 或使用 VPN 的连接，先在隔离环境验证连接性。以下命令只更新配置，待服务下次启动时生效。
-
-```sh
-node scripts/setup-livekit.mjs LAN_IP --enable-ice-lite
-```
-
-需要恢复完整 ICE 时，执行同一命令并将选项换为 `--disable-ice-lite`。
-
-## 脚本说明
-
-| 类别 | 脚本 |
+| 目录 | 用途 |
 | --- | --- |
-| 编译与运行 | build.sh、start.sh、stop.sh、status.sh；server-process.mjs 为共享管理实现 |
-| 初始化与维护 | export-runtime-env.mjs、setup-livekit.mjs、generate-app-icons.py |
-| 诊断 | trace-run.mjs：只读导出单轮 trace，输出应保存为私有文件 |
-| 开发验证 | server-process.test.mjs、verify-execution-process.mjs、verify-conversation-title.mjs、verify-pi-local.mjs、verify-history-local.mjs、verify-narration.mjs、verify-livekit.mjs |
-| 发布安装 | 根 install.sh、bin/xon；scripts/xon.mjs、xon/、install-release.mjs、build-release.mjs、verify-install-local.mjs |
+| `server/` | 电脑端服务、SQLite、应用服务与 CLI 适配器 |
+| `mobile/` | Flutter App、连接、缓存、发送与语音界面 |
+| `relay/` | 独立公网中继 |
+| `scripts/` | 构建、服务管理、诊断与验证 |
+| `test/shared/` | [手机和服务端共用的匿名测试数据](test/shared/README.md) |
 
-验证脚本使用临时数据和假提供方；部分需要已安装的 CLI、本地 LiveKit 或测试音频，不加入默认检查。会调用真实模型的个人 probe 和预留 systemd 安装流程留在 `local/`，不作为公开部署入口。
-
-只由电脑端服务的任务终态确认完成；停止任务不会撤销文件修改。CLI 会话、请求 ID 和事件序号保持稳定，未知发送结果使用原请求 ID 对账。完全访问仅由用户明确选择，项目登记不构成系统沙箱。
-
-不提交认证信息、私钥、配对秘密、环境文件、数据库、私人 trace 或原始音频。协作约定见 [AGENTS.md](AGENTS.md)。
-
-## 构建与发布服务端安装包
-
-在 Linux x64、已完成 `npm ci` 的源码目录运行：
-
-```sh
-npm run build:release -- --version 0.1.0 --repository ease365/xon
-node scripts/verify-install-local.mjs artifacts/releases/0.1.0
-```
-
-构建器下载并校验固定 Node 官方运行时，用锁文件安装生产依赖，执行原生运行能力检查，输出安装包、SHA-256 文件和填入仓库地址的 `install.sh`。产物只含运行所需文件，不打包 `local/`、配置、数据库、环境文件或手机工程。隔离安装验证使用临时配置/端口、仅支持版本与登录状态的假 CLI 和本机下载镜像，不发模型请求，不修改真实用户服务或自启动。
-
-[server-release.yml](.github/workflows/server-release.yml) 支持手动填写版本构建 Actions 产物；推送 `server-v0.1.0` 这样的标签时，构建、回归和实际安装验证通过后创建 **Release 草稿**。检查草稿后手动发布。私有期间，发布后的资产仍只对有仓库读取权限的账号可见，安装器的匿名下载需要等仓库公开。自动构建使用 GitHub 传入的仓库地址。
+`local/` 保存个人文档与调试工具，`ui-gallery/` 保存设计和截图，`artifacts/` 保存构建产物，均被 Git 忽略；公开构建和测试不依赖这些目录。

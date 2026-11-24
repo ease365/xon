@@ -305,4 +305,7 @@ export class Store {
   }
   deviceActive(id: string) { return !!this.db.prepare('SELECT 1 FROM devices WHERE id=? AND revoked=0').get(id); }
   revokeDevice(id: string) { this.db.prepare('UPDATE devices SET revoked=1 WHERE id=?').run(id); }
+  relaySubjects(): { kind: string; subject: string }[] {
+    return this.db.prepare("SELECT 'device' AS kind, id AS subject FROM devices WHERE revoked=0 UNION ALL SELECT 'pairing' AS kind, hash AS subject FROM pairing WHERE expiresAt>?").all(now()) as { kind: string; subject: string }[];
+  }
 }
