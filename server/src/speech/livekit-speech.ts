@@ -2,23 +2,23 @@ import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { stt, tts, VADEventType, type VAD, type VADStream, type VADEvent, type LanguageCode, type APIConnectOptions } from '@livekit/agents';
 import { AudioFrame } from '@livekit/rtc-node';
-import type { SpeechProvider, Recognition } from './volcengine.js';
+import type { SpeechProvider, Recognition } from './provider.js';
 import { AsyncStream } from './async-stream.js';
 
 const transcriptStallMs = 3000;
 
 // The CLI remains the only language model. These adapters only handle audio.
 export class LiveKitSTT extends stt.STT {
-  label = 'xon.volcengine';
+  label = 'xon.speech';
   constructor(private speech: SpeechProvider, private vad: VAD, private empty: () => void = () => {}) {
     super({ streaming: true, interimResults: true });
   }
   protected async _recognize(): Promise<stt.SpeechEvent> { throw new Error('streaming_only'); }
-  stream() { return new VolcengineStream(this, this.speech, this.vad, this.empty); }
+  stream() { return new ProviderStream(this, this.speech, this.vad, this.empty); }
 }
 
-class VolcengineStream extends stt.SpeechStream {
-  label = 'xon.volcengine';
+class ProviderStream extends stt.SpeechStream {
+  label = 'xon.speech';
   constructor(parent: stt.STT, private speech: SpeechProvider, private vad: VAD, private empty: () => void) {
     super(parent, 16000, { maxRetry: 0, retryIntervalMs: 0, timeoutMs: 15000 });
   }
@@ -111,7 +111,7 @@ class VolcengineStream extends stt.SpeechStream {
     try {
       for await (const frame of this.input) {
         if (this.abortController.signal.aborted) break;
-        if (frame === VolcengineStream.FLUSH_SENTINEL) finish();
+        if (frame === ProviderStream.FLUSH_SENTINEL) finish();
         else detector.pushFrame(frame);
       }
       cleanup(); detector.close();
@@ -152,19 +152,19 @@ function safeVadStream(stream: VADStream): VADStream {
 }
 
 export class LiveKitTTS extends tts.TTS {
-  label = 'xon.volcengine';
+  label = 'xon.speech';
   constructor(private speech: SpeechProvider, enableStreaming = false) { super(24000, 1, { streaming: enableStreaming && !!speech.streamSynthesize }); }
   synthesize(text: string, options?: APIConnectOptions, signal?: AbortSignal) {
-    return new VolcengineAudio(text, this, this.speech, options, signal);
+    return new ProviderAudio(text, this, this.speech, options, signal);
   }
   stream(): tts.SynthesizeStream {
     if (!this.speech.streamSynthesize) throw new Error('chunked_only');
-    return new VolcengineTtsStream(this,this.speech);
+    return new ProviderTtsStream(this,this.speech);
   }
 }
 
-class VolcengineTtsStream extends tts.SynthesizeStream {
-  label = 'xon.volcengine.streaming';
+class ProviderTtsStream extends tts.SynthesizeStream {
+  label = 'xon.speech.streaming';
   constructor(parent: tts.TTS, private speech: SpeechProvider) { super(parent,{maxRetry:0,retryIntervalMs:0,timeoutMs:30000}); }
   protected async run() {
     let channel = new AsyncStream<string>(), started = false, task: Promise<void> | undefined;
@@ -199,7 +199,7 @@ class VolcengineTtsStream extends tts.SynthesizeStream {
     try {
       for await (const text of this.input) {
         if (this.abortController.signal.aborted) break;
-        if (text === VolcengineTtsStream.FLUSH_SENTINEL) {
+        if (text === ProviderTtsStream.FLUSH_SENTINEL) {
           channel.close(); if (task) await task;
           channel = new AsyncStream<string>(); started = false; task = undefined;
         } else if (text) { launch(); channel.push(text); }
@@ -209,8 +209,8 @@ class VolcengineTtsStream extends tts.SynthesizeStream {
   }
 }
 
-class VolcengineAudio extends tts.ChunkedStream {
-  label = 'xon.volcengine';
+class ProviderAudio extends tts.ChunkedStream {
+  label = 'xon.speech';
   constructor(private text: string, parent: tts.TTS, private speech: SpeechProvider, options?: APIConnectOptions, signal?: AbortSignal) {
     super(text, parent, options, signal);
   }

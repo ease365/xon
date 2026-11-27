@@ -9,7 +9,7 @@ import { AccessToken, RoomServiceClient, TokenVerifier, TrackSource } from 'live
 import type { Coordinator } from '../domain/coordinator.js';
 import type { AssistantSession } from '../domain/assistant.js';
 import { DomainError } from '../domain/types.js';
-import type { SpeechProvider } from './volcengine.js';
+import type { SpeechProvider } from './provider.js';
 import { LiveKitSTT, LiveKitTTS, compatibleVAD } from './livekit-speech.js';
 import type { LiveKitConfig } from './livekit-config.js';
 export { liveKitConfig } from './livekit-config.js';

@@ -107,7 +107,20 @@ Android 可在设置中开启“接听待命”。手机保持到电脑的连接
 
 ## 可选语音
 
-语音为可选功能。电脑配置旁的私有 `speech.env` 使用 `VOLCENGINE_SPEECH_API_KEY`、`VOLCENGINE_ASR_RESOURCE_ID`、`VOLCENGINE_TTS_RESOURCE_ID` 和 `VOLCENGINE_TTS_SPEAKER`；密钥不发送到手机。连续语音还需在 Debian x64 运行：
+语音为可选功能，在电脑配置旁的私有 `speech.env`（权限 `0600`）中选择服务商，密钥不发送到手机。`xon setup` 首次配置语音时可选择 `volcengine` 或 `mimo`；已有配置不会被覆盖。
+
+- 火山：`XON_SPEECH_PROVIDER="volcengine"`，配合 `VOLCENGINE_SPEECH_API_KEY`、`VOLCENGINE_ASR_RESOURCE_ID`、`VOLCENGINE_TTS_RESOURCE_ID` 和 `VOLCENGINE_TTS_SPEAKER`。未指定服务商时沿用火山，兼容旧配置。
+- 小米 MiMo：`XON_SPEECH_PROVIDER="mimo"`、`MIMO_API_KEY`，可选 `MIMO_TTS_VOICE`（默认 `mimo_default`，也可使用官方预置音色，如 `茉莉`）。ASR/TTS 分别使用 `mimo-v2.5-asr` / `mimo-v2.5-tts`，同时覆盖普通听写、手动播报与 LiveKit 连续语音。示例（占位 Key 需在电脑私有文件内替换）：
+
+```dotenv
+XON_SPEECH_PROVIDER="mimo"
+MIMO_API_KEY="replace-with-your-private-key"
+MIMO_TTS_VOICE="mimo_default"
+```
+
+MiMo ASR 在手动结束录音或 LiveKit VAD 收句后，将内存中的 16 kHz 单声道 PCM 封装成 WAV，再一次上传并取得最终转写；录音期间不提供实时临时文字。每句仍最多 60 秒。MiMo TTS 的手动播报返回 MP3，Xon 讲解按句请求 SSE 音频，将 24 kHz 单声道 PCM 流直接送入 LiveKit；这是分句请求加流式音频输出。取消会关闭上游，原始音频不落盘。模型和格式依据 [MiMo ASR](https://mimo.mi.com/docs/zh-CN/api/audio/Speech-Recognition) 与 [MiMo TTS](https://mimo.mi.com/docs/zh-CN/api/audio/tts-post) 官方文档。
+
+配置只在下次启动时加载。源码变化需先构建；启用前核对活动任务，不能中断在途任务。连续语音还需在 Debian x64 运行：
 
 ```sh
 node scripts/setup-livekit.mjs LAN_IP
@@ -115,7 +128,7 @@ node scripts/setup-livekit.mjs LAN_IP
 
 此命令下载并核验固定版本的 LiveKit，生成私有配置，不启动或重启电脑端服务。启用前仍需核对活动任务。信令/API 仅监听 loopback，手机通过原 HTTPS/WSS 入口连接。
 
-连续语音通常在检测到约 1.2 秒停顿后收句。背景噪声持续时，已有转写连续 3 秒没有实质文字变化也会收句，等待火山 ASR 返回最终文本后才提交。
+连续语音通常在检测到约 1.2 秒停顿后收句。火山提供临时转写时，已有转写连续 3 秒没有实质文字变化也会收句。MiMo 依靠 VAD 停顿或单句时长上限收句；两者都等待 ASR 最终文本后才提交。
 
 语音开通话的分段耗时记录在手机「连接诊断」中。服务端建房和手机信令、媒体就绪、启麦使用毫秒计时。
 

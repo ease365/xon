@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { Coordinator } from '../domain/coordinator.js';
 import { DomainError } from '../domain/types.js';
-import { recordingSeconds, pcmBytesPerSecond, type SpeechProvider, type Recognition } from './volcengine.js';
+import { recordingSeconds, pcmBytesPerSecond, type SpeechProvider, type Recognition } from './provider.js';
 
 export function registerSpeech(app: FastifyInstance, coordinator: Coordinator, provider: SpeechProvider) {
   let busy = false;

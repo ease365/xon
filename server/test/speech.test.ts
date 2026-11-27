@@ -8,6 +8,7 @@ import { Coordinator } from '../src/domain/coordinator.js';
 import { buildServer } from '../src/api/server.js';
 import { FakeAdapter, until } from './helpers.js';
 import { VolcengineSpeech, parseAsrPacket, collectTts, speechConfig, type SpeechProvider, type Recognition } from '../src/speech/volcengine.js';
+import { MimoSpeech } from '../src/speech/mimo.js';
 
 function serverPacket(text: string, final = false, code?: number) {
   const payload = gzipSync(Buffer.from(JSON.stringify({ result: { text }, ...(code === undefined ? {} : { code }) })));
@@ -111,6 +112,33 @@ async function fixture(t: any, provider: SpeechProvider) {
   const paired = store.pair(store.newPairing().secret, 'Test');
   return { app, store, paired, headers: { authorization: `Bearer ${paired.token}` } };
 }
+
+test('MiMo host metadata and paired speech endpoints reuse the phone protocol without exposing credentials', async t => {
+  const calls: any[] = [];
+  const provider = new MimoSpeech({ apiKey: 'fixture-private-mimo', voice: 'mimo_default' }, { fetch: (async (_, options) => {
+    const body = JSON.parse(options!.body as string); calls.push(body);
+    return Response.json({ choices: [{ finish_reason: 'stop', message: body.model.endsWith('-asr')
+      ? { content: '完成的语音需求' } : { audio: { data: 'YWJj' } } }] });
+  }) as typeof fetch });
+  const { app, headers, store } = await fixture(t, provider);
+  const host = await app.inject({ url: '/v1/host', headers });
+  assert.equal(host.json().speech.provider, 'mimo'); assert.equal(host.json().speech.configured, true);
+  assert.equal(host.body.includes('fixture-private'), false);
+  const events: any[] = [];
+  const socket = await app.injectWS('/v1/speech/recognize', { headers }, {
+    onInit: ws => ws.on('message', data => events.push(JSON.parse(data.toString()))),
+  });
+  t.after(() => socket.terminate());
+  await until(() => events.some(e => e.type === 'ready'));
+  socket.send(Buffer.alloc(6400));
+  await new Promise(resolve => setImmediate(resolve)); assert.equal(calls.length, 0);
+  socket.send(JSON.stringify({ type: 'finish' }));
+  await until(() => events.some(e => e.type === 'final'));
+  assert.deepEqual(events.at(-1), { type: 'final', text: '完成的语音需求' });
+  assert.equal(store.conversations().length, 0);
+  const audio = await app.inject({ method: 'POST', url: '/v1/speech/synthesize', headers, payload: { text: '测试播报' } });
+  assert.deepEqual(audio.json(), { audio: 'YWJj', mimeType: 'audio/mpeg' });
+});
 
 test('speech endpoints require pairing, advertise configuration without credentials, and reject invalid text', async t => {
   const provider = new FakeSpeech();

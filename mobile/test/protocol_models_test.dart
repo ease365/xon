@@ -5,8 +5,7 @@ import 'package:xon/data.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Json fixture(String name) =>
-    jsonDecode(File('../test/shared/$name-v1.json').readAsStringSync())
-        as Json;
+    jsonDecode(File('../test/shared/$name-v1.json').readAsStringSync()) as Json;
 
 void main() {
   test(
@@ -26,6 +25,13 @@ void main() {
       expect(old.agentSelection, isFalse);
       expect(old.livekitAvailable, isFalse);
       expect(old.xonNarrationAvailable, isFalse);
+      expect(old.speechProvider, 'volcengine');
+      expect(
+        ServerInfo.fromJson({
+          'speech': {'provider': 'mimo', 'configured': true},
+        }).speechProvider,
+        'mimo',
+      );
       expect(
         ServerInfo.fromJson({
           'speech': {

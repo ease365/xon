@@ -33,6 +33,7 @@ String? computerText(dynamic value) {
 class ServerInfo {
   final ServerCapabilities capabilities;
   final String? accountName, systemName;
+  final String speechProvider;
   final bool speechConfigured, livekitAvailable, xonNarrationAvailable;
   final List<Json> agents;
   final Set<String> assistantProviders;
@@ -41,6 +42,7 @@ class ServerInfo {
     this.capabilities,
     this.accountName,
     this.systemName,
+    this.speechProvider,
     this.speechConfigured,
     this.livekitAvailable,
     this.agents,
@@ -55,6 +57,7 @@ class ServerInfo {
       ),
       computerText((value['computer'] as Map?)?['accountName']),
       computerText((value['computer'] as Map?)?['systemName']),
+      computerText((value['speech'] as Map?)?['provider']) ?? 'volcengine',
       (value['speech'] as Map?)?['configured'] == true,
       ((value['speech'] as Map?)?['livekit'] as Map?)?['available'] == true,
       jsonRecords(value['agents']),

@@ -120,7 +120,7 @@ flowchart LR
 | 手机 App | Android 优先，最低 API 24；iOS 仅预留工程，尚未验证构建和真机 |
 | 电脑端 | Linux x64（glibc），以 Debian 12 / Ubuntu 22.04 及以上为目标；源码需要 Node.js >=22.16 |
 | Agent CLI | Claude Code、Codex、OpenCode、Pi；在电脑上分别安装并登录 |
-| 语音服务 | 火山云 ASR/TTS；连续语音还需要 Debian 本地 LiveKit |
+| 语音服务 | 火山云或小米 MiMo ASR/TTS；连续语音还需要 Debian 本地 LiveKit |
 | 公网中继 | 独立 Node 服务，可信 HTTPS/WSS，首期单节点、单进程 |
 
 各 Agent 独立管理项目、会话、模型与草稿，对话创建后固定归属。Pi 当前逐次人工确认工具，不提供三档审批切换、规则记忆或 AI 标题；更多差异见[Pi 说明](server/README.md#pi-的能力与权限)。

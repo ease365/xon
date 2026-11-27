@@ -91,6 +91,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(AppSettingsScreen), findsOneWidget);
       expect(find.text('重新连接'), findsNothing);
+      expect(find.text('火山引擎 · 电脑已配置\n录音将发送到火山引擎'), findsOneWidget);
+      c.voiceProvider = 'mimo';
+      c.refresh();
+      await tester.pump();
+      expect(find.text('小米 MiMo · 电脑已配置\n录音将发送到小米 MiMo'), findsOneWidget);
       await tester.tap(find.byType(SwitchListTile));
       await tester.pumpAndSettle();
       expect(c.autoRead, isTrue);
@@ -99,6 +104,7 @@ void main() {
       c.voiceConfigured = false;
       c.refresh();
       await tester.pump();
+      expect(find.text('请在电脑上配置语音服务 API Key'), findsOneWidget);
       expect(
         tester.widget<SwitchListTile>(find.byType(SwitchListTile)).onChanged,
         isNull,

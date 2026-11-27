@@ -64,7 +64,7 @@ String apiFailureMessage(String code) => switch (code) {
   'approval_mode_unavailable' => '当前电脑端不支持运行中切换权限模式。',
   'approval_mode_rejected' => 'Agent 未接受此权限模式，请检查账号、模型或电脑端策略。',
   'approval_mode_unconfirmed' => '无法确认权限切换，已停止当前任务，请重新连接后核对。',
-  'speech_not_configured' => '电脑尚未配置火山语音，请先完成豆包语音配置。',
+  'speech_not_configured' => '电脑尚未配置语音服务，请先完成语音配置。',
   'livekit_unavailable' => '连续语音暂不可用，请检查电脑上的 LiveKit 服务。',
   'livekit_media_failed' => '电脑已连接，但语音媒体连接超时。请检查局域网连接后重试。',
   'livekit_session_failed' ||
@@ -77,7 +77,7 @@ String apiFailureMessage(String code) => switch (code) {
   'voice_session_not_found' => '语音会话已结束，请重新开启语音对话。',
   'voice_reply_not_completed' => '电脑尚未确认本轮完成，暂不能播报。',
   'speech_busy' => '语音正在使用，请稍后再试。',
-  'speech_provider_failed' => '火山语音调用失败，请检查电脑上的语音密钥、服务权限和网络。',
+  'speech_provider_failed' => '语音服务调用失败，请检查电脑上的语音密钥、服务权限和网络。',
   'speech_timeout' => '语音处理超时，请重新录音。',
   'speech_empty_audio' => '没有录到声音，请重新录音。',
   'speech_audio_limit' => '每次最多录音 60 秒。',

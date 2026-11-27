@@ -392,6 +392,12 @@ class ChatController extends ChangeNotifier {
       : identity == null
       ? '尚未配对'
       : '离线';
+  String voiceProvider = 'volcengine';
+  String get voiceProviderLabel => switch (voiceProvider) {
+    'mimo' => '小米 MiMo',
+    'volcengine' => '火山引擎',
+    _ => '电脑配置的语音服务',
+  };
   bool voiceConfigured = false;
   final assistantFeed = AssistantFeed();
   Set<String> _assistantProviders = {};
@@ -1197,6 +1203,7 @@ class ChatController extends ChangeNotifier {
       workspacePathPlanning = server.capabilities.workspacePathPlanning;
       workspaceDeletion = server.capabilities.workspaceDeletion;
       workspaceRenaming = server.capabilities.workspaceRenaming;
+      voiceProvider = server.speechProvider;
       voiceConfigured = server.speechConfigured;
       voiceConversation.livekitAvailable =
           server.livekitAvailable && identity?.usingRelay != true;
@@ -2441,6 +2448,7 @@ class ChatController extends ChangeNotifier {
     agentWorkspacesAvailable = false;
     _assistantProviders = {};
     _serverOffset = Duration.zero;
+    voiceProvider = 'volcengine';
     voiceConfigured = false;
     tracing = false;
     permissionRules = false;

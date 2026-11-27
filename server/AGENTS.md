@@ -35,7 +35,7 @@
 - 文件变化清单按元数据核对，最多 2 万项/约 2 秒/50 层，最多保存 200 条变化及完整计数。不完整仅比较双方均成功扫描路径，不推断新增/删除；旧基线缺失不补造。Linux 项目通过电脑配置显式开启 `fileDiff` 后，才额外采集合格的 UTF-8 普通文件正文。逐段使用目录句柄，不跟随链接，应用 Git 忽略规则及敏感文件排除规则，限制时间、内存与补丁大小。基线仅在内存，补丁在电脑 SQLite 独立表保留 30 天，按对话、任务与发起设备读取；事件、快照及 trace 只含差异状态和行数。
 - 自动标题 System Prompt 与 question/answer JSON 分离，中文目标 6–10 字/提示最多 12 字，防御校验单行 32 字；首轮成功只生成一次，失败不重试旧对话。手工名优先，AI 候选明确保存才改；并发、版本、10 分钟进程内去重和取消保护保持。标题不读工具/思考/项目/附件正文，不 resume，不占执行槽。
 - 模型目录来自 CLI 初始化 models，缓存约 5 分钟，不发模型提问；实际模型名不猜测，default 保留跟随电脑，选择只影响下一次提问。computer 元数据只读 OS 账户/系统名称，无机器标识采集。
-- 上传最多 5 个/单个 10MB，私有副本放数据库旁 attachments，删除仅管理副本。火山 Key 仅在配置旁 speech.env 0600，和 runtime.env 分离，不读取/输出，不发手机。LiveKit 使用独立 0600 的 livekit.env/livekit.yaml，信令管理接口仅 loopback，手机房间绑定配对设备和对话；Xon 讲解使用同 provider/实际模型的独立受限辅助会话，不 resume 执行会话、不占执行槽。SDK 记录/原生事件日志禁用。边界见 local/docs/voice-conversation-v1.md。
+- 上传最多 5 个/单个 10MB，私有副本放数据库旁 attachments，删除仅管理副本。语音 Key（火山或 MiMo）仅在配置旁 speech.env 0600，和 runtime.env 分离，不读取/输出，不发手机。LiveKit 使用独立 0600 的 livekit.env/livekit.yaml，信令管理接口仅 loopback，手机房间绑定配对设备和对话；Xon 讲解使用同 provider/实际模型的独立受限辅助会话，不 resume 执行会话、不占执行槽。SDK 记录/原生事件日志禁用。边界见 local/docs/voice-conversation-v1.md。
 
 ## 验证与启用
 

@@ -355,8 +355,8 @@ class AppSettingsScreen extends StatelessWidget {
                 title: const Text('语音服务', style: TextStyle(fontSize: 14)),
                 subtitle: Text(
                   controller.voiceConfigured
-                      ? '火山引擎 · 电脑已配置\n录音将发送到火山引擎'
-                      : '请在电脑上配置豆包语音 API Key',
+                      ? '${controller.voiceProviderLabel} · 电脑已配置\n录音将发送到${controller.voiceProviderLabel}'
+                      : '请在电脑上配置语音服务 API Key',
                   style: const TextStyle(
                     fontSize: 12,
                     height: 1.6,

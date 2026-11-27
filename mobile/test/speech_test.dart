@@ -269,7 +269,7 @@ void main() {
         'error': 'speech_not_configured',
       });
       expect(await result, isNull);
-      expect(voice.error, contains('豆包语音'));
+      expect(voice.error, contains('语音服务'));
       expect(audio.starts, 0);
     },
   );

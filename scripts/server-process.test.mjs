@@ -29,8 +29,9 @@ async function fixture(t) {
     const fs = require('node:fs'), https = require('node:https');
     const config = JSON.parse(fs.readFileSync(process.env.XON_CONFIG, 'utf8'));
     if (process.env.ANTHROPIC_AUTH_TOKEN !== JSON.parse(fs.readFileSync(config.expected, 'utf8'))) process.exit(7);
-    if (!process.env.VOLCENGINE_SPEECH_API_KEY?.startsWith('fixture-speech-key')) process.exit(8);
-    fs.writeFileSync(config.entered, process.env.VOLCENGINE_SPEECH_API_KEY);
+    const speechKey = process.env.XON_SPEECH_PROVIDER === 'mimo' ? process.env.MIMO_API_KEY : process.env.VOLCENGINE_SPEECH_API_KEY;
+    if (!speechKey?.startsWith('fixture-speech-key')) process.exit(8);
+    fs.writeFileSync(config.entered, speechKey);
     const server = https.createServer({ key: fs.readFileSync(config.tls.key), cert: fs.readFileSync(config.tls.cert) }, (_req, res) => { res.setHeader('content-type', 'application/json'); res.end('{"status":"ok"}'); });
     server.listen(config.port, config.host, () => console.log('fixture-ready'));
     const stop = () => server.close(() => process.exit(0));
@@ -133,6 +134,20 @@ test('an invalid replacement environment leaves the running Server untouched', {
   const result = await f.run('start');
   assert.equal(result.code, 1);
   assert.match(result.stderr, /speech.env.*格式无效/);
+  assert.equal(JSON.parse(await readFile(f.pidPath, 'utf8')).pid, first.pid);
+  assert.equal((await f.run('status')).code, 0);
+});
+
+test('MiMo environment is loaded privately and invalid provider refuses restart before stopping the server', { timeout: 60000 }, async t => {
+  const f = await fixture(t);
+  await writeFile(join(f.root, 'speech.env'), 'XON_SPEECH_PROVIDER="mimo"\nMIMO_API_KEY="fixture-speech-key-mimo"\nMIMO_TTS_VOICE="茉莉"\n');
+  const start = await f.run('start'); assert.equal(start.code, 0, start.stderr);
+  assert.equal(await readFile(f.entered, 'utf8'), 'fixture-speech-key-mimo');
+  assert.equal(start.stdout.includes('fixture-speech-key'), false);
+  const first = JSON.parse(await readFile(f.pidPath, 'utf8'));
+  await writeFile(join(f.root, 'speech.env'), 'XON_SPEECH_PROVIDER="unknown"\n');
+  const failed = await f.run('start'); assert.equal(failed.code, 1);
+  assert.match(failed.stderr, /语音服务商无效/);
   assert.equal(JSON.parse(await readFile(f.pidPath, 'utf8')).pid, first.pid);
   assert.equal((await f.run('status')).code, 0);
 });

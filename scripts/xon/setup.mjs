@@ -82,16 +82,25 @@ export async function setup(root, args) {
     let hasEnvironment = true; try { await access(envFile); } catch (e) { if (e.code !== 'ENOENT') throw e; hasEnvironment = false; }
     if (!hasEnvironment) run(root, 'scripts/export-runtime-env.mjs', [envFile]);
     let speechExists = true; try { await access(join(directory, 'speech.env')); } catch (e) { if (e.code !== 'ENOENT') throw e; speechExists = false; }
-    const voice = options.voice !== false && prompts && /^(y|yes)$/i.test((await prompts.ask('配置连续语音（火山语音及本地 LiveKit）？[y/N]：')).trim());
+    const voice = options.voice !== false && prompts && /^(y|yes)$/i.test((await prompts.ask('配置连续语音（云语音及本地 LiveKit）？[y/N]：')).trim());
     if (voice) {
       if (!isIPv4(config.host) || config.host === '0.0.0.0') throw new Error('语音配置需要具体电脑 IPv4 地址。');
       if (!speechExists) {
-        const key = (await prompts.secret('豆包语音 API Key（输入隐藏）：')).trim();
+        const provider = (await prompts.ask('语音服务商 [volcengine/mimo，默认 volcengine]：')).trim() || 'volcengine';
+        if (!['volcengine', 'mimo'].includes(provider)) throw new Error('语音服务商无效；未写入语音配置。');
+        const key = (await prompts.secret(provider === 'mimo' ? 'MiMo API Key（输入隐藏）：' : '豆包语音 API Key（输入隐藏）：')).trim();
         if (!key) throw new Error('语音 Key 不能为空；未写入语音配置。');
-        const resource = (await prompts.ask('ASR 资源 ID [volc.seedasr.sauc.duration]：')).trim() || 'volc.seedasr.sauc.duration';
-        const tts = (await prompts.ask('TTS 资源 ID [seed-tts-2.0]：')).trim() || 'seed-tts-2.0';
-        const speaker = (await prompts.ask('音色 [zh_female_vv_uranus_bigtts]：')).trim() || 'zh_female_vv_uranus_bigtts';
-        await writePrivate(join(directory, 'speech.env'), encodeEnvironment({ VOLCENGINE_SPEECH_API_KEY: key, VOLCENGINE_ASR_RESOURCE_ID: resource, VOLCENGINE_TTS_RESOURCE_ID: tts, VOLCENGINE_TTS_SPEAKER: speaker }));
+        let speech;
+        if (provider === 'mimo') {
+          const voice = (await prompts.ask('MiMo 音色 [mimo_default]：')).trim() || 'mimo_default';
+          speech = { XON_SPEECH_PROVIDER: provider, MIMO_API_KEY: key, MIMO_TTS_VOICE: voice };
+        } else {
+          const resource = (await prompts.ask('ASR 资源 ID [volc.seedasr.sauc.duration]：')).trim() || 'volc.seedasr.sauc.duration';
+          const tts = (await prompts.ask('TTS 资源 ID [seed-tts-2.0]：')).trim() || 'seed-tts-2.0';
+          const speaker = (await prompts.ask('音色 [zh_female_vv_uranus_bigtts]：')).trim() || 'zh_female_vv_uranus_bigtts';
+          speech = { XON_SPEECH_PROVIDER: provider, VOLCENGINE_SPEECH_API_KEY: key, VOLCENGINE_ASR_RESOURCE_ID: resource, VOLCENGINE_TTS_RESOURCE_ID: tts, VOLCENGINE_TTS_SPEAKER: speaker };
+        }
+        await writePrivate(join(directory, 'speech.env'), encodeEnvironment(speech));
       }
       run(root, 'scripts/setup-livekit.mjs', [config.host], { ...process.env, XON_CONFIG: configFile() });
     }

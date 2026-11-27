@@ -210,8 +210,8 @@ async function main() {
     let speech = {};
     try { speech = environment(await readFile(speechPath, 'utf8'), 'speech.env'); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
-    const speechNames = new Set(['VOLCENGINE_SPEECH_API_KEY', 'VOLCENGINE_ASR_RESOURCE_ID', 'VOLCENGINE_TTS_RESOURCE_ID', 'VOLCENGINE_TTS_SPEAKER']);
-    if (Object.keys(speech).some(name => !speechNames.has(name))) throw new Error('speech.env 只接受火山语音配置项。');
+    const speechNames = new Set(['XON_SPEECH_PROVIDER', 'MIMO_API_KEY', 'MIMO_TTS_VOICE', 'VOLCENGINE_SPEECH_API_KEY', 'VOLCENGINE_ASR_RESOURCE_ID', 'VOLCENGINE_TTS_RESOURCE_ID', 'VOLCENGINE_TTS_SPEAKER']);
+    if (Object.keys(speech).some(name => !speechNames.has(name))) throw new Error('speech.env 只接受语音服务配置项。');
     let livekit = {};
     try { livekit = environment(await readFile(join(dirname(configPath), 'livekit.env'), 'utf8'), 'livekit.env'); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
@@ -222,6 +222,7 @@ async function main() {
       await stat(livekit.XON_LIVEKIT_BINARY); await stat(livekit.XON_LIVEKIT_CONFIG);
     }
     const env = { ...process.env, ...saved, ...speech, ...livekit, XON_CONFIG: configPath };
+    if (!['volcengine', 'mimo'].includes(env.XON_SPEECH_PROVIDER?.trim() || 'volcengine')) throw new Error('speech.env 语音服务商无效。');
     if (process.execPath === join(root, 'runtime/bin/node')) env.PATH = `${dirname(process.execPath)}:${env.PATH ?? '/usr/local/bin:/usr/bin:/bin'}`;
     const entry = join(root, 'server/dist/src/main.js');
     try { await stat(entry); }

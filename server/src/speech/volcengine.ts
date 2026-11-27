@@ -4,20 +4,9 @@ import WebSocket from 'ws';
 import { DomainError } from '../domain/types.js';
 import { streamVolcengine } from './volcengine-stream.js';
 
-export const recordingSeconds = 60;
-export const pcmBytesPerSecond = 32000; // signed 16-bit LE, 16 kHz, mono
-export interface Recognition {
-  ready: Promise<void>;
-  write(pcm: Buffer): void;
-  finish(): void;
-  close(): void;
-}
-export interface SpeechProvider {
-  configured: boolean;
-  recognize(onText: (text: string, final: boolean) => void, onError: (error: DomainError) => void): Recognition;
-  synthesize(text: string, signal: AbortSignal): Promise<Buffer>;
-  streamSynthesize?(text: AsyncIterable<string>, signal: AbortSignal): AsyncIterable<Buffer>;
-}
+import { recordingSeconds, pcmBytesPerSecond, speechFailure, type Recognition, type SpeechProvider } from './provider.js';
+export { recordingSeconds, pcmBytesPerSecond, speechFailure, type Recognition, type SpeechProvider } from './provider.js';
+
 export interface SpeechConfig { apiKey: string; asrResource: string; ttsResource: string; speaker: string }
 export function speechConfig(env = process.env): SpeechConfig {
   return {
@@ -27,7 +16,6 @@ export function speechConfig(env = process.env): SpeechConfig {
     speaker: env.VOLCENGINE_TTS_SPEAKER?.trim() || 'zh_female_vv_uranus_bigtts',
   };
 }
-export const speechFailure = () => new DomainError('speech_provider_failed', 502);
 
 // Volcengine v3 ASR binary protocol. All integer fields are big endian.
 export function asrPacket(payload: Buffer, audio = false, final = false): Buffer {
@@ -60,6 +48,7 @@ export function parseAsrPacket(packet: Buffer): { text?: string; final: boolean 
 }
 
 export class VolcengineSpeech implements SpeechProvider {
+  readonly id = 'volcengine';
   get configured() { return !!this.config.apiKey; }
   constructor(private config: SpeechConfig, private dependencies: {
     socket?: (url: string, options: WebSocket.ClientOptions) => WebSocket;

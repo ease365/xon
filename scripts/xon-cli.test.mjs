@@ -107,6 +107,7 @@ def wait_for(text):
   if select.select([master],[],[],.1)[0]:output+=os.read(master,4096)
 try:
  wait_for('配置连续语音');os.write(master,b'y\\r')
+ wait_for('语音服务商');os.write(master,b'\\r')
  wait_for('API Key');os.write(master,b'private-hidden-fixture\\r')
  wait_for('ASR 资源 ID')
  assert b'private-hidden-fixture' not in output
