@@ -1,0 +1,158 @@
+name: Xon release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version, for example v0.0.1-alpha.1 (creates a draft with Android and server assets)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xon-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
+      sha: ${{ steps.plan.outputs.sha }}
+      build-number: ${{ steps.plan.outputs.buildNumber }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.22.3'
+      - name: Validate the version and create an immutable tag
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+          ANDROID_SIGNING_READY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_STORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
+        run: node scripts/release.mjs prepare
+
+  server:
+    needs: prepare
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.22.3'
+          cache: npm
+      - name: Install locked dependencies
+        run: ONNXRUNTIME_NODE_INSTALL=skip npm ci
+      - name: Build and test
+        run: npm run build && node --import tsx --test --test-concurrency=1 server/test/*.test.ts && npm run test:scripts
+      - name: Package the server with its Node runtime
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: node scripts/build-release.mjs --version "$RELEASE_VERSION" --repository "$GITHUB_REPOSITORY" --output artifacts/release
+      - name: Verify the actual bundle in isolation
+        run: node scripts/verify-install-local.mjs artifacts/release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: xon-server
+          path: artifacts/release/*
+          compression-level: 0
+          if-no-files-found: error
+
+  android:
+    needs: prepare
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.22.3'
+          cache: npm
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: stable
+          cache: true
+      - name: Prepare the shared test fixtures
+        run: ONNXRUNTIME_NODE_INSTALL=skip npm ci && npm run build
+      - name: Analyze and test the mobile app
+        working-directory: mobile
+        env:
+          PUB_HOSTED_URL: https://pub.flutter-io.cn
+        run: flutter pub get --enforce-lockfile && flutter analyze --no-pub && flutter test --no-pub
+      - name: Restore the signing file
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/xon-release.keystore"
+      - name: Build and verify the signed APK
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          ANDROID_BUILD_NUMBER: ${{ needs.prepare.outputs.build-number }}
+          XON_RELEASE_KEYSTORE: ${{ runner.temp }}/xon-release.keystore
+          XON_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          XON_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          XON_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          PUB_HOSTED_URL: https://pub.flutter-io.cn
+        run: node scripts/build-android-release.mjs --version "$RELEASE_VERSION" --build-number "$ANDROID_BUILD_NUMBER" --output artifacts/release
+      - name: Remove the signing file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/xon-release.keystore"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: xon-android
+          path: artifacts/release/*
+          compression-level: 0
+          if-no-files-found: error
+
+  draft:
+    needs: [prepare, server, android]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.22.3'
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: xon-*
+          merge-multiple: true
+          path: artifacts/release
+      - name: Validate both packages and create or resume the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
+          ANDROID_BUILD_NUMBER: ${{ needs.prepare.outputs.build-number }}
+        run: node scripts/release.mjs draft artifacts/release

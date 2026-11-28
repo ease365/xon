@@ -4,6 +4,20 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val releaseSigningNames = listOf(
+    "XON_RELEASE_KEYSTORE", "XON_RELEASE_STORE_PASSWORD",
+    "XON_RELEASE_KEY_ALIAS", "XON_RELEASE_KEY_PASSWORD",
+)
+val releaseSigning = releaseSigningNames.associateWith { System.getenv(it) }
+val hasReleaseSigning = releaseSigning.values.all { !it.isNullOrEmpty() }
+val requestsRelease = gradle.startParameter.taskNames.any {
+    it.endsWith("Release", ignoreCase = true) &&
+        (it.contains("assemble", ignoreCase = true) || it.contains("bundle", ignoreCase = true) || it.contains("package", ignoreCase = true))
+}
+if (requestsRelease && !hasReleaseSigning) {
+    throw GradleException("Release APK 需要完整的 XON_RELEASE_* 签名配置。")
+}
+
 android {
     namespace = "dev.xon.xon"
     compileSdk = flutter.compileSdkVersion
@@ -34,11 +48,21 @@ android {
         getByName("debug") {
             System.getenv("XON_DEBUG_KEYSTORE")?.let { storeFile = file(it) }
         }
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseSigning.getValue("XON_RELEASE_KEYSTORE")!!)
+                storePassword = releaseSigning.getValue("XON_RELEASE_STORE_PASSWORD")
+                keyAlias = releaseSigning.getValue("XON_RELEASE_KEY_ALIAS")
+                keyPassword = releaseSigning.getValue("XON_RELEASE_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
-            // Configure a dedicated signing identity before release distribution.
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 }

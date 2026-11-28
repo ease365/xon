@@ -39,25 +39,22 @@ Xon 为此而生：在手机上统一使用 Claude Code、Codex、OpenCode 和 P
 
 **前提：**已有一台能持续运行的云服务器或开发机（[系统要求](#支持范围)），并已安装、登录至少一种受支持的 Agent CLI。
 
-**下载状态：**正式 Android APK 和服务端安装包尚未开放下载，以下为正式发布后的安装方式。当前源码体验见[手机构建指南](mobile/README.md#从源码构建-android-apk)和[服务端源码指南](server/README.md#源码开发与运行)。
+**下载状态：**仓库已公开，正式 Android APK 和服务端安装包尚未发布，目前通过源码体验。
 
 ### 1. 安装手机 App
 
-从[版本下载页](https://github.com/ease365/xon/releases)下载 Android APK 并安装，支持 Android 7.0 及以上。
+当前按[手机构建指南](mobile/README.md#从源码构建-android-apk)生成 APK 并安装，支持 Android 7.0 及以上。正式发布后可从[版本下载页](https://github.com/ease365/xon/releases)直接下载。
 
 ### 2. 安装 Xon Server
 
-登录开发主机，执行安装命令并完成基础配置：
+登录开发主机，按[服务端源码指南](server/README.md#源码开发与运行)安装。配置时运行 `./bin/xon setup`，在向导中选择是否配置语音。
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/ease365/xon/install/install.sh | sh
-xon setup --no-voice
-```
+一行安装入口尚未启用，当前访问会返回 404；首个 Release（含 Alpha）发布并生成入口后可用，测试版需指定版本，说明见[发布包安装](server/README.md#发布包安装)。
 
 云服务器或异地开发机按[中继连接指南](server/README.md#xon-公网中继)配置公网中继；同一局域网内可直接连接。配置完成后启动：
 
 ```sh
-xon start
+./bin/xon start
 ```
 
 ### 3. 使用
@@ -66,8 +63,8 @@ xon start
 
 | 连接方式 | 主机上的命令 | 手机入口 |
 | --- | --- | --- |
-| 公网中继 | `xon pair --transport relay` | 连接电脑 → Xon 中继 |
-| 局域网直连 | `xon pair` | 连接电脑 → 局域网 |
+| 公网中继 | `./bin/xon pair --transport relay` | 连接电脑 → Xon 中继 |
+| 局域网直连 | `./bin/xon pair` | 连接电脑 → 局域网 |
 
 连接后选择 Agent，创建或登记项目，即可开始对话。配对码五分钟内有效、仅可使用一次，请勿分享。
 
@@ -147,7 +144,8 @@ flowchart LR
 | 在开发主机上配置服务、管理进程、启用语音、同步历史 | [服务端指南](server/README.md) |
 | 构建 Android、维护签名、运行手机集成测试 | [手机端指南](mobile/README.md) |
 | 部署公网节点、了解协议与资源限制 | [中继指南](relay/README.md) |
-| 构建服务端发布包、运行隔离安装验证 | [构建与发布](server/README.md#构建与发布服务端安装包) |
+| 自动构建 Android 和服务端、生成 Release 草稿 | [统一发布指南](server/README.md#统一发布-android-与服务端) |
+| 本地构建服务端发布包、运行隔离安装验证 | [服务端打包](server/README.md#构建与发布服务端安装包) |
 | 修改源码前了解协作与安全边界 | [协作约定](AGENTS.md) |
 
 服务端和中继使用 Node.js >=22.16；手机使用 Flutter 3.47.7 / Dart 3.13.5。安装依赖后，从仓库根目录选择对应检查：

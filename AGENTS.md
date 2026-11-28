@@ -16,7 +16,7 @@
 - mobile/：Flutter、连接/缓存/发送/语音编排及 UI；细则见 mobile/AGENTS.md。
 - test/shared/：手机与服务端共用的匿名测试数据，两端自身测试分别留在 mobile/test、mobile/integration_test 和 server/test。CLI 差异留在适配器，App 只依赖 Xon 协议；未接入校验的事件 schema 仅留在 local。
 - scripts/：统一保存编译、start/stop/status 管理、环境配置、诊断与验证脚本；server-process.mjs 是管理实现。local/ 保存个人 probe、预留部署脚本和示例，均不作为默认入口。
-- install.sh、bin/xon、scripts/xon/ 与 .github/workflows/server-release.yml：公开的发布安装及 CLI 管理。安装包自带固定 Node，仅包含运行文件；仓库由发布流程传入，不写死个人账号。安装/升级不重启服务或改配对，自启动仅在用户显式执行 xon autostart enable 时配置；普通开发验证仍不操作真实 systemd/linger。
+- install.sh、bin/xon、scripts/xon/ 与 .github/workflows/release.yml：公开的统一发布、安装及 CLI 管理。Android 与服务端使用同一个 `vX.Y.Z[-alpha.N]` 标签和提交，构建通过后上传同一 Release 草稿；Android 发布签名通过私有配置提供，不能自动上传现有密钥。安装包自带固定 Node，仅包含运行文件；仓库由发布流程传入，不写死个人账号。安装/升级不重启服务或改配对，自启动仅在用户显式执行 xon autostart enable 时配置；普通开发验证仍不操作真实 systemd/linger。
 - local/docs/：本地专项规则、开发指南和历史；local/ 已被 Git 忽略，不依赖 Git 同步。ui-gallery/ 和 artifacts/ 也被忽略，分别保存设计/截图与构建产物。
 
 ## 数据、授权与运行任务

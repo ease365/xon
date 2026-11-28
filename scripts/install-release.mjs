@@ -8,6 +8,7 @@ import { optionalJson, configFile } from './xon/environment.mjs';
 import { runningDataDirectory } from './xon/service-instance.mjs';
 import { requireIdle, requireDatabaseVersion } from './xon/service-state.mjs';
 import { configureShellPath, shellQuote } from './xon/shell-path.mjs';
+import { releaseVersion } from './xon/release-version.mjs';
 
 async function fileDigest(path) {
   const hash = createHash('sha256');
@@ -44,7 +45,7 @@ async function main() {
   const [candidate, repository, tag, digest] = process.argv.slice(2);
   if (!candidate || !/^[a-f0-9]{64}$/i.test(digest ?? '')) throw new Error('安装参数无效。');
   const manifest = await optionalJson(join(candidate, 'release.json'));
-  if (!manifest || manifest.format !== 1 || !Number.isSafeInteger(manifest.databaseSchema) || manifest.platform !== 'linux-x64' || `server-v${manifest.version}` !== tag || manifest.repository !== repository) throw new Error('安装包版本、仓库或平台不匹配。');
+  if (!manifest || manifest.format !== 1 || !Number.isSafeInteger(manifest.databaseSchema) || manifest.platform !== 'linux-x64' || releaseVersion(manifest.version).tag !== tag || manifest.repository !== repository) throw new Error('安装包版本、仓库或平台不匹配。');
   if (process.platform !== 'linux' || process.arch !== 'x64') throw new Error('安装包仅支持 Linux x64。');
   const checkDatabase = async () => {
     const path = configFile();

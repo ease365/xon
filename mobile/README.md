@@ -21,6 +21,18 @@ fvm flutter build apk --debug --target-platform android-arm64 --target lib/main.
 
 将 `build/app/outputs/flutter-apk/app-debug.apk` 传到 Android 手机上安装，最低要求为 Android 7.0（API 24）。已有安装更新时沿用原签名，覆盖安装以保留配对和数据；签名配置见下文。
 
+## Release APK 与统一发布
+
+GitHub 的 **Xon release** 工作流会将 Android APK 与服务端安装包上传到同一个 Release 草稿，版本使用 `v0.0.1-alpha.1` 等统一标签，操作步骤和签名 Secrets 见[统一发布指南](../server/README.md#统一发布-android-与服务端)。
+
+本地验证 Release APK 时，通过私有环境配置提供 `XON_RELEASE_KEYSTORE`、`XON_RELEASE_STORE_PASSWORD`、`XON_RELEASE_KEY_ALIAS` 和 `XON_RELEASE_KEY_PASSWORD`，准备 Android SDK、JDK 17，并先按上面的锁文件命令安装 Flutter 依赖。从仓库根目录运行：
+
+```sh
+node scripts/build-android-release.mjs --version 0.0.1-alpha.1 --build-number 77
+```
+
+`flutter` 需在 PATH 中；fvm 环境可将 `XON_FLUTTER_BIN` 指向固定 SDK 内的 `bin/flutter`。脚本构建 ARM64 Release APK，核对实际包名、版本名、构建号、架构与签名证书，再输出 APK、SHA-256 校验文件和公开的版本/证书指纹声明。发布构建不使用随机调试签名；本地调试签名与默认 SDK 配置保持原样。构建号须大于已分发安装包，覆盖更新仍需使用兼容的原签名。
+
 ## 开发与验证
 
 中继传输测试使用 Node/OpenSSL 和独立 loopback 夹具。单独运行 `fvm flutter test` 前先在仓库根目录执行 `npm run build`；根目录 `npm run check:mobile` 会自动构建夹具依赖。Android 的 `integration_test/relay_network_test.dart` 使用 `XON_RELAY_IDENTITY` 测试定义和独立假服务，通过临时 `adb reverse` 端口连接；不能传入生产配对。原生集成使用 `--no-uninstall`，测试结束后同签名覆盖普通 main.dart 包。

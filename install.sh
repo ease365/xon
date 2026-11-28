@@ -15,12 +15,12 @@ else fail '缺少 sha256sum 或 shasum。'; fi
 version=${XON_VERSION:-latest}
 download() { curl --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 15 --max-time 600 --retry 2 "$1" -o "$2"; }
 if [ "$version" = latest ]; then
-  location=$(curl --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 15 --max-time 60 -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest") || fail '无法查询最新版本。'
+  location=$(curl --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 15 --max-time 60 -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest") || fail '尚无可下载的正式版本或网络不可达；安装测试版请显式设置 XON_VERSION，例如 XON_VERSION=0.0.1-alpha.1。'
   version=${location##*/}
 else
-  case "$version" in server-v*) ;; v*) version="server-$version" ;; *) version="server-v$version" ;; esac
+  case "$version" in v*) ;; *) version="v$version" ;; esac
 fi
-printf '%s\n' "$version" | grep -Eq '^server-v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$' || fail '版本号无效。'
+printf '%s\n' "$version" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*)?$' || fail '版本号无效。'
 base="https://github.com/$repo/releases/download/$version"
 # Loopback-only fixture transport; real downloads always require HTTPS.
 if [ "${XON_INSTALL_TESTING:-}" = 1 ] && [ -n "${XON_TEST_RELEASE_BASE:-}" ]; then

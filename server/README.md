@@ -15,20 +15,21 @@
 - [环境与检查](#环境与检查)
 - [脚本说明](#脚本说明)
 - [构建与发布服务端安装包](#构建与发布服务端安装包)
+- [统一发布 Android 与服务端](#统一发布-android-与服务端)
 
 ## 源码开发与运行
 
-在开发主机上准备 Git、Node.js >=22.16（含 npm）、OpenSSL，以及至少一种已安装并登录的 Agent CLI。首次获取源码时，使用有仓库读取权限的 Git 凭据：
+在开发主机上准备 Git、Node.js >=22.16（含 npm）、OpenSSL，以及至少一种已安装并登录的 Agent CLI。在终端获取源码并配置：
 
 ```sh
 git clone https://github.com/ease365/xon.git
 cd xon
 ONNXRUNTIME_NODE_INSTALL=skip npm ci
 npm run build
-./bin/xon setup --no-voice
+./bin/xon setup
 ```
 
-`setup` 会检测 CLI，并询问主机 IPv4 地址和端口，默认端口为 `8765`。填写主机网卡上的具体 IPv4 地址；局域网直连时该地址需能被手机访问，通过公网中继时手机无需直连这个地址。先跳过语音即可使用文字对话；已有配置、证书和项目会保留。
+`setup` 会检测 CLI，并询问主机 IPv4 地址和端口，默认端口为 `8765`。填写主机网卡上的具体 IPv4 地址；局域网直连时该地址需能被手机访问，通过公网中继时手机无需直连这个地址。随后在向导中选择是否配置语音，默认跳过；已有配置、证书和项目会保留。
 
 云服务器或异地开发机先按[公网中继](#xon-公网中继)配置中继，再启动服务。同一局域网内直连可直接启动：
 
@@ -150,17 +151,23 @@ node scripts/setup-livekit.mjs LAN_IP --enable-ice-lite
 
 ## 发布包安装
 
-仓库目前为私有，首个服务端 Release 尚未发布。现在可用有仓库读取权限的 GitHub 账号获取代码，按[源码方式](#源码开发与运行)运行服务。
+仓库已公开，首个安装包 Release 和 Raw 安装入口尚未提供，当前访问 Raw 安装地址会返回 404。现在请按[源码方式](#源码开发与运行)安装和运行服务。
 
 第一版目标为 Debian 12 / Ubuntu 22.04 及以上的 Linux x64（glibc）。发布包自带 Node.js 22.22.3、编译后的服务和生产依赖，安装机器无需 Git、npm 或系统 Node；需要 curl、tar/gzip、coreutils 和 openssl。所用 Agent CLI 仍需自行安装并登录。
 
-仓库转为公开且 [GitHub Releases](https://github.com/ease365/xon/releases) 提供正式服务端安装包后，可在开发主机上使用一行命令安装：
+[GitHub Releases](https://github.com/ease365/xon/releases) 发布安装包、流程生成 `install` 分支后，才能使用以下命令；**当前请勿执行**。默认安装最新正式版：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ease365/xon/install/install.sh | sh
 ```
 
-`install` 是发布流程维护的独立分支，里面的安装脚本已填入实际仓库地址，并从最新正式 Release 下载和校验安装包。只有正式发布后才更新该入口，草稿和预发布不会更新；首次发布前该 Raw 地址不可用。也可从 Release 下载 `install.sh` 后执行 `sh install.sh`。
+Alpha/Beta/RC 需明确指定版本；例如首个 Alpha 发布后使用：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ease365/xon/install/install.sh | XON_VERSION=0.0.1-alpha.1 sh
+```
+
+`install` 是发布流程维护的独立分支，脚本已填入实际仓库地址。已有正式版时优先采用最新正式版中的安装器；尚无正式版时可由已发布 Alpha 等测试版生成入口。草稿不更新入口。只有测试版、尚无正式版时，默认安装会提示显式设置 `XON_VERSION`；也可从对应 Release 下载 `install.sh`，执行 `XON_VERSION=0.0.1-alpha.1 sh install.sh`。
 
 安装器校验 SHA-256 和实际运行能力后才切换版本；缺少校验文件、校验失败或运行时不兼容均保留原安装。默认命令为 `~/.local/bin/xon`，版本放在 `~/.local/share/xon/releases/`，`current` 指向已安装版本。安装器会为 bash/zsh/fish 保存命令路径；当前终端尚未包含命令目录时，按输出执行 `export PATH=…`，或直接调用命令的绝对路径。配置、证书、配对和聊天数据保存在原用户目录，安装不初始化或重置它们。管道安装仅执行安装，下面的配置、启动和配对仍在终端中分别执行。
 
@@ -170,13 +177,13 @@ xon start               # 后台启动；重复执行保持现有进程
 xon pair                # 手机扫码配对，再选择 Agent 和项目
 ```
 
-首次设置默认保留所有已找到的 CLI，Agent 和项目由手机管理；非交互初始化可用 `xon setup --host 192.168.1.10 --port 8765 --no-voice`。已有配置再次 setup 会保留地址、证书、项目和现有环境文件。后台所需的终端环境首次保存到私有 `runtime.env`，之后可显式运行 `xon env` 更新；不输出变量值。可选语音会引导填写火山语音配置并准备本地 LiveKit，不启动服务或改动 Agent 登录配置。
+首次设置默认保留所有已找到的 CLI，Agent 和项目由手机管理。直接运行 `xon setup` 会询问是否配置语音，选择后可继续选择火山云或 MiMo；`--no-voice` 仅用于明确跳过语音的场景，非交互初始化示例为 `xon setup --host 192.168.1.10 --port 8765 --no-voice`。已有配置再次 setup 会保留地址、证书、项目和现有环境文件。后台所需的终端环境首次保存到私有 `runtime.env`，之后可显式运行 `xon env` 更新；不输出变量值。可选语音会准备本地 LiveKit，不启动服务或改动 Agent 登录配置。
 
 ```sh
 xon status
 xon doctor
 xon upgrade             # 安装最新版本，保留正在运行的进程
-xon upgrade 0.1.0       # 指定版本
+xon upgrade 0.0.1-alpha.2 # 显式升级到测试版；也接受带 v 的版本号
 xon restart             # 确认任务结束后切到已安装版本
 xon stop
 
@@ -189,7 +196,7 @@ xon autostart disable   # 取消 Xon 自启动，当前进程继续运行
 
 升级程序后，首次显式重启才加载新版并升级数据库；生成配对码不会提前迁移旧数据库。数据库版本比安装包更新时，拒绝安装此旧版本。
 
-下载时可用 `XON_VERSION=0.1.0` 固定版本；`XON_INSTALL_DIR` 和 `XON_BIN_DIR` 调整程序及命令目录，`XON_NO_MODIFY_PATH=1` 禁止修改 shell 路径配置。直接运行源码版 `install.sh` 时需提供 `XON_REPO=ease365/xon`；Release 中的安装器自动包含实际仓库地址。
+下载时可用 `XON_VERSION=0.0.1-alpha.1` 固定版本，对应标签为 `v0.0.1-alpha.1`；`XON_INSTALL_DIR` 和 `XON_BIN_DIR` 调整程序及命令目录，`XON_NO_MODIFY_PATH=1` 禁止修改 shell 路径配置。直接运行源码版 `install.sh` 时需提供 `XON_REPO=ease365/xon`；Release 中的安装器自动包含实际仓库地址。
 
 ## 环境与检查
 
@@ -250,12 +257,38 @@ npm run verify:history-local -- pi /absolute/path/to/pi
 在 Linux x64、已完成 `npm ci` 的源码目录运行：
 
 ```sh
-npm run build:release -- --version 0.1.0 --repository ease365/xon
-node scripts/verify-install-local.mjs artifacts/releases/0.1.0
+npm run build:release -- --version 0.0.1-alpha.1 --repository ease365/xon
+node scripts/verify-install-local.mjs artifacts/releases/0.0.1-alpha.1
 ```
 
 构建器下载并校验固定 Node 官方运行时，用锁文件安装生产依赖，执行原生运行能力检查，输出安装包、SHA-256 文件和填入仓库地址的 `install.sh`。产物只含运行所需文件，不打包 `local/`、配置、数据库、环境文件或手机工程。隔离安装验证使用临时配置/端口、仅支持版本与登录状态的假 CLI 和本机下载镜像，不发模型请求，不修改真实用户服务或自启动。
 
-[server-release.yml](../.github/workflows/server-release.yml) 支持手动填写版本构建 Actions 产物；推送 `server-v0.1.0` 这样的标签时，构建、回归和实际安装验证通过后创建 **Release 草稿**。检查草稿后手动发布。私有期间，发布后的资产仍只对有仓库读取权限的账号可见，安装器的匿名下载需要等仓库公开。自动构建使用 GitHub 传入的仓库地址。
+## 统一发布 Android 与服务端
 
-[server-installer.yml](../.github/workflows/server-installer.yml) 在正式 Release 发布后，将最新正式版本的 `install.sh` 资产同步到 `install` 分支，提供 Raw 一行安装入口；也可手动运行该工作流重试同步。脚本只维护自己的安装入口分支，保留提交历史并拒绝强制覆盖，不修改 `main`。仓库地址由构建时的 `GITHUB_REPOSITORY` 填入；入口同步前会检查所需资产是否齐备及安装器仓库归属。相关 API 回归使用假 GitHub 响应，实际管道安装验证使用 loopback 下载、临时目录和假 CLI。
+[release.yml](../.github/workflows/release.yml) 使用同一个 `v*` 标签和提交构建 Android APK 与 Linux x64 服务端，二者全部验证通过后生成或补齐 **Release 草稿**。源码的开发版本保持不变，发布时向两端注入统一的版本号。
+
+首次使用前，在 GitHub 仓库的 **Settings → Secrets and variables → Actions** 配置以下 Secrets；签名材料的选择和上传需要用户明确授权：
+
+| Secret | 内容 |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | 发布签名文件的 Base64 内容 |
+| `ANDROID_STORE_PASSWORD` | 签名文件密码 |
+| `ANDROID_KEY_ALIAS` | 签名密钥别名 |
+| `ANDROID_KEY_PASSWORD` | 该密钥密码 |
+
+签名需固定；已有手机覆盖更新要保持签名兼容。工作流仅在构建时临时还原文件，完成后删除，不把签名文件加入产物。Android 版本名取 Release 版本，内部构建号为 `pubspec.yaml` 中的基数加当前工作流运行编号，因此公开版本从 `v0.0.1-alpha.1` 起步也不会把现有构建号重置为 1。今后调整开发构建号时保持递增；删除、重建发布工作流前也需保留这个递增关系。
+
+在 GitHub 上发布：
+
+1. 先将需要发布的改动合入并推送至 GitHub `main`。
+2. 进入 **Actions → Xon release → Run workflow**，分支选择 `main`，填写如 `v0.0.1-alpha.1` 的版本号。
+3. 流程先检查签名配置与版本，再将本次 `main` 提交固定为标签；已有同名标签必须指向同一提交。两端构建使用这个提交，已公开的版本不能重建覆盖。
+4. 等待服务端构建、假 CLI 隔离安装验证，以及 Flutter 检查、Release APK 构建和签名核对全部通过。
+5. 在 Releases 检查生成的草稿和六个附件：服务端包、服务端校验文件、`install.sh`、APK、APK 校验文件和 Android 版本/签名证书声明。Alpha/Beta/RC 会自动标记为 Pre-release。
+6. 检查后点击 Publish release，再确认 **Publish Raw installer** 工作流成功。首个测试版安装时使用上面的 `XON_VERSION` 命令。
+
+也支持直接推送已合入 `main` 的 `v*` 标签来构建；流程不会移动同名标签。重试可恢复已有草稿，保留用户填写的标题和说明，匹配校验值的附件会跳过；已公开的版本拒绝修改。
+
+自动化 API 回归使用假 GitHub 响应，不创建真实标签或发布；实际安装验证只使用临时配置、端口和假 CLI，不修改运行中的服务。安装器下载的是已发布资产，仅推送源码或生成草稿不会启用安装下载。
+
+[server-installer.yml](../.github/workflows/server-installer.yml) 在 Release 发布后维护 `install` 分支，也可手动运行重试。入口同步前检查已发布版本、两端资产是否齐备和安装器仓库归属，保留提交历史并拒绝强制覆盖，不修改 `main`。仓库地址由构建时的 `GITHUB_REPOSITORY` 填入。

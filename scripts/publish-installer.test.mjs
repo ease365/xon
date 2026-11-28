@@ -2,12 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { publishInstaller } from './publish-installer.mjs';
+import { releaseAssets } from './xon/release-version.mjs';
 
 function fixture(repository = 'example/xon') {
   const state = {
     release: {
-      tag_name: 'server-v1.0.0', draft: false, prerelease: false,
-      assets: ['install.sh', 'xon-server-linux-x64.tar.gz', 'xon-server-linux-x64.tar.gz.sha256']
+      tag_name: 'v1.0.0', draft: false, prerelease: false,
+      assets: releaseAssets
         .map((name, index) => ({ id: index + 1, name, state: 'uploaded' })),
     },
     installer: '#!/bin/sh\nrepo=${XON_REPO:-' + repository + '}\n',
@@ -22,8 +23,8 @@ function fixture(repository = 'example/xon') {
       const input = body ? JSON.parse(body) : null;
       state.calls.push({ path, method, input });
       const json = value => new Response(JSON.stringify(value));
-      if (path === '/releases/latest') return json(state.release);
-      if (path === '/releases/assets/1') {
+      if (path === '/releases?per_page=100&page=1') return json(state.releases ?? [state.release]);
+      if (path === `/releases/assets/${state.release.assets.find(asset => asset.name === 'install.sh').id}`) {
         assert.equal(headers.accept, 'application/octet-stream');
         return new Response(state.installer);
       }
@@ -51,7 +52,7 @@ function fixture(repository = 'example/xon') {
 test('publishes a repository-specific installer on an independent branch without modifying main', async () => {
   for (const repository of ['example/xon', 'another-owner/fork']) {
     const { state, options } = fixture(repository);
-    assert.deepEqual(await publishInstaller(options), { changed: true, tag: 'server-v1.0.0' });
+    assert.deepEqual(await publishInstaller(options), { changed: true, tag: 'v1.0.0' });
     const tree = state.calls.find(call => call.path === '/git/trees').input;
     assert.equal(tree.tree[0].content, state.installer);
     const commit = state.calls.find(call => call.path === '/git/commits').input;
@@ -66,7 +67,7 @@ test('publishes a repository-specific installer on an independent branch without
 test('repeated publication is idempotent and a changed installer preserves branch history without force', async () => {
   const { state, options } = fixture();
   state.previous = 'old-commit';
-  state.message = 'Publish Xon raw installer: server-v0.9.0';
+  state.message = 'Publish Xon raw installer: v0.9.0';
   const sha = createHash('sha1').update(`blob ${Buffer.byteLength(state.installer)}\0`).update(state.installer).digest('hex');
   state.entries = [{ path: 'install.sh', mode: '100644', type: 'blob', sha }];
   assert.equal((await publishInstaller(options)).changed, false);
@@ -77,10 +78,10 @@ test('repeated publication is idempotent and a changed installer preserves branc
   assert.deepEqual(state.calls.at(-1).input, { sha: 'new-commit', force: false });
 });
 
-test('drafts, prereleases, incomplete assets and unrendered or wrong-repository installers never write refs', async () => {
+test('drafts, incomplete assets and unrendered or wrong-repository installers never write refs', async () => {
   const cases = [
     state => { state.release.draft = true; },
-    state => { state.release.prerelease = true; },
+    state => { state.release.tag_name = 'v1.0.0-alpha.1'; },
     state => { state.release.tag_name = 'mobile-v1.0.0'; },
     state => { state.release.assets.pop(); },
     state => { state.release.assets[0].state = 'new'; },
@@ -101,7 +102,7 @@ test('refuses to overwrite an unrelated install branch or a concurrent update', 
   state.message = 'Human-maintained branch';
   await assert.rejects(publishInstaller(options), /拒绝覆盖/);
   assert.ok(state.calls.every(call => call.method === 'GET'));
-  state.message = 'Publish Xon raw installer: server-v0.9.0';
+  state.message = 'Publish Xon raw installer: v0.9.0';
   state.entries = [{ path: 'project.txt', mode: '100644', type: 'blob', sha: 'other-file' }];
   await assert.rejects(publishInstaller(options), /拒绝覆盖/);
   state.entries = [{ path: 'install.sh', mode: '100644', type: 'blob', sha: 'older-installer' }];
@@ -113,4 +114,15 @@ test('refuses to overwrite an unrelated install branch or a concurrent update', 
     return true;
   });
   assert.equal(state.calls.at(-1).input.force, false);
+});
+
+test('bootstraps the Raw entry from Alpha releases and prefers stable versions when available', async () => {
+  const { state, options } = fixture();
+  state.release.tag_name = 'v0.0.1-alpha.1';
+  state.release.prerelease = true;
+  assert.deepEqual(await publishInstaller(options), { changed: true, tag: 'v0.0.1-alpha.1' });
+  state.releases = [state.release, { ...state.release, tag_name: 'v1.9.0', prerelease: false },
+    { ...state.release, tag_name: 'v1.10.0', prerelease: false },
+    { ...state.release, tag_name: 'v2.0.0-alpha.1', prerelease: true }];
+  assert.equal((await publishInstaller(options)).tag, 'v1.10.0');
 });

@@ -1,35 +1,30 @@
-// Publish only the latest stable release's generated installer to the Raw branch.
+// Prefer stable releases; bootstrap the Raw entry from an Alpha when no stable release exists.
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
+import { githubReleaseApi } from './github-release-api.mjs';
+import { releaseVersion, compareVersions, releaseAssets } from './xon/release-version.mjs';
 
 export async function publishInstaller({ repository, token, request = fetch }) {
-  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(repository ?? '') || !token) {
-    throw new Error('需要有效的 GITHUB_REPOSITORY 和 GH_TOKEN。');
+  const api = githubReleaseApi({ repository, token, request });
+  const candidates = [];
+  for (let page = 1; ; page++) {
+    const releases = await api(`/releases?per_page=100&page=${page}`);
+    for (const release of releases) {
+      if (release.draft) continue;
+      let version;
+      try { version = releaseVersion(release.tag_name); } catch { continue; }
+      if (release.tag_name !== version.tag || release.prerelease !== version.prerelease) continue;
+      candidates.push(release);
+    }
+    if (releases.length < 100) break;
+    if (page >= 100) throw new Error('Release 数量超出扫描范围，未更新安装入口。');
   }
-  const prefix = `https://api.github.com/repos/${repository}`;
-  async function api(path, { method = 'GET', body, raw = false } = {}) {
-    const response = await request(`${prefix}${path}`, {
-      method,
-      headers: {
-        accept: raw ? 'application/octet-stream' : 'application/vnd.github+json',
-        authorization: `Bearer ${token}`,
-        'content-type': 'application/json',
-        'x-github-api-version': '2026-03-10',
-      },
-      ...(body ? { body: JSON.stringify(body) } : {}),
-      signal: AbortSignal.timeout(30000),
-    });
-    if (!response.ok) throw new Error(`GitHub 请求失败（${response.status}）：${method} ${path}`);
-    return raw ? response.text() : response.json();
-  }
-  const release = await api('/releases/latest');
-  if (release.draft || release.prerelease || !/^server-v\d+\.\d+\.\d+$/.test(release.tag_name ?? '')) {
-    throw new Error('Raw 安装入口仅接受正式的 server-vX.Y.Z Release。');
-  }
-  const names = ['install.sh', 'xon-server-linux-x64.tar.gz', 'xon-server-linux-x64.tar.gz.sha256'];
-  for (const name of names) {
+  const stable = candidates.filter(release => !release.prerelease);
+  const release = (stable.length ? stable : candidates).sort((a, b) => compareVersions(b.tag_name, a.tag_name))[0];
+  if (!release) throw new Error('没有可用的已发布 Xon Release。');
+  for (const name of releaseAssets) {
     if (release.assets?.filter(asset => asset.name === name && asset.state === 'uploaded').length !== 1) {
-      throw new Error(`正式 Release 缺少完整资产：${name}`);
+      throw new Error(`Release 缺少完整资产：${name}`);
     }
   }
   const asset = release.assets.find(asset => asset.name === 'install.sh');
@@ -47,7 +42,7 @@ export async function publishInstaller({ repository, token, request = fetch }) {
   if (previous) {
     const commit = await api(`/git/commits/${previous}`);
     const tree = await api(`/git/trees/${commit.tree.sha}`);
-    if (!commit.message.startsWith('Publish Xon raw installer: server-v') || tree.truncated || tree.tree.length !== 1 ||
+    if (!commit.message.startsWith('Publish Xon raw installer: v') || tree.truncated || tree.tree.length !== 1 ||
         tree.tree[0].path !== 'install.sh' || tree.tree[0].type !== 'blob' || tree.tree[0].mode !== '100644') {
       throw new Error('install 分支不是 Xon 自动维护的安装入口，拒绝覆盖。');
     }

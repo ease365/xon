@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { releaseVersion } from './xon/release-version.mjs';
 
 const source = fileURLToPath(new URL('../', import.meta.url));
 function run(binary, args, options = {}) {
@@ -17,8 +18,9 @@ for (let i = 2; i < process.argv.length; i += 2) {
   if (!['--version', '--repository', '--output'].includes(process.argv[i]) || !process.argv[i + 1]) throw new Error('Usage: node scripts/build-release.mjs --version 0.1.0 --repository owner/repo [--output directory]');
   values[process.argv[i]] = process.argv[i + 1];
 }
-const version = values['--version'], repository = values['--repository'];
-if (!/^\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$/.test(version ?? '') || !/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(repository ?? '')) throw new Error('需要有效版本号和 GitHub owner/repo。');
+const { version } = releaseVersion(values['--version']);
+const repository = values['--repository'];
+if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(repository ?? '')) throw new Error('需要有效的 GitHub owner/repo。');
 if (process.platform !== 'linux' || process.arch !== 'x64') throw new Error('请在 Linux x64 构建发布包。');
 const nodeVersion = '22.22.3';
 const output = resolve(values['--output'] ?? join(source, 'artifacts/releases', version));

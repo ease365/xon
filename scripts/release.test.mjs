@@ -1,0 +1,132 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { releaseVersion, compareVersions, androidBuildNumber, releaseAssets } from './xon/release-version.mjs';
+import { signingEnvironment, verifyAndroidMetadata } from './build-android-release.mjs';
+import { prepareRelease, createReleaseDraft, validateReleaseAssets } from './release.mjs';
+
+const sha = '1'.repeat(40);
+function apiFixture() {
+  const state = { calls: [], tag: null, release: null, uploadNames: [], refs: [] };
+  const options = {
+    repository: 'example/xon', token: 'fixture-token',
+    async request(url, { method, body }) {
+      const path = new URL(url).pathname.replace('/repos/example/xon', '');
+      const input = body && !Buffer.isBuffer(body) ? JSON.parse(body) : body;
+      state.calls.push({ method, path, input });
+      const json = value => new Response(JSON.stringify(value));
+      if (method === 'GET' && path === '/releases') return json(state.release ? [{ tag_name: plan.tag, ...state.release }] : []);
+      if (method === 'GET' && path.startsWith('/git/ref/tags/')) return state.tag ? json(state.tag) : new Response('', { status: 404 });
+      if (method === 'POST' && path === '/git/refs') { state.refs.push(input); return json({}); }
+      if (method === 'POST' && path === '/releases') {
+        state.release = { id: 5, html_url: 'https://github.com/example/xon/releases/tag/v0.0.1-alpha.1', assets: [], ...input };
+        return json(state.release);
+      }
+      if (path === '/releases/5') {
+        if (method === 'PATCH') Object.assign(state.release, input);
+        return json(state.release);
+      }
+      if (path === '/releases/5/assets') {
+        assert.equal(new URL(url).hostname, 'uploads.github.com');
+        assert.ok(Buffer.isBuffer(body));
+        const name = new URL(url).searchParams.get('name'); state.uploadNames.push(name);
+        state.release.assets.push({ id: state.uploadNames.length, name, state: 'uploaded', digest: `sha256:${createHash('sha256').update(body).digest('hex')}` });
+        return json({});
+      }
+      throw new Error(`Unexpected request: ${method} ${path}`);
+    },
+  };
+  return { state, options };
+}
+
+const plan = { tag: 'v0.0.1-alpha.1', version: '0.0.1-alpha.1', sha, buildNumber: 77 };
+async function artifacts(t) {
+  const root = await mkdtemp(join(tmpdir(), 'xon unified release '));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, 'xon'));
+  await writeFile(join(root, 'xon/release.json'), JSON.stringify({ version: plan.version, sourceCommit: sha, repository: 'example/xon', platform: 'linux-x64' }));
+  assert.equal(spawnSync('tar', ['-czf', join(root, releaseAssets[0]), '-C', root, 'xon']).status, 0);
+  await writeFile(join(root, 'xon-android-arm64.apk'), 'fixture apk');
+  for (const name of ['xon-server-linux-x64.tar.gz', 'xon-android-arm64.apk']) {
+    const digest = createHash('sha256').update(await readFile(join(root, name))).digest('hex');
+    await writeFile(join(root, `${name}.sha256`), `${digest}  ${name}\n`);
+  }
+  await writeFile(join(root, 'install.sh'), '#!/bin/sh\nrepo=${XON_REPO:-example/xon}\n');
+  await writeFile(join(root, 'xon-android-arm64.json'), JSON.stringify({ version: plan.version, sourceCommit: sha, buildNumber: 77, applicationId: 'dev.xon.xon', certificateSha256: 'A'.repeat(64) }));
+  return root;
+}
+
+test('unified versions follow SemVer prerelease ordering and Android build codes never reset with the public version', () => {
+  assert.equal(releaseVersion('v0.0.1-alpha.1').version, '0.0.1-alpha.1');
+  for (const invalid of ['server-v0.1.0', 'v01.0.0', '0.0.1-alpha.01', 'v1.2', '1.0.0+meta', '1.0.0-']) assert.throws(() => releaseVersion(invalid));
+  const order = ['v0.0.1-alpha.1', 'v0.0.1-alpha.2', 'v0.0.1-alpha.10', 'v0.0.1-beta.1', 'v0.0.1-rc.1', 'v0.0.1', 'v0.1.0', 'v1.0.0'];
+  assert.deepEqual([...order].reverse().sort(compareVersions), order);
+  assert.equal(androidBuildNumber('version: 0.4.23+76\n', 1), 77);
+  assert.equal(androidBuildNumber('version: 0.4.23+76\n', 2), 78);
+  assert.throws(() => androidBuildNumber('version: 0.4.23+76', 0));
+});
+
+test('manual release locks main to a SHA, creates a v tag, and recognizes the Alpha label', async () => {
+  const { state, options } = apiFixture();
+  const result = await prepareRelease({ ...options, event: 'workflow_dispatch', ref: 'refs/heads/main', sha,
+    version: plan.tag, signingReady: true, pubspec: 'version: 0.4.23+76\n', runNumber: 1 });
+  assert.deepEqual(result, { ...plan, prerelease: true });
+  assert.deepEqual(state.refs, [{ ref: 'refs/tags/v0.0.1-alpha.1', sha }]);
+});
+
+test('missing signing, other branches, published versions and moved tags cannot create or overwrite tags', async () => {
+  const cases = [
+    { changes: { signingReady: false } },
+    { changes: { ref: 'refs/heads/feature' } },
+    { changes: {}, release: { draft: false } },
+    { changes: {}, tag: { object: { type: 'commit', sha: '2'.repeat(40) } } },
+  ];
+  for (const item of cases) {
+    const { state, options } = apiFixture(); state.release = item.release; state.tag = item.tag;
+    await assert.rejects(prepareRelease({ ...options, event: 'workflow_dispatch', ref: 'refs/heads/main', sha,
+      version: plan.tag, signingReady: true, pubspec: 'version: 0.4.23+76', runNumber: 1, ...item.changes }));
+    assert.equal(state.refs.length, 0);
+  }
+});
+
+test('draft contains both packages, is marked prerelease and repeated uploads do not replace matching assets', async t => {
+  const directory = await artifacts(t);
+  const { state, options } = apiFixture();
+  await createReleaseDraft({ ...options, ...plan, directory });
+  assert.equal(state.release.draft, true); assert.equal(state.release.prerelease, true);
+  assert.match(state.release.body, /XON_VERSION=0\.0\.1-alpha\.1 sh/);
+  assert.deepEqual(state.uploadNames, releaseAssets);
+  await createReleaseDraft({ ...options, ...plan, directory });
+  assert.equal(state.uploadNames.length, releaseAssets.length);
+  state.release.draft = false;
+  await assert.rejects(createReleaseDraft({ ...options, ...plan, directory }), /已公开发布/);
+});
+
+test('mismatched package hashes and source commits cannot reach GitHub release creation', async t => {
+  const directory = await artifacts(t);
+  const { state, options } = apiFixture();
+  const metadata = join(directory, 'xon-android-arm64.json');
+  const original = await readFile(metadata, 'utf8');
+  await writeFile(metadata, original.replace(sha, '2'.repeat(40)));
+  await assert.rejects(createReleaseDraft({ ...options, ...plan, directory }), /构建提交不一致/);
+  assert.equal(state.calls.length, 0);
+  await writeFile(metadata, original);
+  await writeFile(join(directory, 'xon-android-arm64.apk'), 'modified');
+  await assert.rejects(validateReleaseAssets(directory, plan, options.repository), /校验失败/);
+});
+
+test('APK metadata verification checks the actual identity, version, ABI and signing certificate', () => {
+  const metadata = { version: plan.version, buildNumber: 77, certificateSha256: 'A'.repeat(64) };
+  const badging = `package: name='dev.xon.xon' versionCode='77' versionName='${plan.version}'\nnative-code: 'arm64-v8a'\n`;
+  const certificates = `Signer #1 certificate SHA-256 digest: ${'a'.repeat(64)}\n`;
+  verifyAndroidMetadata(badging, certificates, metadata);
+  assert.throws(() => verifyAndroidMetadata(badging.replace("'77'", "'1'"), certificates, metadata));
+  assert.throws(() => verifyAndroidMetadata(badging, certificates.replace(/a/g, 'b'), metadata));
+  assert.throws(() => verifyAndroidMetadata(badging.replace('arm64-v8a', 'x86_64'), certificates, metadata));
+  assert.throws(() => verifyAndroidMetadata(badging + 'application-debuggable\n', certificates, metadata));
+  assert.throws(() => signingEnvironment({}), /缺少 Android 签名配置/);
+});

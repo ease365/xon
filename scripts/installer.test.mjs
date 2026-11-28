@@ -21,7 +21,7 @@ async function fixture(t) {
   await mkdir(join(candidate, 'bin'));
   await mkdir(join(candidate, 'server/dist/src/storage'), { recursive: true });
   await cp(join(source, 'server/src/storage/schema-version.mjs'), join(candidate, 'server/dist/src/storage/schema-version.mjs'));
-  for (const path of ['scripts/install-release.mjs', 'scripts/xon/environment.mjs', 'scripts/xon/service-state.mjs', 'scripts/xon/service-instance.mjs', 'scripts/xon/shell-path.mjs', 'bin/xon']) await cp(join(source,path), join(candidate,path));
+  for (const path of ['scripts/install-release.mjs', 'scripts/xon/environment.mjs', 'scripts/xon/service-state.mjs', 'scripts/xon/service-instance.mjs', 'scripts/xon/shell-path.mjs', 'scripts/xon/release-version.mjs', 'bin/xon']) await cp(join(source,path), join(candidate,path));
   await writeFile(join(candidate,'runtime/bin/node'), `#!/bin/sh\nexec '${process.execPath.replaceAll("'", "'\\''")}' "$@"\n`, {mode:0o700});
   await writeFile(join(candidate,'scripts/xon.mjs'), `import{readFileSync}from'node:fs';const m=JSON.parse(readFileSync(new URL('../release.json',import.meta.url)));if(process.argv[2]==='_check-release')process.exit(m.fail?1:0);console.log('Xon '+m.version);`);
   let archive, checksum, missing=false;
@@ -73,6 +73,30 @@ test('generated installer works through curl | sh without XON_REPO and leaves se
   assert.equal(launch.status, 0, launch.stderr);
   assert.match(launch.stdout, /1\.0\.0/);
   await assert.rejects(access(f.env.XON_CONFIG), { code: 'ENOENT' });
+});
+
+test('explicit Alpha installation and upgrade use unified v tags and preserve the installed launcher', { skip: process.platform !== 'linux' }, async t => {
+  const f = await fixture(t);
+  await f.pack('0.0.1-alpha.1');
+  const first = await f.run('v0.0.1-alpha.1', { pipe: true });
+  assert.equal(first.code, 0, first.stderr);
+  assert.equal(JSON.parse(await readFile(join(f.install, 'installation.json'))).tag, 'v0.0.1-alpha.1');
+  await f.pack('0.0.1-alpha.2');
+  const second = await f.run('0.0.1-alpha.2');
+  assert.equal(second.code, 0, second.stderr);
+  assert.equal(JSON.parse(await readFile(join(f.install, 'installation.json'))).tag, 'v0.0.1-alpha.2');
+  assert.equal(spawnSync(join(f.bin, 'xon'), ['--version'], { encoding: 'utf8' }).stdout.trim(), 'Xon 0.0.1-alpha.2');
+});
+
+test('a missing stable release explains how to explicitly select an Alpha without installing anything', { skip: process.platform !== 'linux' }, async t => {
+  const f = await fixture(t);
+  await mkdir(f.bin);
+  await writeFile(join(f.bin, 'curl'), '#!/bin/sh\nexit 22\n', { mode: 0o700 });
+  f.env.PATH = `${f.bin}:${f.env.PATH}`;
+  const result = await f.run('latest');
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /XON_VERSION=0\.0\.1-alpha\.1/);
+  await assert.rejects(access(join(f.install, 'installation.json')), { code: 'ENOENT' });
 });
 
 test('a truncated piped installer cannot begin installation', async () => {
