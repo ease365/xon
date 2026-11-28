@@ -140,8 +140,8 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('header-connection')));
       await tester.pumpAndSettle();
       expect(find.byType(ComputerConnectionSheet), findsOneWidget);
-      expect(find.widgetWithText(XonSheetHeader, '电脑连接'), findsOneWidget);
-      expect(find.byTooltip('关闭电脑连接'), findsOneWidget);
+      expect(find.widgetWithText(XonSheetHeader, '主机连接'), findsOneWidget);
+      expect(find.byTooltip('关闭主机连接'), findsOneWidget);
       expect(find.text('重命名对话'), findsNothing);
       expect(find.text('自动播报新回复和问题'), findsNothing);
       c.online = false;

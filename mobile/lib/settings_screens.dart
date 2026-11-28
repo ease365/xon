@@ -37,7 +37,7 @@ class ComputerConnectionSheet extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const XonSheetHeader(title: '电脑连接', closeTooltip: '关闭电脑连接'),
+                const XonSheetHeader(title: '主机连接', closeTooltip: '关闭主机连接'),
                 const SizedBox(height: 14),
                 Container(
                   padding: const EdgeInsets.all(16),
@@ -130,7 +130,7 @@ class ComputerConnectionSheet extends StatelessWidget {
                 if (saved.isNotEmpty) ...[
                   const SizedBox(height: 16),
                   const Text(
-                    '已保存的电脑',
+                    '已保存的主机',
                     style: TextStyle(color: muted, fontSize: 13),
                   ),
                   const SizedBox(height: 6),
@@ -211,7 +211,7 @@ class ComputerConnectionSheet extends StatelessWidget {
                 const Divider(height: 24),
                 _action(
                   context,
-                  '添加电脑',
+                  '添加开发主机',
                   Icons.add_to_queue_rounded,
                   ConnectionAction.pair,
                   enabled: !c.changingComputer,
@@ -232,7 +232,7 @@ class ComputerConnectionSheet extends StatelessWidget {
         itemBuilder: (_) => const [
           PopupMenuItem(
             value: 'remove',
-            child: Text('移除此电脑', style: TextStyle(color: dangerText)),
+            child: Text('移除此主机', style: TextStyle(color: dangerText)),
           ),
         ],
       );
@@ -245,14 +245,14 @@ class ComputerConnectionSheet extends StatelessWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('移除这台电脑？'),
+        title: const Text('移除这台主机？'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(label),
             const SizedBox(height: 8),
-            const Text('清除本机的配对和缓存。电脑上的任务会继续。'),
+            const Text('清除手机上的配对和缓存。开发主机上的任务会继续。'),
           ],
         ),
         actions: [
@@ -287,7 +287,7 @@ class ComputerConnectionSheet extends StatelessWidget {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            failure is ApiFailure ? failure.toString() : '无法保存本机电脑连接，请重试。',
+            failure is ApiFailure ? failure.toString() : '无法保存手机上的主机连接，请重试。',
           ),
         ),
       );

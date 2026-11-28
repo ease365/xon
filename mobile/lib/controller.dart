@@ -3,7 +3,6 @@ import 'features/assistant/assistant_standby.dart';
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
@@ -12,6 +11,7 @@ import 'data.dart';
 import 'speech.dart';
 import 'core/storage/conversation_cache.dart';
 import 'features/connection/connection_controller.dart';
+import 'features/connection/connection_messages.dart';
 import 'features/chat/conversation_sync.dart';
 import 'features/chat/composer_controller.dart';
 import 'features/projects/project_conversation_catalog.dart';
@@ -299,10 +299,12 @@ class ChatController extends ChangeNotifier {
   int get _retry => connection.retryCount;
   static const _maxRetries = ConnectionController.maxRetries;
   bool _mobileNetworkFailure = false;
+  bool _reachabilityFailure = false;
   int _networkNoticeGeneration = 0;
   void _clearNetworkNotice() {
     _networkNoticeGeneration++;
     _mobileNetworkFailure = false;
+    _reachabilityFailure = false;
   }
 
   Future<void> _checkFailureNetwork(int id, Object? failure) async {
@@ -316,15 +318,7 @@ class ChatController extends ChangeNotifier {
         !identical(target, identity)) {
       return;
     }
-    final networkFailure =
-        failure is SocketException ||
-        failure is TimeoutException ||
-        (failure is EventConnectionFailure &&
-            const [
-              'events_closed',
-              'events_socket_error',
-            ].contains(failure.kind) &&
-            const [null, 1002, 1006].contains(failure.closeCode));
+    final networkFailure = isReachabilityFailure(failure);
     if (networkFailure &&
         target?.localNetwork == true &&
         network?['transport'] == 'cellular') {
@@ -364,14 +358,18 @@ class ChatController extends ChangeNotifier {
   }
 
   String? get connectionNotice {
-    if (_mobileNetworkFailure && (connectionFailed || _recovering)) {
-      return '${connectionFailed ? '连接失败：自动重试 3 次仍无法连接电脑。' : error ?? '与电脑的连接已中断。'}'
-          '\n失败时检测到手机默认使用移动网络，可能因此无法访问局域网电脑。可临时关闭移动数据，'
-          '确认已连接电脑所在的 Wi-Fi 后点击“重试”。';
-    }
-    return connectionFailed
-        ? '连接失败：自动重试 3 次仍无法连接电脑。请检查网络和电脑端服务后点击“重试”。'
+    final base = connectionFailed
+        ? '连接失败：自动重试 3 次仍无法连接开发主机。'
         : error ?? cacheNotice;
+    if (_mobileNetworkFailure && (connectionFailed || _recovering)) {
+      return '${base ?? '与开发主机的连接已中断。'}'
+          '\n失败时检测到手机默认使用移动网络，可能因此无法访问内网地址。可临时关闭移动数据，'
+          '确认已连接开发主机所在的 Wi-Fi 后点击“重试”。\n${connectionNetworkHint(identity)}';
+    }
+    if (_reachabilityFailure && (connectionFailed || _recovering)) {
+      return '$base\n${connectionNetworkHint(identity)}';
+    }
+    return connectionFailed ? '$base 请检查网络和主机上的 Xon 服务后点击“重试”。' : base;
   }
 
   String get connectionStatus => connecting
@@ -496,11 +494,11 @@ class ChatController extends ChangeNotifier {
   bool titleSuggestions = false;
   String? computerAccountName, computerSystemName;
   String get computerName =>
-      identity == null ? '尚未配对电脑' : computerAccountName ?? '电脑';
+      identity == null ? '尚未配对主机' : computerAccountName ?? '开发主机';
   String get computerLabel {
     if (identity == null) return computerName;
     final parts = [?computerAccountName, ?computerSystemName];
-    return parts.isEmpty ? '电脑' : parts.join(' · ');
+    return parts.isEmpty ? '开发主机' : parts.join(' · ');
   }
 
   String? get renamingConversationId => catalog.renamingConversationId;
@@ -913,7 +911,7 @@ class ChatController extends ChangeNotifier {
     if (payload['type'] != 'xon-pair' ||
         payload['protocolVersion'] != 1 ||
         payload['secret'] is! String) {
-      throw const FormatException('请使用电脑生成的 Xon 配对信息');
+      throw const FormatException('请使用开发主机生成的 Xon 配对信息');
     }
     var target = ServerIdentity.fromJson(payload);
     if (transport != null) target = target.withTransport(transport);
@@ -1328,6 +1326,7 @@ class ChatController extends ChangeNotifier {
       return;
     }
     if (connectionFailed) return;
+    _reachabilityFailure = isReachabilityFailure(failure);
     _connectionLog('connect_failed', failure: failure);
     final runId = voiceConversation.speechTrace?['runId'] ?? activeRun?['id'];
     if (dialogueActive &&
@@ -1375,8 +1374,8 @@ class ChatController extends ChangeNotifier {
       return;
     }
     error = failure is TimeoutException
-        ? '电脑响应超时，将自动重试（${_retry + 1}/$_maxRetries）。'
-        : '与电脑的连接已中断，将自动重试（${_retry + 1}/$_maxRetries）。';
+        ? '开发主机响应超时，将自动重试（${_retry + 1}/$_maxRetries）。'
+        : '与开发主机的连接已中断，将自动重试（${_retry + 1}/$_maxRetries）。';
     _notify();
   }
 

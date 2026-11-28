@@ -200,7 +200,7 @@ class _ChatSidebarState extends State<ChatSidebar> {
                   children: [
                     Expanded(
                       child: Text(
-                        c.identity == null ? '连接电脑' : c.computerLabel,
+                        c.identity == null ? '连接开发主机' : c.computerLabel,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontSize: 13),
@@ -236,7 +236,7 @@ class _ChatSidebarState extends State<ChatSidebar> {
                     Flexible(
                       flex: 3,
                       child: Text(
-                        c.identity?.url.host ?? '通过局域网连接你的电脑',
+                        c.identity?.url.host ?? '连接云服务器或开发机上的 Agent',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontSize: 11, color: muted),

@@ -29,6 +29,7 @@ import 'features/chat/presentation/chat_palette.dart';
 import 'features/chat/presentation/chat_region.dart';
 import 'features/voice/presentation/voice_page.dart';
 import 'features/chat/presentation/pairing_screens.dart';
+import 'features/chat/presentation/pairing_connection_dialog.dart';
 export 'features/chat/presentation/pairing_screens.dart';
 export 'features/chat/presentation/interaction_card.dart';
 export 'features/chat/presentation/chat_sidebar.dart' show conversationRecency;
@@ -150,16 +151,17 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final action = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (context) => StatefulBuilder(
         builder: (context, update) => SafeArea(
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.all(24),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  c.identity == null ? '连接电脑' : '添加电脑',
+                  c.identity == null ? '连接开发主机' : '添加开发主机',
                   style: const TextStyle(
                     fontSize: 22,
                     fontWeight: FontWeight.w600,
@@ -186,8 +188,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 const SizedBox(height: 12),
                 Text(
                   transport == 'lan'
-                      ? '在电脑上生成配对信息，连接同一局域网。'
-                      : '电脑启用中继后，生成中继配对二维码。无需账号或开通邀请码。',
+                      ? '开发主机可以是云服务器或开发机。使用内网地址时，手机需接入同一内网。'
+                      : '在开发主机启用 Xon 中继后生成配对二维码，可跨网络连接。无需账号或开通邀请码。',
                   style: const TextStyle(color: muted),
                 ),
                 const SizedBox(height: 20),
@@ -221,23 +223,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       );
     }
     if (!mounted || payload == null) return;
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.showSnackBar(const SnackBar(content: Text('正在与电脑建立连接…')));
-    try {
-      await c.pair(payload, transport: transport);
-    } catch (error) {
-      if (mounted) {
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(
-              error is ApiFailure || error is FormatException
-                  ? error.toString()
-                  : '配对失败，请核对信息、证书和所选连接方式。',
-            ),
-          ),
-        );
-      }
-    }
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => PairingConnectionDialog(
+        controller: c,
+        payload: payload!,
+        transport: transport,
+      ),
+    );
   }
 
   Future<void> permissions() async {

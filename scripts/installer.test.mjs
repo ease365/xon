@@ -24,7 +24,7 @@ async function fixture(t) {
   for (const path of ['scripts/install-release.mjs', 'scripts/xon/environment.mjs', 'scripts/xon/service-state.mjs', 'scripts/xon/service-instance.mjs', 'scripts/xon/shell-path.mjs', 'scripts/xon/release-version.mjs', 'bin/xon']) await cp(join(source,path), join(candidate,path));
   await writeFile(join(candidate,'runtime/bin/node'), `#!/bin/sh\nexec '${process.execPath.replaceAll("'", "'\\''")}' "$@"\n`, {mode:0o700});
   await writeFile(join(candidate,'scripts/xon.mjs'), `import{readFileSync}from'node:fs';const m=JSON.parse(readFileSync(new URL('../release.json',import.meta.url)));if(process.argv[2]==='_check-release')process.exit(m.fail?1:0);console.log('Xon '+m.version);`);
-  let archive, checksum, missing=false;
+  let archive, checksum, missing=false, downloadFailed=false;
   async function pack(version, extra={}) {
     await writeFile(join(candidate,'release.json'),JSON.stringify({format:1,repository:'example/xon',version,platform:'linux-x64',nodeVersion:process.versions.node,databaseSchema:10,...extra}));
     const file=join(root,'bundle.tar.gz');
@@ -35,7 +35,7 @@ async function fixture(t) {
   const server=createServer((req,res)=>{
     if(req.url === '/install.sh') res.end(installer);
     else if(req.url.endsWith('.sha256')) { if(missing){res.writeHead(404).end();return;}res.end(`${checksum}  xon-server-linux-x64.tar.gz\n`); }
-    else if(req.url.endsWith('.tar.gz')) res.end(archive);
+    else if(req.url.endsWith('.tar.gz')) { if(downloadFailed){res.writeHead(403).end();return;}res.end(archive); }
     else res.writeHead(404).end();
   });
   server.listen(0,'127.0.0.1');await once(server,'listening');
@@ -50,7 +50,7 @@ async function fixture(t) {
     let stdout='',stderr='';child.stdout.on('data',p=>stdout+=p);child.stderr.on('data',p=>stderr+=p);
     const [code]=await once(child,'close');return {code,stdout,stderr};
   }
-  return {root,candidate,install,bin,env,run,pack,corrupt:()=>{checksum='0'.repeat(64)},missing:()=>{missing=true}};
+  return {root,candidate,install,bin,env,run,pack,corrupt:()=>{checksum='0'.repeat(64)},missing:()=>{missing=true},failDownload:()=>{downloadFailed=true}};
 }
 test('installer switches complete versioned bundles, repeats safely and leaves configuration/data untouched', {skip:process.platform!=='linux'},async t=>{
   const f=await fixture(t);
@@ -69,10 +69,27 @@ test('generated installer works through curl | sh without XON_REPO and leaves se
   const f = await fixture(t);
   const result = await f.run('1.0.0', { pipe: true });
   assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stderr, /% Total[\s\S]*Average Speed[\s\S]*Current/);
+  assert.match(result.stdout, /下载统计：已接收 [1-9][0-9]* 字节，平均速度 [0-9.]+ 字节\/秒，耗时 [0-9.]+ 秒。/);
+  assert.match(result.stdout, /安装包下载完成。[\s\S]*正在下载 SHA-256 校验文件[\s\S]*正在校验安装包[\s\S]*SHA-256 校验通过，正在解压安装包[\s\S]*正在检查运行环境并安装 Xon/);
   const launch = spawnSync(join(f.bin, 'xon'), ['--version'], { encoding: 'utf8' });
   assert.equal(launch.status, 0, launch.stderr);
   assert.match(launch.stdout, /1\.0\.0/);
   await assert.rejects(access(f.env.XON_CONFIG), { code: 'ENOENT' });
+});
+
+test('failed downloads report the transfer error without claiming completion or changing an existing installation', { skip: process.platform !== 'linux' }, async t => {
+  const f = await fixture(t);
+  assert.equal((await f.run()).code, 0);
+  const current = await readlink(join(f.install, 'current'));
+  const marker = await readFile(join(f.install, 'installation.json'));
+  f.failDownload();
+  const result = await f.run('1.1.0', { pipe: true });
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /curl: \(22\)[\s\S]*安装包下载失败/);
+  assert.doesNotMatch(result.stdout, /安装包下载完成|正在校验|正在解压|正在检查运行环境/);
+  assert.equal(await readlink(join(f.install, 'current')), current);
+  assert.deepEqual(await readFile(join(f.install, 'installation.json')), marker);
 });
 
 test('explicit Alpha installation and upgrade use unified v tags and preserve the installed launcher', { skip: process.platform !== 'linux' }, async t => {

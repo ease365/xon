@@ -25,7 +25,7 @@ class _PairDialogState extends State<PairDialog> {
         controller: text,
         maxLines: 7,
         decoration: const InputDecoration(
-          hintText: '粘贴电脑生成的配对 JSON',
+          hintText: '粘贴开发主机生成的配对 JSON',
           border: OutlineInputBorder(),
         ),
       ),
@@ -54,7 +54,7 @@ class _ScanScreenState extends State<ScanScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: Colors.black,
-    appBar: AppBar(title: const Text('扫描电脑上的二维码')),
+    appBar: AppBar(title: const Text('扫描配对二维码')),
     body: Stack(
       children: [
         MobileScanner(
@@ -72,7 +72,7 @@ class _ScanScreenState extends State<ScanScreen> {
             child: Padding(
               padding: EdgeInsets.all(28),
               child: Text(
-                '仅扫描你电脑上生成的配对二维码',
+                '仅扫描你管理的开发主机生成的配对二维码',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: Colors.white),
               ),

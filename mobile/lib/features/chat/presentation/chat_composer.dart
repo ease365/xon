@@ -281,7 +281,7 @@ class _ChatComposerState extends State<ChatComposer> {
       return;
     }
     final reason = c.identity == null
-        ? '请先连接电脑。'
+        ? '请先连接开发主机。'
         : !c.online
         ? '请先恢复与电脑的连接。'
         : c.identity?.usingRelay == true

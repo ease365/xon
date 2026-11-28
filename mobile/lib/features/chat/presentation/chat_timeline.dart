@@ -159,7 +159,7 @@ class _ChatTimelineState extends State<ChatTimeline> {
               ),
               const SizedBox(height: 10),
               Text(
-                c.identity == null ? '连接你的电脑，让想法开始执行。' : '发一条消息，继续你的项目。',
+                c.identity == null ? '连接云服务器或开发机，让想法持续执行。' : '发一条消息，继续你的项目。',
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: muted, fontSize: 14),
               ),
@@ -168,7 +168,7 @@ class _ChatTimelineState extends State<ChatTimeline> {
                 FilledButton.icon(
                   onPressed: pair,
                   icon: const Icon(Icons.link, size: 19),
-                  label: const Text('连接电脑'),
+                  label: const Text('连接开发主机'),
                   style: FilledButton.styleFrom(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 24,

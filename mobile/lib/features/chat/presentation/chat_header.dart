@@ -206,7 +206,7 @@ class _ChatHeaderState extends State<ChatHeader> {
                 child: _contextAction(
                   key: const ValueKey('header-connection'),
                   label: c.online
-                      ? '电脑已连接，点击查看连接设置'
+                      ? '开发主机已连接，点击查看连接设置'
                       : '${c.identity == null ? connection : c.connectionStatus}，点击查看连接设置',
                   onTap: connectionSettings,
                   emphasis: c.connectionFailed,

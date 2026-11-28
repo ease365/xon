@@ -50,7 +50,7 @@ class ServerIdentity {
   ServerIdentity withTransport(String value, {RelayIdentity? relay}) {
     if (!const ['lan', 'relay'].contains(value) ||
         (value == 'relay' && (relay ?? this.relay) == null)) {
-      throw const FormatException('此电脑尚未添加中继连接');
+      throw const FormatException('此开发主机尚未添加中继连接');
     }
     return ServerIdentity(
       url,

@@ -34,7 +34,7 @@ void main() {
         tester.testTextInput.log.clear();
         // The sheet can be dismissed by Back, the scrim or a downward drag;
         // all remove the same modal route and restore its previous focus.
-        Navigator.of(tester.element(find.text('电脑连接'))).pop();
+        Navigator.of(tester.element(find.text('主机连接'))).pop();
         await tester.pumpAndSettle();
         expect(
           tester.widget<EditableText>(editable).focusNode.hasFocus,
@@ -162,8 +162,8 @@ void main() {
     }
     await tester.tap(find.byKey(const ValueKey('header-connection')));
     await tester.pumpAndSettle();
-    expect(find.text('电脑连接'), findsOneWidget);
-    Navigator.of(tester.element(find.text('电脑连接'))).pop();
+    expect(find.text('主机连接'), findsOneWidget);
+    Navigator.of(tester.element(find.text('主机连接'))).pop();
     await tester.pumpAndSettle();
     c.conversationId = null;
     c.refresh();
@@ -189,7 +189,7 @@ void main() {
         of: find.byKey(const ValueKey('agent-choice:codex')),
         matching: find.byType(InkWell),
       );
-      expect(find.text('连接电脑后即可选择 Agent。'), findsOneWidget);
+      expect(find.text('连接开发主机后即可选择 Agent。'), findsOneWidget);
       expect(tester.widget<InkWell>(choice).onTap, isNull);
       expect(find.byTooltip('新对话'), findsNothing);
       expect(find.byKey(const ValueKey('message-composer')), findsNothing);

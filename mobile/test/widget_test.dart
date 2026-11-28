@@ -223,12 +223,12 @@ void main() {
       addTearDown(controller.dispose);
       await tester.pumpWidget(XonApp(controller: controller));
       expect(find.text('今天想做点什么？'), findsOneWidget);
-      expect(find.text('连接电脑'), findsOneWidget);
+      expect(find.text('连接开发主机'), findsOneWidget);
       expect(
         tester
             .getCenter(
               find.ancestor(
-                of: find.text('连接电脑'),
+                of: find.text('连接开发主机'),
                 matching: find.byWidgetPredicate(
                   (widget) => widget is FilledButton,
                 ),

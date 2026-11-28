@@ -265,15 +265,15 @@ void main() {
     addTearDown(other.dispose);
     await other.restore();
     expect(other.computerAccountName, isNull);
-    expect(other.computerName, '电脑');
+    expect(other.computerName, '开发主机');
     api.unavailable = false;
     api.account = null;
     api.system = null;
     await c.reconnect();
     expect(c.computerAccountName, isNull);
-    expect(c.computerName, '电脑');
+    expect(c.computerName, '开发主机');
     expect(c.computerSystemName, isNull);
-    expect(c.computerLabel, '电脑');
+    expect(c.computerLabel, '开发主机');
   });
 
   testWidgets(

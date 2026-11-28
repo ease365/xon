@@ -144,7 +144,7 @@ class _AgentPickerState extends State<AgentPicker> {
                     switching
                         ? '正在加载该 Agent 的项目和对话。'
                         : !c.online
-                        ? '连接电脑后即可选择 Agent。'
+                        ? '连接开发主机后即可选择 Agent。'
                         : agents.isEmpty
                         ? '电脑暂未提供可选择的 Agent。'
                         : '沿用电脑上的登录和配置。'

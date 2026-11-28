@@ -1,6 +1,6 @@
-# Xon 电脑端服务
+# Xon Server
 
-电脑端服务在当前用户下调用 Claude Code、Codex、OpenCode 或 Pi，管理项目、任务、配对和语音。模型登录与认证保留在电脑上。
+Xon Server 运行在云服务器或开发机上，在当前用户下调用 Claude Code、Codex、OpenCode 或 Pi，管理项目、任务、配对和语音。模型登录与认证保留在开发主机上。
 
 [返回项目首页](../README.md) · [首次使用](../README.md#快速开始) · [公网中继部署](../relay/README.md) · [手机构建](../mobile/README.md)
 
@@ -151,28 +151,30 @@ node scripts/setup-livekit.mjs LAN_IP --enable-ice-lite
 
 ## 发布包安装
 
-仓库已公开，首个安装包 Release 和 Raw 安装入口尚未提供，当前访问 Raw 安装地址会返回 404。现在请按[源码方式](#源码开发与运行)安装和运行服务。
+从 [GitHub Releases](https://github.com/ease365/xon/releases) 获取已发布版本；一行安装入口已提供。安装发布包无需下载源码；需要参与开发时，按[源码方式](#源码开发与运行)运行。
 
 第一版目标为 Debian 12 / Ubuntu 22.04 及以上的 Linux x64（glibc）。发布包自带 Node.js 22.22.3、编译后的服务和生产依赖，安装机器无需 Git、npm 或系统 Node；需要 curl、tar/gzip、coreutils 和 openssl。所用 Agent CLI 仍需自行安装并登录。
 
-[GitHub Releases](https://github.com/ease365/xon/releases) 发布安装包、流程生成 `install` 分支后，才能使用以下命令；**当前请勿执行**。默认安装最新正式版：
+Alpha/Beta/RC 测试版需明确指定版本，以下以已发布的 `0.0.1-alpha.2` 为例；安装其他测试版时替换 `XON_VERSION`：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ease365/xon/install/install.sh | XON_VERSION=0.0.1-alpha.2 sh
+```
+
+不指定版本时仅选择最新正式版，不自动选择测试版；仓库已有正式版时可使用：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ease365/xon/install/install.sh | sh
 ```
 
-Alpha/Beta/RC 需明确指定版本；例如首个 Alpha 发布后使用：
+`install` 是发布流程维护的独立分支，脚本已填入实际仓库地址。已有正式版时优先采用最新正式版中的安装器；尚无正式版时可由已发布 Alpha 等测试版生成入口。草稿不更新入口。仓库只有测试版时，必须显式设置 `XON_VERSION`；也可从对应 Release 下载 `install.sh`，执行 `XON_VERSION=0.0.1-alpha.2 sh install.sh`。
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/ease365/xon/install/install.sh | XON_VERSION=0.0.1-alpha.1 sh
-```
-
-`install` 是发布流程维护的独立分支，脚本已填入实际仓库地址。已有正式版时优先采用最新正式版中的安装器；尚无正式版时可由已发布 Alpha 等测试版生成入口。草稿不更新入口。只有测试版、尚无正式版时，默认安装会提示显式设置 `XON_VERSION`；也可从对应 Release 下载 `install.sh`，执行 `XON_VERSION=0.0.1-alpha.1 sh install.sh`。
+下载时显示 curl 进度表：完成百分比、已下载大小、平均/当前速度和预计剩余时间；传输结束后显示字节数、平均速度和耗时。下载完成、SHA-256 校验、解压和安装分别提示；连接或重试期间可能暂时没有数据，失败会输出错误并退出。
 
 安装器校验 SHA-256 和实际运行能力后才切换版本；缺少校验文件、校验失败或运行时不兼容均保留原安装。默认命令为 `~/.local/bin/xon`，版本放在 `~/.local/share/xon/releases/`，`current` 指向已安装版本。安装器会为 bash/zsh/fish 保存命令路径；当前终端尚未包含命令目录时，按输出执行 `export PATH=…`，或直接调用命令的绝对路径。配置、证书、配对和聊天数据保存在原用户目录，安装不初始化或重置它们。管道安装仅执行安装，下面的配置、启动和配对仍在终端中分别执行。
 
 ```sh
-xon setup               # 检测 CLI，配置电脑地址、证书和可选语音
+xon setup               # 检测 CLI，配置主机地址、证书和可选语音
 xon start               # 后台启动；重复执行保持现有进程
 xon pair                # 手机扫码配对，再选择 Agent 和项目
 ```
@@ -196,7 +198,7 @@ xon autostart disable   # 取消 Xon 自启动，当前进程继续运行
 
 升级程序后，首次显式重启才加载新版并升级数据库；生成配对码不会提前迁移旧数据库。数据库版本比安装包更新时，拒绝安装此旧版本。
 
-下载时可用 `XON_VERSION=0.0.1-alpha.1` 固定版本，对应标签为 `v0.0.1-alpha.1`；`XON_INSTALL_DIR` 和 `XON_BIN_DIR` 调整程序及命令目录，`XON_NO_MODIFY_PATH=1` 禁止修改 shell 路径配置。直接运行源码版 `install.sh` 时需提供 `XON_REPO=ease365/xon`；Release 中的安装器自动包含实际仓库地址。
+下载时可用 `XON_VERSION=0.0.1-alpha.2` 固定版本，对应标签为 `v0.0.1-alpha.2`；`XON_INSTALL_DIR` 和 `XON_BIN_DIR` 调整程序及命令目录，`XON_NO_MODIFY_PATH=1` 禁止修改 shell 路径配置。直接运行源码版 `install.sh` 时需提供 `XON_REPO=ease365/xon`；Release 中的安装器自动包含实际仓库地址。
 
 ## 环境与检查
 
