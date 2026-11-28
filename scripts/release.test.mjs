@@ -4,10 +4,31 @@ import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, X509Certificate } from 'node:crypto';
 import { releaseVersion, compareVersions, androidBuildNumber, releaseAssets } from './xon/release-version.mjs';
 import { signingEnvironment, verifyAndroidMetadata } from './build-android-release.mjs';
 import { prepareRelease, createReleaseDraft, validateReleaseAssets } from './release.mjs';
+
+// Public fixture certificate only; no private key is stored in the repository.
+const signingCertificate = `-----BEGIN CERTIFICATE-----
+MIIC8jCCAdqgAwIBAgIJAOIiUhrhNbdtMA0GCSqGSIb3DQEBCwUAMCcxJTAjBgNV
+BAMTHFhvbiBpc29sYXRlZCByZWxlYXNlIGZpeHR1cmUwHhcNMjYxMTI4MTIwNzU3
+WhcNMjYxMTMwMTIwNzU3WjAnMSUwIwYDVQQDExxYb24gaXNvbGF0ZWQgcmVsZWFz
+ZSBmaXh0dXJlMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArcI9bohM
+ZYwb5hKHY9Ea0wSvO+IlBXqnokE4Mw+2WcYEqCv9mWSjqIarcwm2XkGRmq5Vb/dR
+BATFMb7nefIKVQgLfaNScXccbys3vv0KJGejwdtARsjj1dgLKPk601f5PLUnSXcS
+JB2degPGt/yi/9uKqYhnvgzdV7jAwLUGarx9XUBMGgYORGCiNVoZVHOp3lsNneDj
+sFoNZhlATSLkh6xQtLUvUpaV5kFCYNwEAan/Tsy1mDxxPZqh2FqUHL9Hxn6w5XG1
+xfp0QIBC4wpHIr6Kp4pg9PhOpZMtaDaJf1oCb2S5etNuFYjo3+TQ54WgYhV0Na3+
+ofYlCaZlXjxbMwIDAQABoyEwHzAdBgNVHQ4EFgQUOSDo6by5yjabK0SG3XrPnzcj
+EHUwDQYJKoZIhvcNAQELBQADggEBACQFxJaUbXtknhoeeVlgzn/5UgnyNWegcyVm
+h3MIsbH1/3AGNf78fHXDgVsvYfgbzxnYS7UBx2+tGIRNHbc299STkY+83h/KEpmx
+Y3omCRpqwSGdZJ4mIWiMhJWZls6w3FbHoJROPTZYFfp7O7Svx/E7G/p5B6VMWgjA
+1q9LTNrQRVzDRBfh3gfnAE3EdUZY6qzA3OII8VGu7Kmz3Bjtp+1yYHPQC8ikZDVc
+RZW/b37Us/nR4mfdqIIEc0p6+SmgSYRCMj0bi89nNNfT533m1oGYdmDa02Ie6JSq
+6qWbf0vDllFLUZzrC2/xOJNw/0JtCvosVcXyVd8XlJJkl1iA3uE=
+-----END CERTIFICATE-----`;
+const signingFingerprint = new X509Certificate(signingCertificate).fingerprint256.replaceAll(':', '');
 
 const sha = '1'.repeat(40);
 function apiFixture() {
@@ -120,13 +141,26 @@ test('mismatched package hashes and source commits cannot reach GitHub release c
 });
 
 test('APK metadata verification checks the actual identity, version, ABI and signing certificate', () => {
-  const metadata = { version: plan.version, buildNumber: 77, certificateSha256: 'A'.repeat(64) };
+  const metadata = { version: plan.version, buildNumber: 77, certificateSha256: signingFingerprint };
   const badging = `package: name='dev.xon.xon' versionCode='77' versionName='${plan.version}'\nnative-code: 'arm64-v8a'\n`;
-  const certificates = `Signer #1 certificate SHA-256 digest: ${'a'.repeat(64)}\n`;
+  const certificates = `Signer #1 certificate SHA-256 digest: ${signingFingerprint.toLowerCase()}\n${signingCertificate}\n`;
   verifyAndroidMetadata(badging, certificates, metadata);
   assert.throws(() => verifyAndroidMetadata(badging.replace("'77'", "'1'"), certificates, metadata));
-  assert.throws(() => verifyAndroidMetadata(badging, certificates.replace(/a/g, 'b'), metadata));
+  assert.throws(() => verifyAndroidMetadata(badging, certificates, { ...metadata, certificateSha256: '0'.repeat(64) }), /签名与指定密钥不一致/);
   assert.throws(() => verifyAndroidMetadata(badging.replace('arm64-v8a', 'x86_64'), certificates, metadata));
   assert.throws(() => verifyAndroidMetadata(badging + 'application-debuggable\n', certificates, metadata));
   assert.throws(() => signingEnvironment({}), /缺少 Android 签名配置/);
+});
+
+test('APK certificate verification accepts Build Tools 36/37 labels, CRLF and repeated certificates across schemes', () => {
+  const metadata = { version: plan.version, buildNumber: 77, certificateSha256: signingFingerprint };
+  const badging = `package: name='dev.xon.xon' versionCode='77' versionName='${plan.version}'\nnative-code: 'arm64-v8a'\n`;
+  for (const label of ['Signer #1', 'V2 Signer:', 'V3 Signer:']) {
+    const output = `${label} certificate SHA-256 digest: ${signingFingerprint.toLowerCase()}\n${signingCertificate}\n`;
+    verifyAndroidMetadata(badging, output, metadata);
+    verifyAndroidMetadata(badging, output.replaceAll('\n', '\r\n'), metadata);
+  }
+  verifyAndroidMetadata(badging, signingCertificate + '\n' + signingCertificate, metadata);
+  assert.throws(() => verifyAndroidMetadata(badging, `V2 Signer: certificate SHA-256 digest: ${signingFingerprint}\n`, metadata), /未输出 PEM/);
+  assert.throws(() => verifyAndroidMetadata(badging, '-----BEGIN CERTIFICATE-----\ninvalid\n-----END CERTIFICATE-----', metadata), /证书无法解析/);
 });

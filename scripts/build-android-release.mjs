@@ -17,8 +17,17 @@ export function verifyAndroidMetadata(badging, certificates, { version, buildNum
   if (!app || app[1] !== 'dev.xon.xon' || app[2] !== String(buildNumber) || app[3] !== version) {
     throw new Error('APK 包名或版本不符合发布计划。');
   }
-  const signers = [...certificates.matchAll(/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]+)$/gm)];
-  if (signers.length !== 1 || signers[0][1].toUpperCase() !== certificateSha256) throw new Error('APK 签名与指定密钥不一致。');
+  // Human-readable signer labels differ between Build Tools 36 and 37.
+  // Hash the actual public certificates instead of parsing those labels.
+  const blocks = [...certificates.matchAll(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g)];
+  if (!blocks.length) throw new Error('验签工具未输出 PEM 证书，无法核对 APK 签名。');
+  let fingerprints;
+  try {
+    fingerprints = new Set(blocks.map(block => new X509Certificate(block[0]).fingerprint256.replaceAll(':', '')));
+  } catch {
+    throw new Error('验签工具输出的 APK 证书无法解析。');
+  }
+  if (fingerprints.size !== 1 || !fingerprints.has(certificateSha256)) throw new Error('APK 签名与指定密钥不一致。');
   if (!/^native-code: 'arm64-v8a'\s*$/m.test(badging)) throw new Error('APK 未包含预期的 ARM64 架构。');
   if (/^application-debuggable\s*$/m.test(badging)) throw new Error('发布 APK 不应启用调试。');
 }
@@ -56,7 +65,7 @@ export async function buildAndroidRelease({ version: input, buildNumber, output 
   if (!lock.equals(await readFile(join(source, 'mobile/pubspec.lock')))) throw new Error('发布构建改变了 Flutter 锁文件，拒绝发布。');
   const apk = join(source, 'mobile/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk');
   const badging = run(join(tools, 'aapt'), ['dump', 'badging', apk], true);
-  const certificates = run(join(tools, 'apksigner'), ['verify', '--verbose', '--print-certs', apk], true);
+  const certificates = run(join(tools, 'apksigner'), ['verify', '--verbose', '--print-certs-pem', apk], true);
   verifyAndroidMetadata(badging, certificates, { version, buildNumber, certificateSha256 });
   await mkdir(output, { recursive: true });
   const name = 'xon-android-arm64.apk';
