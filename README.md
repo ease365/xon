@@ -4,11 +4,13 @@
 
 # Xon
 
-**用手机连接电脑上的 AI 编程助手。**
+**在手机上，随时连接 AI 编程助手。**
 
 [![Quick Start](https://img.shields.io/badge/Quick_Start-Guide-2f81f7)](#快速开始) [![Android 7.0+](https://img.shields.io/badge/Android-7.0%2B-3DDC84?logo=android&logoColor=white)](#支持范围) [![Flutter 3.47.7](https://img.shields.io/badge/Flutter-3.47.7-02569B?logo=flutter&logoColor=white)](mobile/README.md) [![Node.js >=22.16](https://img.shields.io/badge/Node.js-%E2%89%A522.16-5FA04E?logo=nodedotjs&logoColor=white)](server/README.md) [![Agents 4](https://img.shields.io/badge/Agents-4-8A2BE2)](#支持范围)
 
-在 Android 手机上交代任务、查看执行过程、确认权限和阅读代码改动。Claude Code、Codex、OpenCode 和 Pi 在你的电脑上运行，沿用电脑上的 CLI 登录与模型配置；手机通过局域网或 Xon 公网中继连接。
+本地电脑关机或睡眠，Agent 就难以持续工作。把 Claude Code 等 CLI 放到云服务器或公司里持续运行的电脑上，又缺少统一的手机入口，无法方便地查看进度和继续对话。
+
+Xon 为此而生：在手机上统一使用 Claude Code、Codex、OpenCode 和 Pi，交代任务、查看结果和处理审批。
 
 [界面预览](#界面预览) · [快速开始](#快速开始) · [连接方式](#连接方式) · [支持范围](#支持范围) · [常见问题](#常见问题) · [开发与文档](#开发与文档)
 
