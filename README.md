@@ -39,6 +39,14 @@ Xon 为此而生：在手机上统一使用 Claude Code、Codex、OpenCode 和 P
 
 当前通过源码体验：仓库为私有，GitHub 尚无正式 Release 下载，需要仓库读取权限。分别准备开发主机上的服务端和 Android App：云服务器或异地开发机可通过 Xon 公网中继连接，同一局域网内可直接连接。
 
+仓库开放下载并发布正式服务端安装包后，可在 Linux x64 开发主机上使用一行命令安装，无需自行准备 Node.js 或编译 Xon：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ease365/xon/install/install.sh | sh
+```
+
+该入口由正式发布流程生成；安装后运行 `xon setup`、`xon start` 和 `xon pair`。当前源码体验按下面的步骤操作，更多说明见[发布包安装](server/README.md#发布包安装)。
+
 ### 1. 在开发主机上准备服务端
 
 选择一台能持续运行的 Linux x64（glibc）云服务器或开发机，当前以 Debian 12 / Ubuntu 22.04 及以上为目标。准备 Git、Node.js >=22.16（含 npm）、OpenSSL，以及至少一种**已安装并登录**的 Agent CLI。

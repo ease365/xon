@@ -1,0 +1,31 @@
+name: Publish Raw installer
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: server-raw-installer
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || (startsWith(github.event.release.tag_name, 'server-v') && !github.event.release.prerelease)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.22.3'
+      - name: Publish the latest stable release installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/publish-installer.mjs

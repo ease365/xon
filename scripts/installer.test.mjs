@@ -14,6 +14,7 @@ const source = fileURLToPath(new URL('../', import.meta.url));
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'xon installer '));
   t.after(() => rm(root, { recursive: true, force: true }));
+  const installer = (await readFile(join(source, 'install.sh'), 'utf8')).replaceAll('__XON_REPOSITORY__', 'example/xon');
   const candidate = join(root, 'bundle/xon');
   await mkdir(join(candidate, 'runtime/bin'), { recursive: true });
   await mkdir(join(candidate, 'scripts/xon'), { recursive: true });
@@ -32,7 +33,8 @@ async function fixture(t) {
   }
   await pack('1.0.0');
   const server=createServer((req,res)=>{
-    if(req.url.endsWith('.sha256')) { if(missing){res.writeHead(404).end();return;}res.end(`${checksum}  xon-server-linux-x64.tar.gz\n`); }
+    if(req.url === '/install.sh') res.end(installer);
+    else if(req.url.endsWith('.sha256')) { if(missing){res.writeHead(404).end();return;}res.end(`${checksum}  xon-server-linux-x64.tar.gz\n`); }
     else if(req.url.endsWith('.tar.gz')) res.end(archive);
     else res.writeHead(404).end();
   });
@@ -40,8 +42,11 @@ async function fixture(t) {
   t.after(()=>new Promise(resolve=>server.close(resolve)));
   const install=join(root,"install $literal's dir"), bin=join(root,'commands with space');
   const env={...process.env,XON_NO_MODIFY_PATH:'1',XON_CONFIG:join(root,'config/config.json'),XON_INSTALL_DIR:install,XON_BIN_DIR:bin,XON_REPO:'example/xon',XON_VERSION:'1.0.0',XON_INSTALL_TESTING:'1',XON_TEST_RELEASE_BASE:`http://127.0.0.1:${server.address().port}`};
-  async function run(version='1.0.0') {
-    const child=spawn('sh',[join(source,'install.sh')],{env:{...env,XON_VERSION:version},stdio:['ignore','pipe','pipe']});
+  async function run(version='1.0.0', { pipe = false } = {}) {
+    const executionEnv = { ...env, XON_VERSION: version };
+    if (pipe) delete executionEnv.XON_REPO;
+    const args = pipe ? ['-c', 'curl -fsSL "$1/install.sh" | sh', 'sh', env.XON_TEST_RELEASE_BASE] : [join(source, 'install.sh')];
+    const child=spawn('sh',args,{env:executionEnv,stdio:['ignore','pipe','pipe']});
     let stdout='',stderr='';child.stdout.on('data',p=>stdout+=p);child.stderr.on('data',p=>stderr+=p);
     const [code]=await once(child,'close');return {code,stdout,stderr};
   }
@@ -59,6 +64,28 @@ test('installer switches complete versioned bundles, repeats safely and leaves c
   assert.notEqual(await readlink(join(f.install,'current')),first);await access(first);
   assert.equal(await readFile(f.env.XON_CONFIG,'utf8'),JSON.stringify(config));assert.deepEqual(await readFile(join(config.dataDir,'xon.sqlite')),before);
   const version=spawnSync(join(f.bin,'xon'),['--version'],{encoding:'utf8'});assert.equal(version.status,0);assert.match(version.stdout,/1.1.0/);
+});
+test('generated installer works through curl | sh without XON_REPO and leaves service setup explicit', { skip: process.platform !== 'linux' }, async t => {
+  const f = await fixture(t);
+  const result = await f.run('1.0.0', { pipe: true });
+  assert.equal(result.code, 0, result.stderr);
+  const launch = spawnSync(join(f.bin, 'xon'), ['--version'], { encoding: 'utf8' });
+  assert.equal(launch.status, 0, launch.stderr);
+  assert.match(launch.stdout, /1\.0\.0/);
+  await assert.rejects(access(f.env.XON_CONFIG), { code: 'ENOENT' });
+});
+
+test('a truncated piped installer cannot begin installation', async () => {
+  const installer = await readFile(join(source, 'install.sh'), 'utf8');
+  const partial = installer.slice(0, installer.lastIndexOf('\n}\n'));
+  const child = spawn('sh', [], { stdio: ['pipe', 'ignore', 'pipe'], env: { PATH: process.env.PATH } });
+  let stderr = '';
+  child.stderr.on('data', chunk => stderr += chunk);
+  child.stdin.end(partial);
+  const [code] = await once(child, 'close');
+  assert.notEqual(code, 0);
+  assert.match(stderr, /[Ss]yntax error/);
+  assert.ok(!stderr.includes('Xon 安装失败'));
 });
 test('bad or missing checksum and failed runtime probe preserve a working install', {skip:process.platform!=='linux'},async t=>{
   const f=await fixture(t);assert.equal((await f.run()).code,0);const before=await readlink(join(f.install,'current'));

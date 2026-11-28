@@ -1,5 +1,6 @@
 #!/bin/sh
 # Release builds replace the repository marker. No account is assumed in source.
+main() {
 set -eu
 umask 077
 fail() { printf '%s\n' "Xon 安装失败：$*" >&2; exit 1; }
@@ -43,3 +44,7 @@ candidate="$temp/unpack/xon"
 [ -x "$candidate/runtime/bin/node" ] && [ -f "$candidate/scripts/install-release.mjs" ] || fail '安装包不完整。'
 "$candidate/runtime/bin/node" --version >/dev/null 2>&1 || fail '自带运行时无法运行；需要兼容的 Debian/Ubuntu x64（glibc）系统，原安装未改动。'
 "$candidate/runtime/bin/node" "$candidate/scripts/install-release.mjs" "$candidate" "$repo" "$version" "$expected"
+}
+
+# Wait for the complete script before doing any work when invoked as curl | sh.
+main "$@"

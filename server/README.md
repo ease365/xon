@@ -146,13 +146,15 @@ node scripts/setup-livekit.mjs LAN_IP --enable-ice-lite
 
 第一版目标为 Debian 12 / Ubuntu 22.04 及以上的 Linux x64（glibc）。发布包自带 Node.js 22.22.3、编译后的服务和生产依赖，安装机器无需 Git、npm 或系统 Node；需要 curl、tar/gzip、coreutils 和 openssl。所用 Agent CLI 仍需自行安装并登录。
 
-仓库转为公开且 [GitHub Releases](https://github.com/ease365/xon/releases) 提供正式发布的服务端安装包后，可直接下载并运行安装器。
+仓库转为公开且 [GitHub Releases](https://github.com/ease365/xon/releases) 提供正式服务端安装包后，可在开发主机上使用一行命令安装：
 
 ```sh
-curl -fsSLo install-xon.sh https://github.com/ease365/xon/releases/latest/download/install.sh && sh install-xon.sh
+curl -fsSL https://raw.githubusercontent.com/ease365/xon/install/install.sh | sh
 ```
 
-安装器校验 SHA-256 和实际运行能力后才切换版本；缺少校验文件、校验失败或运行时不兼容均保留原安装。默认命令为 `~/.local/bin/xon`，版本放在 `~/.local/share/xon/releases/`，`current` 指向已安装版本。安装器会为 bash/zsh/fish 保存命令路径；当前终端尚未包含命令目录时，按输出执行 `export PATH=…`，或直接调用命令的绝对路径。配置、证书、配对和聊天数据保存在原用户目录，安装不初始化或重置它们。
+`install` 是发布流程维护的独立分支，里面的安装脚本已填入实际仓库地址，并从最新正式 Release 下载和校验安装包。只有正式发布后才更新该入口，草稿和预发布不会更新；首次发布前该 Raw 地址不可用。也可从 Release 下载 `install.sh` 后执行 `sh install.sh`。
+
+安装器校验 SHA-256 和实际运行能力后才切换版本；缺少校验文件、校验失败或运行时不兼容均保留原安装。默认命令为 `~/.local/bin/xon`，版本放在 `~/.local/share/xon/releases/`，`current` 指向已安装版本。安装器会为 bash/zsh/fish 保存命令路径；当前终端尚未包含命令目录时，按输出执行 `export PATH=…`，或直接调用命令的绝对路径。配置、证书、配对和聊天数据保存在原用户目录，安装不初始化或重置它们。管道安装仅执行安装，下面的配置、启动和配对仍在终端中分别执行。
 
 ```sh
 xon setup               # 检测 CLI，配置电脑地址、证书和可选语音
@@ -247,3 +249,5 @@ node scripts/verify-install-local.mjs artifacts/releases/0.1.0
 构建器下载并校验固定 Node 官方运行时，用锁文件安装生产依赖，执行原生运行能力检查，输出安装包、SHA-256 文件和填入仓库地址的 `install.sh`。产物只含运行所需文件，不打包 `local/`、配置、数据库、环境文件或手机工程。隔离安装验证使用临时配置/端口、仅支持版本与登录状态的假 CLI 和本机下载镜像，不发模型请求，不修改真实用户服务或自启动。
 
 [server-release.yml](../.github/workflows/server-release.yml) 支持手动填写版本构建 Actions 产物；推送 `server-v0.1.0` 这样的标签时，构建、回归和实际安装验证通过后创建 **Release 草稿**。检查草稿后手动发布。私有期间，发布后的资产仍只对有仓库读取权限的账号可见，安装器的匿名下载需要等仓库公开。自动构建使用 GitHub 传入的仓库地址。
+
+[server-installer.yml](../.github/workflows/server-installer.yml) 在正式 Release 发布后，将最新正式版本的 `install.sh` 资产同步到 `install` 分支，提供 Raw 一行安装入口；也可手动运行该工作流重试同步。脚本只维护自己的安装入口分支，保留提交历史并拒绝强制覆盖，不修改 `main`。仓库地址由构建时的 `GITHUB_REPOSITORY` 填入；入口同步前会检查所需资产是否齐备及安装器仓库归属。相关 API 回归使用假 GitHub 响应，实际管道安装验证使用 loopback 下载、临时目录和假 CLI。
