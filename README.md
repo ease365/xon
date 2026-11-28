@@ -37,88 +37,39 @@ Xon 为此而生：在手机上统一使用 Claude Code、Codex、OpenCode 和 P
 
 ## 快速开始
 
-当前通过源码体验：仓库为私有，GitHub 尚无正式 Release 下载，需要仓库读取权限。分别准备开发主机上的服务端和 Android App：云服务器或异地开发机可通过 Xon 公网中继连接，同一局域网内可直接连接。
+**前提：**已有一台能持续运行的云服务器或开发机（[系统要求](#支持范围)），并已安装、登录至少一种受支持的 Agent CLI。
 
-仓库开放下载并发布正式服务端安装包后，可在 Linux x64 开发主机上使用一行命令安装，无需自行准备 Node.js 或编译 Xon：
+**下载状态：**正式 Android APK 和服务端安装包尚未开放下载，以下为正式发布后的安装方式。当前源码体验见[手机构建指南](mobile/README.md#从源码构建-android-apk)和[服务端源码指南](server/README.md#源码开发与运行)。
+
+### 1. 安装手机 App
+
+从[版本下载页](https://github.com/ease365/xon/releases)下载 Android APK 并安装，支持 Android 7.0 及以上。
+
+### 2. 安装 Xon Server
+
+登录开发主机，执行安装命令并完成基础配置：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ease365/xon/install/install.sh | sh
+xon setup --no-voice
 ```
 
-该入口由正式发布流程生成；安装后运行 `xon setup`、`xon start` 和 `xon pair`。当前源码体验按下面的步骤操作，更多说明见[发布包安装](server/README.md#发布包安装)。
-
-### 1. 在开发主机上准备服务端
-
-选择一台能持续运行的 Linux x64（glibc）云服务器或开发机，当前以 Debian 12 / Ubuntu 22.04 及以上为目标。准备 Git、Node.js >=22.16（含 npm）、OpenSSL，以及至少一种**已安装并登录**的 Agent CLI。
-
-登录这台开发主机，在终端执行：
+云服务器或异地开发机按[中继连接指南](server/README.md#xon-公网中继)配置公网中继；同一局域网内可直接连接。配置完成后启动：
 
 ```sh
-git clone https://github.com/ease365/xon.git
-cd xon
-ONNXRUNTIME_NODE_INSTALL=skip npm ci
-npm run build
-./bin/xon setup --no-voice
+xon start
 ```
 
-`setup` 会检测 CLI，并询问主机 IPv4 地址和端口，默认端口为 `8765`。填写主机网卡上的具体 IPv4 地址；局域网直连时，该地址需能被手机访问。通过公网中继时，手机无需直连这个地址。先跳过语音即可使用文字对话；已有配置、证书和项目会保留。
+### 3. 使用
 
-**通过公网连接云服务器或异地开发机：**先按[中继部署说明](relay/README.md)准备一个配置了可信 HTTPS 的中继节点，再在开发主机上执行以下命令，将示例地址替换为实际中继地址。同一局域网内直连可跳过此步。
+在开发主机上生成配对码，在手机选择对应连接方式后扫码：
 
-```sh
-./bin/xon relay enable https://relay.example.com
-./bin/xon relay status
-```
+| 连接方式 | 主机上的命令 | 手机入口 |
+| --- | --- | --- |
+| 公网中继 | `xon pair --transport relay` | 连接电脑 → Xon 中继 |
+| 局域网直连 | `xon pair` | 连接电脑 → 局域网 |
 
-首次配置完成后，启动服务：
-
-```sh
-./bin/xon start
-./bin/xon status
-```
-
-**成功标志：**所用 CLI 显示“已找到”，`status` 显示服务端运行中及其 HTTPS 地址。中继状态可通过 `relay status` 核对。`./bin/xon start` 重复执行不会重启已有服务；已有服务启用中继需按[连接方式](#连接方式)完成重启。
-
-### 2. 准备 Android App
-
-在装有 Android SDK 和 fvm 的构建环境中获取同一份源码，从仓库根目录执行。App 构建环境与运行 Agent 的开发主机可以不同。下面构建普通 ARM64 调试包：
-
-```sh
-cd mobile
-fvm install 3.47.7
-export PUB_HOSTED_URL=https://pub.flutter-io.cn
-export FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn
-fvm flutter pub get --enforce-lockfile
-fvm flutter build apk --debug --target-platform android-arm64 --target lib/main.dart
-```
-
-将生成的 `build/app/outputs/flutter-apk/app-debug.apk` 传到 Android 手机上安装。手机最低要求为 Android 7.0（API 24）。已有安装更新时先沿用原签名，方法见[手机构建说明](mobile/README.md)。
-
-### 3. 配对并开始对话
-
-根据连接方式，在开发主机的仓库根目录生成配对信息。App 中的“连接电脑”和“电脑连接”也用于添加、管理云服务器或公司开发机。
-
-**公网中继：**完成上面的中继配置并启动服务后执行：
-
-```sh
-./bin/xon pair --transport relay
-```
-
-在手机选择“连接电脑 → Xon 中继”，扫描二维码或粘贴配对信息，无需先进行局域网配对。
-
-**局域网直连：**让手机和开发主机处于可互相访问的同一局域网，再执行：
-
-```sh
-./bin/xon pair
-```
-
-在手机选择“连接电脑 → 局域网”，扫描二维码或粘贴配对信息。
-
-两种方式生成的配对信息均为五分钟内有效、一次性使用，请勿分享。
-
-连接后选择 Agent，再创建或登记项目并发起对话。**成功标志：**手机显示“已连接”，能够选择该主机可用的 Agent 和项目。模型服务及其认证由开发主机上的 CLI 提供。
-
-需要更细的配置、CLI 路径或运行管理说明，见[服务端指南](server/README.md)。
+连接后选择 Agent，创建或登记项目，即可开始对话。配对码五分钟内有效、仅可使用一次，请勿分享。
 
 ## 连接方式
 
@@ -142,7 +93,7 @@ flowchart LR
 
 通过公网连接时，手机与开发主机之间仍使用原有 TLS；中继转发其中的密文。Agent 在开发主机上运行，项目与会话也保存在该主机上；中继节点负责路由与密文转发。已有局域网配对可以手动切换到中继，共用设备身份、缓存和草稿，同一主机会记住你选择的连接方式。
 
-首次启用中继的命令见[快速开始](#快速开始)。开发主机无需公网 IP 或端口映射，中继节点需可通过可信 HTTPS/WSS 访问。
+中继配置与启用见[中继连接指南](server/README.md#xon-公网中继)。开发主机无需公网 IP 或端口映射，中继节点需可通过可信 HTTPS/WSS 访问。
 
 中继配置在服务下次启动时生效。已有服务先完成在途任务，再按原管理方式重启；源码版可使用 `./bin/xon restart`。已有局域网配对的手机连上开发主机后，在“电脑连接”面板选择“Xon 中继”。更多配对与切换说明见[服务端中继指南](server/README.md#xon-公网中继)。
 

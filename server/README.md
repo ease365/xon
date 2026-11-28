@@ -4,7 +4,7 @@
 
 [返回项目首页](../README.md) · [首次使用](../README.md#快速开始) · [公网中继部署](../relay/README.md) · [手机构建](../mobile/README.md)
 
-本页命令从**仓库根目录**执行。源码版使用 `./bin/xon`；发布包安装后的命令为 `xon`。已有身份、证书和数据库沿用，不为升级重复初始化。
+源码版命令从**仓库根目录**执行，使用 `./bin/xon`；发布包安装后使用 `xon`，可从任意目录执行。已有身份、证书和数据库沿用，不为升级重复初始化。
 
 - [源码开发与运行](#源码开发与运行)
 - [Xon 公网中继](#xon-公网中继)
@@ -18,22 +18,28 @@
 
 ## 源码开发与运行
 
-在电脑上准备 Node.js 22.16 或更新版本，并登录所用的 Agent CLI。首次获取源码时，用有仓库读取权限的 Git 凭据克隆仓库。首次体验也可按[快速开始](../README.md#快速开始)使用 `./bin/xon setup` 完成交互配置；下面保留手动初始化和配置方法。
+在开发主机上准备 Git、Node.js >=22.16（含 npm）、OpenSSL，以及至少一种已安装并登录的 Agent CLI。首次获取源码时，使用有仓库读取权限的 Git 凭据：
 
 ```sh
 git clone https://github.com/ease365/xon.git
 cd xon
+ONNXRUNTIME_NODE_INSTALL=skip npm ci
+npm run build
+./bin/xon setup --no-voice
 ```
 
-在仓库根目录安装依赖、构建并初始化一次配置。
+`setup` 会检测 CLI，并询问主机 IPv4 地址和端口，默认端口为 `8765`。填写主机网卡上的具体 IPv4 地址；局域网直连时该地址需能被手机访问，通过公网中继时手机无需直连这个地址。先跳过语音即可使用文字对话；已有配置、证书和项目会保留。
+
+云服务器或异地开发机先按[公网中继](#xon-公网中继)配置中继，再启动服务。同一局域网内直连可直接启动：
 
 ```sh
-ONNXRUNTIME_NODE_INSTALL=skip npm ci
-./scripts/build.sh
-node server/dist/src/main.js init
+./bin/xon start
+./bin/xon status
 ```
 
-配置默认位于 `~/.config/xon/config.json`，可用 `XON_CONFIG` 指定其他路径。将 `host` 调整为电脑的局域网地址，并按需要设置 `claudeBinary`、`codexBinary`、`opencodeBinary`、`piBinary` 的绝对路径。Pi 默认使用 `~/.local/bin/pi`，可用 `XON_PI_BIN` 覆盖。默认端口为 8765。已有配置、证书和数据库沿用，不重复初始化。
+所用 CLI 显示“已找到”、`status` 显示服务运行中后，执行 `./bin/xon pair --transport relay` 生成公网配对码，或执行 `./bin/xon pair` 生成局域网配对码，再按[使用步骤](../README.md#3-使用)在手机扫码。已有服务修改中继配置后，需先完成在途任务，再运行 `./bin/xon restart` 生效；`start` 重复执行不会重启现有服务。
+
+配置默认位于 `~/.config/xon/config.json`，可用 `XON_CONFIG` 指定其他路径。按需要设置 `claudeBinary`、`codexBinary`、`opencodeBinary`、`piBinary` 的绝对路径。Pi 默认使用 `~/.local/bin/pi`，可用 `XON_PI_BIN` 覆盖。若需手动初始化，可在依赖安装和构建后执行 `node server/dist/src/main.js init`，再将 `host` 设为主机网卡上的具体地址。已有配置、证书和数据库沿用，不重复初始化。
 
 ### 文件变化
 
@@ -74,15 +80,17 @@ node server/dist/src/main.js pair https://LAN_IP:8765
 
 手机也可通过公网中继连接电脑，无需账号或开通邀请码。公网节点只验证设备并转发端到端 TLS 密文；项目、会话、Agent 和语音认证继续留在电脑。先按 [中继部署说明](../relay/README.md) 部署独立节点并配置可信 HTTPS/WSS，然后在电脑配置：
 
+以下使用发布包命令；源码运行时将 `xon` 替换为 `./bin/xon`。
+
 ```sh
-./bin/xon relay enable https://relay.example.com
-./bin/xon relay status
+xon relay enable https://relay.example.com
+xon relay status
 ```
 
 配置不启动或重启服务。确认没有活动任务后，按原管理方式启用新版服务，再生成中继配对二维码：
 
 ```sh
-./bin/xon pair https://LAN_IP:8765 --transport relay
+xon pair --transport relay
 ```
 
 手机“连接电脑”选择“Xon 中继”，再扫码或粘贴；电脑不需要公网 IP 或端口映射。已有局域网配对可在电脑连接面板手动切换，不重配、不复制聊天缓存；发送结果未知时先对账。同一电脑记住上次连接方式，不自动换通道。
