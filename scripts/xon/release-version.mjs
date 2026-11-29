@@ -45,4 +45,6 @@ export function androidBuildNumber(pubspec, runNumber) {
 export const releaseAssets = [
   'xon-server-linux-x64.tar.gz', 'xon-server-linux-x64.tar.gz.sha256', 'install.sh',
   'xon-android-arm64.apk', 'xon-android-arm64.apk.sha256', 'xon-android-arm64.json',
+  'xon-node-linux-x64.tar.gz', 'xon-node-linux-x64.tar.gz.sha256',
+  'xon-voice-linux-x64.tar.gz', 'xon-voice-linux-x64.tar.gz.sha256',
 ];

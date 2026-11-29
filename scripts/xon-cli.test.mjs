@@ -106,7 +106,8 @@ def wait_for(text):
   if time.monotonic()>deadline:raise AssertionError('Terminal prompt timeout')
   if select.select([master],[],[],.1)[0]:output+=os.read(master,4096)
 try:
- wait_for('配置连续语音');os.write(master,b'y\\r')
+ wait_for('手机如何连接开发主机');os.write(master,b'\\r')
+ wait_for('选择语音能力');os.write(master,b'2\\r')
  wait_for('语音服务商');os.write(master,b'\\r')
  wait_for('API Key');os.write(master,b'private-hidden-fixture\\r')
  wait_for('ASR 资源 ID')
@@ -118,4 +119,19 @@ finally:
   const child=spawn('python3',['-c',program,JSON.stringify([process.execPath,join(source,'scripts/xon.mjs'),'setup'])],{env:f.env,stdio:['ignore','pipe','pipe']});
   let stderr='';child.stderr.on('data',s=>stderr+=s);child.stdout.resume();const[code]=await once(child,'close');assert.equal(code,0,stderr);
   await assert.rejects(readFile(join(dirname(f.env.XON_CONFIG),'speech.env')),{code:'ENOENT'});
+});
+
+test('setup menus complete in a narrow terminal, preserve identity on cancel and support plain terminals', {skip:process.platform!=='linux',timeout:30000}, async t=>{
+  const f=await fixture(t);
+  async function terminal(steps,term='xterm-256color') {
+    const command=[process.execPath,join(source,'scripts/xon.mjs'),'setup','--host','127.0.0.1','--port','18765'];
+    const child=spawn('python3',[join(source,'scripts/test-support/terminal.py'),JSON.stringify({command,columns:32,steps})],{env:{...f.env,TERM:term,NO_COLOR:'1'},stdio:['ignore','pipe','pipe']});
+    let stdout='',stderr='';child.stdout.on('data',s=>stdout+=s);child.stderr.on('data',s=>stderr+=s);const [code]=await once(child,'close');assert.equal(code,0,stderr);return JSON.parse(stdout);
+  }
+  const steps=[['手机如何连接开发主机','\r'],['选择语音能力','\r'],['接下来做什么','\r']];
+  const first=await terminal(steps);assert.equal(first.code,0);assert.match(first.output,/配置完成/);assert.doesNotMatch(first.output,/\x1b\[[0-9;]*m/);
+  const config=await readFile(f.env.XON_CONFIG),certificate=await readFile(JSON.parse(config).tls.cert);
+  const cancelled=await terminal([['手机如何连接开发主机','\x1b']]);assert.equal(cancelled.code,1);assert.match(cancelled.output,/配置已取消/);
+  assert.deepEqual(await readFile(f.env.XON_CONFIG),config);assert.deepEqual(await readFile(JSON.parse(config).tls.cert),certificate);
+  const plain=await terminal(steps,'dumb');assert.equal(plain.code,0);assert.doesNotMatch(plain.output,/\x1b\[/);
 });

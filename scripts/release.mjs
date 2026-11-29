@@ -33,7 +33,7 @@ export async function prepareRelease(options) {
 export async function validateReleaseAssets(directory, plan, repository) {
   const contents = new Map();
   for (const name of releaseAssets) contents.set(name, await readFile(join(directory, name)));
-  for (const name of ['xon-server-linux-x64.tar.gz', 'xon-android-arm64.apk']) {
+  for (const name of ['xon-server-linux-x64.tar.gz', 'xon-android-arm64.apk', 'xon-node-linux-x64.tar.gz', 'xon-voice-linux-x64.tar.gz']) {
     const actual = createHash('sha256').update(contents.get(name)).digest('hex');
     if (contents.get(`${name}.sha256`).toString().trim() !== `${actual}  ${name}`) throw new Error(`安装包校验失败：${name}`);
   }
@@ -47,6 +47,10 @@ export async function validateReleaseAssets(directory, plan, repository) {
   const server = JSON.parse(archive.stdout);
   if (server.version !== plan.version || server.sourceCommit !== plan.sha || server.repository !== repository || server.platform !== 'linux-x64') {
     throw new Error('服务端版本、仓库或构建提交不一致。');
+  }
+  if (server.format !== 2) throw new Error('服务端安装包必须包含按需组件声明。');
+  for (const [key, asset] of [['node', 'xon-node-linux-x64.tar.gz'], ['voice', 'xon-voice-linux-x64.tar.gz']]) {
+    if (server.components?.[key]?.asset !== asset || server.components[key].sha256 !== createHash('sha256').update(contents.get(asset)).digest('hex')) throw new Error('组件与服务端发布声明不一致。');
   }
   const installer = contents.get('install.sh').toString();
   if (installer.includes('__XON_REPOSITORY__') || !installer.split('\n').includes('repo=${XON_REPO:-' + repository + '}')) {
@@ -68,7 +72,7 @@ export async function createReleaseDraft(options) {
       method: 'POST', body: {
         tag_name: version.tag, target_commitish: options.sha, name: `Xon ${version.tag}`, draft: true,
         prerelease: version.prerelease,
-        body: `Android 与 Linux x64 服务端统一发布。\n\n版本：${version.tag}\n提交：${options.sha}\n\n下载 xon-android-arm64.apk 安装手机 App。服务端安装命令（本草稿发布后可用）：\n\n\`\`\`sh\ncurl -fsSL https://raw.githubusercontent.com/${options.repository}/install/install.sh | ${install}\nxon setup\n\`\`\`\n\n检查附件和安装验证结果后再发布。`,
+        body: `Android 与 Linux x64 服务端统一发布。\n\n版本：${version.tag}\n提交：${options.sha}\n\n下载 xon-android-arm64.apk 安装手机 App。服务端安装命令（本草稿发布后可用）：\n\n\`\`\`sh\ncurl -fsSL https://raw.githubusercontent.com/${options.repository}/install/install.sh | ${install}\n\`\`\`\n\n首次交互安装后自动进入配置向导；升级保留配置且不重启服务。安装器按需准备 Node.js，连续语音运行库在 setup 中启用时下载。无交互终端时，安装后运行 xon setup。\n\n检查附件和安装验证结果后再发布。`,
       },
     });
   } else {

@@ -69,7 +69,15 @@ async function artifacts(t) {
   const root = await mkdtemp(join(tmpdir(), 'xon unified release '));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'xon'));
-  await writeFile(join(root, 'xon/release.json'), JSON.stringify({ version: plan.version, sourceCommit: sha, repository: 'example/xon', platform: 'linux-x64' }));
+  const components = {};
+  for (const name of ['node', 'voice']) {
+    const asset = `xon-${name}-linux-x64.tar.gz`;
+    await writeFile(join(root, asset), `${name} fixture`);
+    const digest = createHash('sha256').update(await readFile(join(root, asset))).digest('hex');
+    await writeFile(join(root, `${asset}.sha256`), `${digest}  ${asset}\n`);
+    components[name] = { asset, sha256: digest };
+  }
+  await writeFile(join(root, 'xon/release.json'), JSON.stringify({ format: 2, components, version: plan.version, sourceCommit: sha, repository: 'example/xon', platform: 'linux-x64' }));
   assert.equal(spawnSync('tar', ['-czf', join(root, releaseAssets[0]), '-C', root, 'xon']).status, 0);
   await writeFile(join(root, 'xon-android-arm64.apk'), 'fixture apk');
   for (const name of ['xon-server-linux-x64.tar.gz', 'xon-android-arm64.apk']) {

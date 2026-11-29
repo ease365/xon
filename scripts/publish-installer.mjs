@@ -22,7 +22,10 @@ export async function publishInstaller({ repository, token, request = fetch }) {
   const stable = candidates.filter(release => !release.prerelease);
   const release = (stable.length ? stable : candidates).sort((a, b) => compareVersions(b.tag_name, a.tag_name))[0];
   if (!release) throw new Error('没有可用的已发布 Xon Release。');
-  for (const name of releaseAssets) {
+  // Older complete releases contain six assets. New split releases must carry
+  // all four component assets together; never publish a half-built entry.
+  const split = release.assets?.some(asset => asset.name.startsWith('xon-node-') || asset.name.startsWith('xon-voice-'));
+  for (const name of split ? releaseAssets : releaseAssets.slice(0, 6)) {
     if (release.assets?.filter(asset => asset.name === name && asset.state === 'uploaded').length !== 1) {
       throw new Error(`Release 缺少完整资产：${name}`);
     }

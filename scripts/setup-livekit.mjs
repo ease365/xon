@@ -3,8 +3,9 @@ import { mkdir, readFile, writeFile, chmod, rename, rm } from 'node:fs/promises'
 import { join, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { isIPv4 } from 'node:net';
-import { randomBytes, createHash } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { downloadFile, fileHash } from './xon/download.mjs';
 
 const version = '1.13.11';
 const ip = process.argv[2];
@@ -21,16 +22,24 @@ await mkdir(directory, { recursive: true, mode: 0o700 });
 const binary = join(directory, 'livekit-server');
 try { await readFile(binary); } catch (error) {
   if (error.code !== 'ENOENT') throw error;
-  const checks = await (await fetch(`${base}/checksums.txt`)).text();
-  const response = await fetch(`${base}/${archive}`);
-  if (!response.ok) throw new Error('livekit_download_failed');
-  const bytes = Buffer.from(await response.arrayBuffer());
-  const expected = checks.split('\n').find(line => line.endsWith(` ${archive}`))?.split(/\s+/)[0];
-  if (!expected || createHash('sha256').update(bytes).digest('hex') !== expected) throw new Error('livekit_checksum_failed');
-  const extracted = spawnSync('tar', ['-xz', '-C', directory, 'livekit-server'], { input: bytes, stdio: ['pipe', 'ignore', 'ignore'] });
-  if (extracted.status !== 0) throw new Error('livekit_extract_failed');
-  await chmod(binary, 0o700);
+  const { mkdtemp } = await import('node:fs/promises');
+  const temporary = await mkdtemp(join(directory, '.download-'));
+  try {
+    const checksPath = join(temporary, 'checksums.txt'), archivePath = join(temporary, archive);
+    await downloadFile(`${base}/checksums.txt`, checksPath, { label: null });
+    const checks = await readFile(checksPath, 'utf8');
+    const expected = checks.split('\n').find(line => line.trim().endsWith(` ${archive}`))?.trim().split(/\s+/)[0];
+    if (!/^[a-f0-9]{64}$/.test(expected ?? '')) throw new Error('livekit_checksum_missing');
+    await downloadFile(`${base}/${archive}`, archivePath, { label: `LiveKit ${version}` });
+    if (await fileHash(archivePath) !== expected) throw new Error('livekit_checksum_failed');
+    const extracted = spawnSync('tar', ['-xzf', archivePath, '-C', temporary, 'livekit-server'], { stdio: 'ignore' });
+    if (extracted.status !== 0 || !(await (await import('node:fs/promises')).lstat(join(temporary, 'livekit-server'))).isFile()) throw new Error('livekit_extract_failed');
+    await chmod(join(temporary, 'livekit-server'), 0o700);
+    await rename(join(temporary, 'livekit-server'), binary);
+    console.log(`✓ LiveKit ${version} 下载与校验完成。`);
+  } finally { await rm(temporary, { recursive: true, force: true }); }
 }
+console.log(`✓ LiveKit ${version} 运行文件已就绪。`);
 const envPath = join(configDir, 'livekit.env'), yamlPath = join(configDir, 'livekit.yaml');
 try {
   await readFile(envPath);

@@ -64,6 +64,15 @@ test('publishes a repository-specific installer on an independent branch without
   }
 });
 
+test('legacy complete releases remain publishable while partial split releases are rejected', async () => {
+  const { state, options } = fixture();
+  state.release.assets = state.release.assets.slice(0, 6);
+  assert.equal((await publishInstaller(options)).changed, true);
+  const partial = fixture(); partial.state.release.assets.pop();
+  await assert.rejects(publishInstaller(partial.options));
+  assert.ok(partial.state.calls.every(call => call.method === 'GET'));
+});
+
 test('repeated publication is idempotent and a changed installer preserves branch history without force', async () => {
   const { state, options } = fixture();
   state.previous = 'old-commit';

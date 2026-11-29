@@ -153,7 +153,7 @@ node scripts/setup-livekit.mjs LAN_IP --enable-ice-lite
 
 从 [GitHub Releases](https://github.com/ease365/xon/releases) 获取已发布版本；一行安装入口已提供。安装发布包无需下载源码；需要参与开发时，按[源码方式](#源码开发与运行)运行。
 
-第一版目标为 Debian 12 / Ubuntu 22.04 及以上的 Linux x64（glibc）。发布包自带 Node.js 22.22.3、编译后的服务和生产依赖，安装机器无需 Git、npm 或系统 Node；需要 curl、tar/gzip、coreutils 和 openssl。所用 Agent CLI 仍需自行安装并登录。
+目标为 Debian 12 / Ubuntu 22.04 及以上的 Linux x64（glibc）。核心包包含编译后的服务和生产依赖，安装机器无需 Git 或 npm；需要 curl、tar/gzip、coreutils 和 openssl。新版安装器优先使用支持 `node:sqlite` 的 Node.js >=22.16，其次复用 Xon 已有运行时；缺少时从同一 Release 下载并校验固定 Node.js 22.22.3，不修改全局环境。所用 Agent CLI 仍需自行安装并登录；Claude Agent SDK 只保留历史读取所需的 JavaScript，不附带另一份 Claude 可执行文件。
 
 Alpha/Beta/RC 测试版需明确指定版本，以下以已发布的 `0.0.1-alpha.2` 为例；安装其他测试版时替换 `XON_VERSION`：
 
@@ -169,9 +169,11 @@ curl -fsSL https://raw.githubusercontent.com/ease365/xon/install/install.sh | sh
 
 `install` 是发布流程维护的独立分支，脚本已填入实际仓库地址。已有正式版时优先采用最新正式版中的安装器；尚无正式版时可由已发布 Alpha 等测试版生成入口。草稿不更新入口。仓库只有测试版时，必须显式设置 `XON_VERSION`；也可从对应 Release 下载 `install.sh`，执行 `XON_VERSION=0.0.1-alpha.2 sh install.sh`。
 
-下载时显示 curl 进度表：完成百分比、已下载大小、平均/当前速度和预计剩余时间；传输结束后显示字节数、平均速度和耗时。下载完成、SHA-256 校验、解压和安装分别提示；连接或重试期间可能暂时没有数据，失败会输出错误并退出。
+下载时以单行显示内容、已下载 MB 和百分比，例如 `下载 Xon Server  42.6 MB · 39%`，在终端中原地刷新；下载源未提供总大小时显示 `--%`，成功完成后显示 `100%`。校验文件静默下载，非交互日志仅保留每项下载的最终结果；失败会明确标记并退出。
 
-安装器校验 SHA-256 和实际运行能力后才切换版本；缺少校验文件、校验失败或运行时不兼容均保留原安装。默认命令为 `~/.local/bin/xon`，版本放在 `~/.local/share/xon/releases/`，`current` 指向已安装版本。安装器会为 bash/zsh/fish 保存命令路径；当前终端尚未包含命令目录时，按输出执行 `export PATH=…`，或直接调用命令的绝对路径。配置、证书、配对和聊天数据保存在原用户目录，安装不初始化或重置它们。管道安装仅执行安装，下面的配置、启动和配对仍在终端中分别执行。
+安装器分步显示系统工具、Node.js 的检测/复用/下载和包校验状态，校验 SHA-256 和实际运行能力后才切换版本；缺少校验文件、校验失败或运行时不兼容均保留原安装。默认命令为 `~/.local/bin/xon`，版本放在 `~/.local/share/xon/releases/`，`current` 指向已安装版本。安装器会为 bash/zsh/fish 保存命令路径；当前终端尚未包含命令目录时，按输出执行 `export PATH=…`，或直接调用命令的绝对路径。配置、证书、配对和聊天数据保存在原用户目录，不因安装或升级而重置。
+
+新版发布包首次交互安装后会通过 `/dev/tty` 自动打开配置向导，支持 `curl | sh`；↑↓ 或数字选择，Enter 确认，Esc / Ctrl+C 退出，密钥输入遮挡。向导按 Agent 检测、主机连接、可选语音、完成摘要四步进行；末尾可明确选择启动并显示配对码，默认稍后启动。升级不重复打开向导，也不重启服务。旧版完整发布包、无终端或退出向导后，可手动执行：
 
 ```sh
 xon setup               # 检测 CLI，配置主机地址、证书和可选语音
@@ -179,7 +181,9 @@ xon start               # 后台启动；重复执行保持现有进程
 xon pair                # 手机扫码配对，再选择 Agent 和项目
 ```
 
-首次设置默认保留所有已找到的 CLI，Agent 和项目由手机管理。直接运行 `xon setup` 会询问是否配置语音，选择后可继续选择火山云或 MiMo；`--no-voice` 仅用于明确跳过语音的场景，非交互初始化示例为 `xon setup --host 192.168.1.10 --port 8765 --no-voice`。已有配置再次 setup 会保留地址、证书、项目和现有环境文件。后台所需的终端环境首次保存到私有 `runtime.env`，之后可显式运行 `xon env` 更新；不输出变量值。可选语音会准备本地 LiveKit，不启动服务或改动 Agent 登录配置。
+首次设置保留所有已找到的 CLI，Agent 和项目由手机管理。连接方式可选择局域网 / VPN 直连，或填写已部署的 Xon 中继 HTTPS 地址。语音可选择稍后配置、普通听写与手动播报、连续语音；选择后可继续选择火山云或 MiMo。普通听写/播报无需 ONNX；连续语音才下载同一 Release 中的 Linux x64 CPU ONNX 组件并准备 LiveKit，逐项显示下载、校验或复用状态。组件缓存位于 `~/.local/share/xon/components/`，复用前核验清单及文件哈希；已配置连续语音的升级会在切换版本前准备组件。源码与旧版完整包复用已有 ONNX 依赖。
+
+`--no-voice` 仅用于明确跳过语音的场景，非交互初始化示例为 `xon setup --host 192.168.1.10 --port 8765 --no-voice`。已有配置再次 setup 会保留地址、证书、项目和现有环境文件。后台所需的终端环境首次保存到私有 `runtime.env`，之后可显式运行 `xon env` 更新；不输出变量值。语音配置不启动或重启服务，也不改动 Agent 登录配置。
 
 ```sh
 xon status
@@ -198,7 +202,9 @@ xon autostart disable   # 取消 Xon 自启动，当前进程继续运行
 
 升级程序后，首次显式重启才加载新版并升级数据库；生成配对码不会提前迁移旧数据库。数据库版本比安装包更新时，拒绝安装此旧版本。
 
-下载时可用 `XON_VERSION=0.0.1-alpha.2` 固定版本，对应标签为 `v0.0.1-alpha.2`；`XON_INSTALL_DIR` 和 `XON_BIN_DIR` 调整程序及命令目录，`XON_NO_MODIFY_PATH=1` 禁止修改 shell 路径配置。直接运行源码版 `install.sh` 时需提供 `XON_REPO=ease365/xon`；Release 中的安装器自动包含实际仓库地址。
+从旧版完整包首次升级到新版分包时，请重新执行新版安装器（或从目标 Release 下载 `install.sh` 后运行）；旧版内置的 `xon upgrade` 尚不能识别新的分包格式。新版安装器仍保留原配置和运行中的进程。
+
+下载时可用 `XON_VERSION=0.0.1-alpha.2` 固定版本，对应标签为 `v0.0.1-alpha.2`；`XON_INSTALL_DIR` 和 `XON_BIN_DIR` 调整程序及命令目录，`XON_NO_MODIFY_PATH=1` 禁止修改 shell 路径配置，`XON_NO_SETUP=1` 跳过首次自动向导，`NO_COLOR=1` 关闭颜色。直接运行源码版 `install.sh` 时需提供 `XON_REPO=ease365/xon`；Release 中的安装器自动包含实际仓库地址。新版流程需发布包含这些改动的新版本，已有 Release 附件保持不变。
 
 ## 环境与检查
 
@@ -263,7 +269,7 @@ npm run build:release -- --version 0.0.1-alpha.1 --repository ease365/xon
 node scripts/verify-install-local.mjs artifacts/releases/0.0.1-alpha.1
 ```
 
-构建器下载并校验固定 Node 官方运行时，用锁文件安装生产依赖，执行原生运行能力检查，输出安装包、SHA-256 文件和填入仓库地址的 `install.sh`。产物只含运行所需文件，不打包 `local/`、配置、数据库、环境文件或手机工程。隔离安装验证使用临时配置/端口、仅支持版本与登录状态的假 CLI 和本机下载镜像，不发模型请求，不修改真实用户服务或自启动。
+构建器下载并校验固定 Node 官方运行时，用锁文件安装生产依赖，执行原生运行能力检查，分别输出核心包 `xon-server-linux-x64.tar.gz`、Node 组件 `xon-node-linux-x64.tar.gz`、连续语音组件 `xon-voice-linux-x64.tar.gz` 及各自 SHA-256 文件和填入仓库地址的 `install.sh`。核心发布声明绑定两个组件的校验值。产物只含运行所需文件，不打包 `local/`、配置、数据库、环境文件或手机工程。隔离安装验证使用临时配置/端口、仅支持版本与登录状态的假 CLI 和本机下载镜像，不发模型请求，不修改真实用户服务或自启动。
 
 ## 统一发布 Android 与服务端
 
@@ -286,7 +292,7 @@ node scripts/verify-install-local.mjs artifacts/releases/0.0.1-alpha.1
 2. 进入 **Actions → Xon release → Run workflow**，分支选择 `main`，填写如 `v0.0.1-alpha.1` 的版本号。
 3. 流程先检查签名配置与版本，再将本次 `main` 提交固定为标签；已有同名标签必须指向同一提交。两端构建使用这个提交，已公开的版本不能重建覆盖。
 4. 等待服务端构建、假 CLI 隔离安装验证，以及 Flutter 检查、Release APK 构建和签名核对全部通过。
-5. 在 Releases 检查生成的草稿和六个附件：服务端包、服务端校验文件、`install.sh`、APK、APK 校验文件和 Android 版本/签名证书声明。Alpha/Beta/RC 会自动标记为 Pre-release。
+5. 在 Releases 检查生成的草稿和十个附件：核心包、Node 组件、语音组件及三个校验文件，`install.sh`、APK、APK 校验文件和 Android 版本/签名证书声明。Alpha/Beta/RC 会自动标记为 Pre-release。
 6. 检查后点击 Publish release，再确认 **Publish Raw installer** 工作流成功。首个测试版安装时使用上面的 `XON_VERSION` 命令。
 
 也支持直接推送已合入 `main` 的 `v*` 标签来构建；流程不会移动同名标签。重试可恢复已有草稿，保留用户填写的标题和说明，匹配校验值的附件会跳过；已公开的版本拒绝修改。

@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { releaseVersion } from './xon/release-version.mjs';
+import { nodeVersion } from './xon/runtime.mjs';
+import { pruneClaudeExecutable, splitVoice, pack } from './release-components.mjs';
 
 const source = fileURLToPath(new URL('../', import.meta.url));
 function run(binary, args, options = {}) {
@@ -22,7 +24,6 @@ const { version } = releaseVersion(values['--version']);
 const repository = values['--repository'];
 if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(repository ?? '')) throw new Error('需要有效的 GitHub owner/repo。');
 if (process.platform !== 'linux' || process.arch !== 'x64') throw new Error('请在 Linux x64 构建发布包。');
-const nodeVersion = '22.22.3';
 const output = resolve(values['--output'] ?? join(source, 'artifacts/releases', version));
 const temporary = await mkdtemp(join(tmpdir(), 'xon-release-'));
 try {
@@ -55,6 +56,11 @@ try {
   // Retain bundled runtime license; npm and headers are build-only.
   await rm(join(runtime, 'lib'), { recursive: true }); await rm(join(runtime, 'include'), { recursive: true });
   for (const name of ['npm', 'npx', 'corepack']) await rm(join(runtime, 'bin', name), { force: true });
+  await rm(join(runtime, 'share'), { recursive: true, force: true });
+  await pruneClaudeExecutable(packageRoot);
+  await mkdir(output, { recursive: true });
+  const nodeComponent = await pack({ parent: packageRoot, entry: 'runtime' }, 'xon-node-linux-x64', output);
+  const voiceComponent = await splitVoice(packageRoot, temporary, output);
   const paths = ['server/dist/src', 'scripts/xon', 'scripts/xon.mjs', 'scripts/install-release.mjs', 'scripts/server-process.mjs', 'scripts/setup-livekit.mjs', 'scripts/export-runtime-env.mjs', 'bin/xon'];
   for (const path of paths) {
     await mkdir(dirname(join(packageRoot, path)), { recursive: true }); await cp(join(source, path), join(packageRoot, path), { recursive: true });
@@ -62,10 +68,18 @@ try {
   await chmod(join(packageRoot, 'bin/xon'), 0o755);
   const commit = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: source, encoding: 'utf8' });
   const { schemaVersion } = await import(new URL('../server/dist/src/storage/migrations.js', import.meta.url));
-  await writeFile(join(packageRoot, 'release.json'), JSON.stringify({ format: 1, version, repository, platform: 'linux-x64', nodeVersion, databaseSchema: schemaVersion, sourceCommit: commit.status === 0 ? commit.stdout.trim() : null }, null, 2) + '\n');
+  await writeFile(join(packageRoot, 'release.json'), JSON.stringify({ format: 2, version, repository, platform: 'linux-x64', nodeVersion, components: { node: { ...nodeComponent, version: nodeVersion }, voice: voiceComponent }, databaseSchema: schemaVersion, sourceCommit: commit.status === 0 ? commit.stdout.trim() : null }, null, 2) + '\n');
   const installer = (await readFile(join(source, 'install.sh'), 'utf8')).replaceAll('__XON_REPOSITORY__', repository);
   await writeFile(join(packageRoot, 'install.sh'), installer, { mode: 0o755 });
   run(node, [join(packageRoot, 'scripts/xon.mjs'), '_check-release'], { cwd: packageRoot, env });
+  // Test the exact detached ONNX files, then remove temporary links before packing core.
+  for (const name of ['onnxruntime-node', 'onnxruntime-common']) {
+    const { symlink } = await import('node:fs/promises');
+    await symlink(join(temporary, 'voice/node_modules', name), join(packageRoot, 'node_modules', name));
+  }
+  run(node, [join(packageRoot, 'scripts/xon.mjs'), '_check-release', '--voice'], { cwd: packageRoot, env });
+  for (const name of ['onnxruntime-node', 'onnxruntime-common']) await rm(join(packageRoot, 'node_modules', name));
+  await rm(runtime, { recursive: true });
   await mkdir(output, { recursive: true });
   const asset = 'xon-server-linux-x64.tar.gz', destination = join(output, asset);
   run('tar', ['-czf', destination, '-C', temporary, 'xon']);

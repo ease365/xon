@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { get, request } from 'node:https';
 import { createReadStream } from 'node:fs';
 import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join, resolve, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { X509Certificate, createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
@@ -17,15 +17,17 @@ const archive = join(directory, 'xon-server-linux-x64.tar.gz');
 const manifest = JSON.parse(spawnSync('tar', ['-xOf', archive, 'xon/release.json'], { encoding:'utf8' }).stdout);
 const root = await mkdtemp(join(tmpdir(), 'xon-installed-smoke-'));
 const isolatedPath = join(root, 'tools'); await mkdir(isolatedPath);
-for (const name of ['curl','tar','gzip','mktemp','grep','cut','rm','mkdir','uname','readlink','dirname','openssl','sh','sha256sum']) {
+for (const name of ['curl','tar','gzip','mktemp','grep','cut','rm','mkdir','uname','readlink','dirname','openssl','sh','sha256sum','awk','wc','sleep','cat']) {
   const found = spawnSync('sh', ['-c', 'command -v "$1"', 'sh', name], { encoding:'utf8' }).stdout.trim();
   assert.ok(found, `Missing test prerequisite: ${name}`); await symlink(found, join(isolatedPath, name));
 }
 const fake = join(root, 'fake-claude');
 await writeFile(fake, '#!/usr/bin/env node\nif(process.argv[2]==="--version")console.log("2.1.302");else if(process.argv.slice(2).join(" ")==="auth status")console.log(JSON.stringify({loggedIn:true}));else process.exit(7);\n', { mode:0o700 });
+const downloads = [];
 const mirror = createServer((req,res) => {
   const name = req.url?.slice(1);
-  if (!['xon-server-linux-x64.tar.gz','xon-server-linux-x64.tar.gz.sha256'].includes(name)) { res.writeHead(404).end(); return; }
+  downloads.push(name);
+  if (!['server','node','voice'].flatMap(key=>[`xon-${key}-linux-x64.tar.gz`,`xon-${key}-linux-x64.tar.gz.sha256`]).includes(name)) { res.writeHead(404).end(); return; }
   const stream = createReadStream(join(directory,name)); stream.on('error',()=>res.destroy()); stream.pipe(res);
 });
 mirror.listen(0,'127.0.0.1'); await once(mirror,'listening');
@@ -42,7 +44,9 @@ async function run(binary,args,timeout=120000) {
 const xon=join(env.XON_BIN_DIR,'xon');
 let started=false;
 try {
-  const install=await run('/bin/sh',[join(directory,'install.sh')]); assert.equal(install.code,0,'Actual release install failed');
+  const install=await run('/bin/sh',[join(directory,'install.sh')]); assert.equal(install.code,0,`Actual release install failed: ${install.stderr}`);
+  assert.match(install.stdout,/Node.js 下载、校验完成/);
+  assert.ok(!spawnSync('tar',['-tzf',archive],{encoding:'utf8'}).stdout.split('\n').some(name=>name.includes('/runtime/bin/node')||/claude-agent-sdk-[^/]+\/claude$/.test(name)||name.includes('/onnxruntime-node/')));
   assert.equal((await run(xon,['--version'])).stdout.trim(),`Xon ${manifest.version}`);
   assert.equal(spawnSync('node',['--version'],{env,stdio:'ignore'}).error?.code,'ENOENT');
   const portServer=createServer();portServer.listen(0,'127.0.0.1');await once(portServer,'listening');const port=portServer.address().port;await new Promise(r=>portServer.close(r));
@@ -67,10 +71,44 @@ try {
   const host=await api('GET','/v1/host',null,paired.data.token);assert.equal(host.code,200);assert.ok(host.data.agents.some(a=>a.id==='claude'&&a.available&&a.capabilities.historySync));
   console.log('Actual bundle: setup, pinned HTTPS, pairing and Agent capability passed without system Node or model calls');
   const upgrade=await run(xon,['upgrade',manifest.version]);assert.equal(upgrade.code,0,'Installed upgrade failed');
+  assert.match(upgrade.stdout,/复用已有 Xon 运行时/);
   assert.equal(JSON.parse(await readFile(join(env.XON_RUNTIME_DIR,'server.pid.json'),'utf8')).pid,record.pid);
   assert.equal(createHash('sha256').update(await readFile(config)).digest('hex'),beforeConfig);assert.deepEqual(await readFile(settings.tls.cert),certificate);
   assert.equal((await run(xon,['stop'])).code,0);started=false;assert.equal((await run(xon,['status'])).code,3);
   console.log('Actual bundle: repeated start and upgrade preserve PID/config/TLS; stop completes cleanly; no autostart enabled');
+  assert.ok(!downloads.some(name=>name?.includes('xon-voice-')), 'Basic setup must not fetch continuous voice dependencies');
+  const installed = join(env.XON_INSTALL_DIR,'current'), node = join(installed,'runtime/bin/node');
+  const historyCheck = `
+    import assert from 'node:assert/strict';
+    import {mkdir,writeFile} from 'node:fs/promises';
+    import {join} from 'node:path';
+    import {randomUUID} from 'node:crypto';
+    const cwd=${JSON.stringify(join(root,'history-project'))}, directory=${JSON.stringify(join(root,'native-history'))};
+    process.env.CLAUDE_CONFIG_DIR=directory;
+    const {ClaudeHistory}=await import(${JSON.stringify(join(installed,'server/dist/src/adapters/claude/history.js'))});
+    const id=randomUUID(), user=randomUUID(), folder=join(directory,'projects',cwd.replace(/[^a-zA-Z0-9]/g,'-'));
+    await mkdir(folder,{recursive:true});await mkdir(cwd,{recursive:true});
+    const records=[{type:'user',sessionId:id,uuid:user,parentUuid:null,cwd,isSidechain:false,timestamp:'2026-01-01T00:00:00.000Z',message:{role:'user',content:'Release history seed'}},
+      {type:'assistant',sessionId:id,uuid:randomUUID(),parentUuid:user,cwd,isSidechain:false,timestamp:'2026-01-01T00:00:01.000Z',message:{id:'msg_release_fixture',role:'assistant',content:[{type:'text',text:'Release history answer'}],model:'fixture',stop_reason:'end_turn'}}];
+    await writeFile(join(folder,id+'.jsonl'),records.map(r=>JSON.stringify(r)).join('\\n')+'\\n');
+    const reader=new ClaudeHistory(),signal=new AbortController().signal,listed=[];
+    for await(const session of reader.list(cwd,signal))listed.push(session.id);
+    assert.ok(listed.includes(id));
+    assert.deepEqual((await reader.read(cwd,id,signal)).messages.map(m=>m.text),['Release history seed','Release history answer']);
+  `;
+  const history = await run(node,['--input-type=module','-e',historyCheck]); assert.equal(history.code,0,`Packaged history read failed: ${history.stderr}`);
+  console.log('Actual bundle: Claude SDK lists and reads isolated native history without its bundled executable');
+  const componentCheck = `const {ensureVoiceComponent}=await import(${JSON.stringify(join(installed,'scripts/xon/components.mjs'))});await ensureVoiceComponent(${JSON.stringify(installed)});`;
+  const voice = await run(node,['--input-type=module','-e',componentCheck]);assert.equal(voice.code,0,voice.stderr);
+  assert.equal((await run(xon,['_check-release','--voice'])).code,0,'Detached ONNX/RTC/Silero imports failed');
+  const voiceDownloads=()=>downloads.filter(name=>name==='xon-voice-linux-x64.tar.gz').length;
+  assert.equal(voiceDownloads(),1);
+  assert.equal((await run(node,['--input-type=module','-e',componentCheck])).code,0);assert.equal(voiceDownloads(),1);
+  await writeFile(join(dirname(config),'livekit.env'),'# Isolated configured-voice upgrade fixture\n',{mode:0o600});
+  const voiceUpgrade=await run(xon,['upgrade',manifest.version]);assert.equal(voiceUpgrade.code,0,voiceUpgrade.stderr);assert.equal(voiceDownloads(),1);
+  assert.equal((await run(xon,['_check-release','--voice'])).code,0);
+  assert.equal(createHash('sha256').update(await readFile(config)).digest('hex'),beforeConfig);assert.deepEqual(await readFile(settings.tls.cert),certificate);
+  console.log('Actual bundle: continuous voice downloads once, loads the CPU binding and survives configured upgrades without another download');
 } finally {
   if(started)await run(xon,['stop']);
   await new Promise(resolve=>mirror.close(resolve));await rm(root,{recursive:true,force:true});

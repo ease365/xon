@@ -45,16 +45,15 @@ Xon 为此而生：在手机上统一使用 Claude Code、Codex、OpenCode 和 P
 
 ### 2. 安装 Xon Server
 
-登录 Linux x64 开发主机，安装服务端并运行配置向导。以下以已发布的 Alpha 测试版为例；安装其他测试版时，将 `XON_VERSION` 替换为目标版本：
+登录 Linux x64 开发主机安装服务端。以下为测试版的版本号写法，安装时将 `XON_VERSION` 替换为版本下载页中的目标版本：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ease365/xon/install/install.sh | XON_VERSION=0.0.1-alpha.2 sh
-xon setup
 ```
 
-发布包自带 Node.js，无需下载源码或安装 npm。若安装器提示更新命令路径，先按提示执行，再运行 `xon setup`；向导中可选择是否配置语音。更多选项见[发布包安装](server/README.md#发布包安装)。
+无需下载源码或安装 npm。新版安装器会显示各项依赖的检测、复用和下载状态：优先使用兼容的 Node.js，没有时自动下载。首次终端安装后自动进入配置向导，选择连接方式和可选语音；旧版安装包、无交互终端或中途退出时，按提示运行 `xon setup`。更多选项见[发布包安装](server/README.md#发布包安装)。
 
-手机无法直接访问开发主机时，先按[中继连接指南](server/README.md#xon-公网中继)配置 Xon 公网中继；局域网或 VPN 互通时可直连。配置完成后启动：
+手机无法直接访问开发主机时，按[中继连接指南](server/README.md#xon-公网中继)准备 Xon 公网中继，并在向导中填写地址；局域网或 VPN 互通时可直连。向导末尾可选择启动并配对，或稍后手动启动：
 
 ```sh
 xon start

@@ -3,6 +3,7 @@ import { readFile, access } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { configFile, optionalJson, runtimeEnvironment } from './xon/environment.mjs';
+import { compatibleNode } from './xon/runtime.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 export function execute(binary, args, options = {}) {
@@ -30,10 +31,12 @@ async function main() {
     console.log('xon setup [--host IP --port PORT --no-voice]\nxon start | status | stop | restart\nxon pair [https://LAN_IP:PORT] [--transport lan|relay]\nxon relay enable HTTPS_ORIGIN | disable | status\nxon doctor | env\nxon upgrade [VERSION]\nxon autostart enable | disable | status\n\nstart 重复执行不会重启；安装/升级不启动服务，自启动需显式启用。'); return;
   }
   if (command === '_check-release') {
-    if (Number(process.versions.node.split('.')[0]) < 22) throw new Error('需要 Node.js 22.16+。');
-    if (release && process.versions.node !== release.nodeVersion) throw new Error('运行时版本不匹配。');
+    if (!compatibleNode(process.versions.node)) throw new Error('需要 Node.js 22.16+。');
+    if (release?.format === 1 && process.versions.node !== release.nodeVersion) throw new Error('运行时版本不匹配。');
     await import('node:sqlite');
-    for (const dependency of ['fastify', '@anthropic-ai/claude-agent-sdk', '@livekit/rtc-node', '@livekit/agents-plugin-silero', 'onnxruntime-node']) await import(dependency);
+    const dependencies = ['fastify', '@anthropic-ai/claude-agent-sdk'];
+    if (!release || release.format === 1 || args.includes('--voice')) dependencies.push('@livekit/rtc-node', '@livekit/agents-plugin-silero', 'onnxruntime-node');
+    for (const dependency of dependencies) await import(dependency);
     await import('../server/dist/src/config.js');
     const { schemaVersion } = await import('../server/dist/src/storage/migrations.js');
     if (release && release.databaseSchema !== schemaVersion) throw new Error('数据库版本声明不匹配。');
