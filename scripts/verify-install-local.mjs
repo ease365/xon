@@ -4,9 +4,10 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { get, request } from 'node:https';
 import { createReadStream } from 'node:fs';
-import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, symlink } from 'node:fs/promises';
 import { join, resolve, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { X509Certificate, createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -24,8 +25,9 @@ const assetPath = entry => 'registry.npmjs.org' + new URL(entry.url).pathname;
 const voiceAssets = upstream ? [...new Set(manifest.dependencies.voice.map(assetPath))].filter(path => !manifest.dependencies.base.some(entry => assetPath(entry) === path)) :
   manifest.format === 3 ? manifest.voiceComponents.map(key => manifest.components[key].asset) : ['xon-voice-linux-x64.tar.gz'];
 const mirrorAssets = new Set(['xon-server-linux-x64.tar.gz', ...componentAssets].flatMap(asset => [asset, asset + '.sha256']));
+const available = new Set(await readdir(directory));
 const planFile = upstream ? 'xon-install.json' : 'xon-release.json';
-mirrorAssets.add(planFile); mirrorAssets.add(planFile + '.sha256');
+for (const asset of [planFile, planFile + '.sha256']) if (available.has(asset)) mirrorAssets.add(asset);
 if (manifest.installer) { mirrorAssets.add(manifest.installer.asset); mirrorAssets.add(manifest.installer.asset + '.sha256'); }
 const root = await mkdtemp(join(tmpdir(), 'xon-installed-smoke-'));
 const upstreamFiles = new Map();
@@ -81,7 +83,7 @@ async function run(binary,args,timeout=240000) {
 const xon=join(env.XON_BIN_DIR,'xon');
 let started=false;
 try {
-  const install=await run('/bin/sh',[join(directory,'install.sh')]); assert.equal(install.code,0,`Actual release install failed: ${install.stderr}`);
+  const install=await run('/bin/sh',[fileURLToPath(new URL('../install.sh', import.meta.url))]); assert.equal(install.code,0,`Actual release install failed: ${install.stderr}`);
   assert.match(install.stdout,/Node.js · 完成 · [0-9.]+ MB · 100%/);
   assert.ok(!spawnSync('tar',['-tzf',archive],{encoding:'utf8'}).stdout.split('\n').some(name=>name.includes('/runtime/bin/node')||/claude-agent-sdk-[^/]+\/claude$/.test(name)||name.includes('/onnxruntime-node/')));
   if (upstream) {
@@ -90,6 +92,7 @@ try {
     assert.ok(downloads.includes('nodejs.org' + new URL(upstreamNode.url).pathname));
     if (manifest.installer) {
       const coreIndex = downloads.indexOf('xon-server-linux-x64.tar.gz');
+      if (!available.has('xon-install.json')) assert.ok(!downloads.some(name => name?.startsWith('xon-install.json')));
       for (const entry of manifest.dependencies.base) assert.ok(downloads.indexOf(assetPath(entry)) < coreIndex, `${entry.name} downloaded after core`);
       assert.doesNotMatch(install.stdout.split('[4/4]')[1], /准备.*依赖/);
       assert.doesNotMatch(install.stderr, /ExperimentalWarning/);

@@ -9,24 +9,28 @@ import { optionalJson, configFile, hasVoiceConfiguration } from './xon/environme
 import { runningDataDirectory } from './xon/service-instance.mjs';
 import { requireIdle, requireDatabaseVersion } from './xon/service-state.mjs';
 import { configureShellPath, shellQuote } from './xon/shell-path.mjs';
-import { releaseVersion } from './xon/release-version.mjs';
+import { installerPlan, releaseVersion } from './xon/release-version.mjs';
 import { ensureVoiceComponent, ensureReleaseComponents } from './xon/components.mjs';
 import { sameTree } from './xon/same-tree.mjs';
 import { ensureUpstreamDependencies } from './xon/upstream-dependencies.mjs';
 import { installMessage, installRule } from './xon/install-output.mjs';
 
 async function main() {
-  const [candidate, repository, tag, digest, archiveDirectory, preparedPlan] = process.argv.slice(2);
+  const [candidate, repository, tag, digest, archiveDirectory, preparedPlan, preparedDigest] = process.argv.slice(2);
   if (!candidate || !/^[a-f0-9]{64}$/i.test(digest ?? '')) throw new Error('安装参数无效。');
   const manifest = await optionalJson(join(candidate, 'release.json'));
   if (!manifest || ![1, 2, 3, 4].includes(manifest.format) || !Number.isSafeInteger(manifest.databaseSchema) || manifest.platform !== 'linux-x64' || releaseVersion(manifest.version).tag !== tag || manifest.repository !== repository) throw new Error('安装包版本、仓库或平台不匹配。');
   if (process.platform !== 'linux' || process.arch !== 'x64') throw new Error('安装包仅支持 Linux x64。');
   if (preparedPlan) {
     const plan = await optionalJson(preparedPlan);
-    if (manifest.format !== 4 || !plan || plan.format !== manifest.format || plan.version !== manifest.version ||
-        plan.repository !== repository || plan.platform !== manifest.platform ||
-        plan.server?.asset !== 'xon-server-linux-x64.tar.gz' || plan.server.sha256 !== digest ||
-        !isDeepStrictEqual(plan.installer, manifest.installer) || !isDeepStrictEqual(plan.dependencies, manifest.dependencies)) {
+    const matches = preparedDigest
+      ? isDeepStrictEqual(plan, installerPlan(manifest)) &&
+        manifest.installer?.asset === 'xon-installer.tar.gz' && manifest.installer.sha256 === preparedDigest
+      : plan && plan.format === manifest.format && plan.version === manifest.version &&
+        plan.repository === repository && plan.platform === manifest.platform &&
+        plan.server?.asset === 'xon-server-linux-x64.tar.gz' && plan.server.sha256 === digest &&
+        isDeepStrictEqual(plan.installer, manifest.installer) && isDeepStrictEqual(plan.dependencies, manifest.dependencies);
+    if (manifest.format !== 4 || !matches) {
       throw new Error('依赖下载清单与安装包不一致，保留原安装。');
     }
   }

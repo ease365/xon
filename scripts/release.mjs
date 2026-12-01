@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { githubReleaseApi, findRelease } from './github-release-api.mjs';
-import { releaseVersion, androidBuildNumber, releaseAssets, officialRepository, installerRepositoryLine } from './xon/release-version.mjs';
+import { releaseVersion, androidBuildNumber, releaseAssets, officialRepository, installerRepositoryLine, installerPlan } from './xon/release-version.mjs';
 import { validateDependencyPlan } from './xon/upstream-dependencies.mjs';
 
 export async function prepareRelease(options) {
@@ -52,17 +52,14 @@ export async function validateReleaseAssets(directory, plan, repository) {
   }
   if (server.format !== 4) throw new Error('服务端安装包必须声明上游依赖。');
   validateDependencyPlan(server.dependencies);
-  const sidecar = JSON.parse(contents.get('xon-install.json'));
   const bootstrap = { asset: 'xon-installer.tar.gz', sha256: createHash('sha256').update(contents.get('xon-installer.tar.gz')).digest('hex') };
   if (!isDeepStrictEqual(server.installer, bootstrap)) throw new Error('安装引导与服务端发布声明不一致。');
-  const expectedPlan = {
-    format: server.format, version: server.version, repository, platform: server.platform,
-    dependencies: server.dependencies, installer: bootstrap,
-    server: { asset: 'xon-server-linux-x64.tar.gz', sha256: createHash('sha256').update(contents.get('xon-server-linux-x64.tar.gz')).digest('hex') },
-  };
-  if (!isDeepStrictEqual(sidecar, expectedPlan)) throw new Error('发布清单与核心安装包不一致。');
-  const installer = contents.get('install.sh').toString();
-  if (!installer.split('\n').includes(installerRepositoryLine(repository))) {
+  const downloadPlan = spawnSync('tar', ['-xOf', join(directory, bootstrap.asset), 'installer/plan.json'], { encoding: 'utf8' });
+  if (downloadPlan.status !== 0 || !isDeepStrictEqual(JSON.parse(downloadPlan.stdout), installerPlan(server))) {
+    throw new Error('依赖下载清单与核心安装包不一致。');
+  }
+  const installer = spawnSync('tar', ['-xOf', join(directory, 'xon-server-linux-x64.tar.gz'), 'xon/install.sh'], { encoding: 'utf8' });
+  if (installer.status !== 0 || !installer.stdout.split('\n').includes(installerRepositoryLine(repository))) {
     throw new Error('安装脚本仓库不一致。');
   }
   return contents;

@@ -114,12 +114,31 @@ temp=$(mktemp -d)
 trap 'if [ -n "${download_pid:-}" ]; then kill "$download_pid" 2>/dev/null || :; wait "$download_pid" 2>/dev/null || :; fi; rm -rf "$temp"' 0
 trap 'if [ "${item_active:-0}" = 1 ]; then item_finish "已取消"; fi; exit 1' 1 2 15
 upstream=0
-if download "$base/xon-install.json.sha256" "$temp/install.sha256" 0 1; then
-  download "$base/xon-install.json" "$temp/install.json" || fail '新版安装清单下载失败。'
-  install_expected=$(cut -d' ' -f1 "$temp/install.sha256")
-  [ "$(checksum "$temp/install.json")" = "$install_expected" ] || fail '新版安装清单 SHA-256 不匹配。'
+bootstrap_expected=''
+prepared_plan=''
+prepared_digest=''
+load_legacy_install_plan() {
+  if download "$base/xon-install.json.sha256" "$temp/install.sha256" 0 1; then
+    download "$base/xon-install.json" "$temp/install.json" || fail '旧版安装清单下载失败。'
+    install_expected=$(cut -d' ' -f1 "$temp/install.sha256")
+    [ "$(checksum "$temp/install.json")" = "$install_expected" ] || fail '安装清单 SHA-256 不匹配。'
+    upstream=1
+  elif [ "$download_http_code" != 404 ]; then fail '安装清单校验文件下载失败。'; fi
+}
+if download "$base/xon-installer.tar.gz.sha256" "$temp/bootstrap.sha256" 0 1; then
+  bootstrap_expected=$(cut -d' ' -f1 "$temp/bootstrap.sha256")
+  printf '%s\n' "$bootstrap_expected" | grep -Eq '^[a-f0-9]{64}$' || fail '安装引导校验文件无效。'
   upstream=1
-elif [ "$download_http_code" != 404 ]; then fail '新版安装清单校验文件下载失败。'; fi
+elif [ "$download_http_code" = 404 ]; then load_legacy_install_plan
+else fail '安装引导校验文件下载失败。'; fi
+download_installer() {
+  download "$base/xon-installer.tar.gz" "$temp/installer.tar.gz" || fail '安装引导下载失败。'
+  [ "$(checksum "$temp/installer.tar.gz")" = "$1" ] || fail '安装引导 SHA-256 不匹配。'
+  tar -tzf "$temp/installer.tar.gz" > "$temp/installer-entries" || fail '安装引导无法读取。'
+  tar -tvzf "$temp/installer.tar.gz" > "$temp/installer-types" || fail '安装引导无法读取。'
+  if grep -Eq '(^/|(^|/)\.\.(/|$))' "$temp/installer-entries" || grep -Ev '^installer(/|$)' "$temp/installer-entries" | grep -q . || grep -Ev '^[d-]' "$temp/installer-types" | grep -q .; then fail '安装引导包含不支持的路径或文件类型。'; fi
+  tar -xzf "$temp/installer.tar.gz" --no-same-owner -C "$temp" || fail '安装引导解包失败。'
+}
 step '2/4 依赖下载'
 item_begin 'Node.js'
 chosen='' runtime_downloaded=0 official_node=''
@@ -182,7 +201,19 @@ if [ "$runtime_downloaded" = 1 ]; then
 fi
 mkdir "$temp/components"
 if [ "$upstream" = 1 ]; then
-  "${chosen:-$official_node}" --input-type=module - "$temp" "$repo" "$version" <<'XON_INSTALL_PLAN' || fail '新版安装清单无效。'
+  upstream_node=${chosen:-$official_node}
+  if [ -n "$bootstrap_expected" ]; then
+    download_installer "$bootstrap_expected"
+    if [ -f "$temp/installer/plan.json" ]; then
+      prepared_plan="$temp/installer/plan.json"
+      prepared_digest=$bootstrap_expected
+    else
+      load_legacy_install_plan
+      [ -f "$temp/install.json" ] || fail '安装引导缺少依赖清单。'
+    fi
+  fi
+  if [ -z "$prepared_plan" ]; then
+    "$upstream_node" --input-type=module - "$temp" "$repo" "$version" <<'XON_INSTALL_PLAN' || fail '旧版安装清单无效。'
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 const [directory, repository, tag] = process.argv.slice(2);
@@ -195,14 +226,15 @@ if (release.installer) {
   writeFileSync(join(directory, 'installer.sha256'), release.installer.sha256);
 }
 XON_INSTALL_PLAN
-  if [ -f "$temp/installer.sha256" ]; then
-    download "$base/xon-installer.tar.gz" "$temp/installer.tar.gz" || fail '安装引导下载失败。'
-    [ "$(checksum "$temp/installer.tar.gz")" = "$(cat "$temp/installer.sha256")" ] || fail '安装引导 SHA-256 不匹配。'
-    tar -tzf "$temp/installer.tar.gz" > "$temp/installer-entries" || fail '安装引导无法读取。'
-    tar -tvzf "$temp/installer.tar.gz" > "$temp/installer-types" || fail '安装引导无法读取。'
-    if grep -Eq '(^/|(^|/)\.\.(/|$))' "$temp/installer-entries" || grep -Ev '^installer(/|$)' "$temp/installer-entries" | grep -q . || grep -Ev '^[d-]' "$temp/installer-types" | grep -q .; then fail '安装引导包含不支持的路径或文件类型。'; fi
-    tar -xzf "$temp/installer.tar.gz" --no-same-owner -C "$temp" || fail '安装引导解包失败。'
-    "${chosen:-$official_node}" --disable-warning=ExperimentalWarning "$temp/installer/prepare-dependencies.mjs" "$temp/install.json" || fail '依赖准备失败。'
+    if [ -f "$temp/installer.sha256" ]; then
+      legacy_bootstrap=$(cat "$temp/installer.sha256")
+      if [ -z "$bootstrap_expected" ]; then download_installer "$legacy_bootstrap"
+      elif [ "$bootstrap_expected" != "$legacy_bootstrap" ]; then fail '安装引导与旧版安装清单不一致。'; fi
+      prepared_plan="$temp/install.json"
+    elif [ -n "$bootstrap_expected" ]; then fail '旧版安装清单缺少安装引导声明。'; fi
+  fi
+  if [ -n "$prepared_plan" ]; then
+    "$upstream_node" --disable-warning=ExperimentalWarning "$temp/installer/prepare-dependencies.mjs" "$prepared_plan" "$repo" "$version" || fail '依赖准备失败。'
   fi
 # The previous release format still uses detached Xon components.
 elif download "$base/xon-release.json.sha256" "$temp/release.sha256" 0 1; then
@@ -293,9 +325,7 @@ else
   fi
 fi
 printf '  %s→%s 正在检查运行环境并安装 Xon…\n' "$color" "$reset"
-prepared_plan=''
-if [ -f "$temp/installer.sha256" ]; then prepared_plan="$temp/install.json"; fi
-"$candidate/runtime/bin/node" --disable-warning=ExperimentalWarning "$candidate/scripts/install-release.mjs" "$candidate" "$repo" "$version" "$expected" "$temp/components" "$prepared_plan"
+"$candidate/runtime/bin/node" --disable-warning=ExperimentalWarning "$candidate/scripts/install-release.mjs" "$candidate" "$repo" "$version" "$expected" "$temp/components" "$prepared_plan" "$prepared_digest"
 }
 
 # Wait for the complete script before doing any work when invoked as curl | sh.

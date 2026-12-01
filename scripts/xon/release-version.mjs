@@ -44,9 +44,12 @@ export function androidBuildNumber(pubspec, runNumber) {
   return result;
 }
 
+export function installerPlan({ format, version, repository, platform, dependencies, sourceCommit }) {
+  return { format, version, repository, platform, dependencies, sourceCommit };
+}
+
 export const releaseAssets = [
-  'xon-server-linux-x64.tar.gz', 'xon-server-linux-x64.tar.gz.sha256', 'install.sh',
+  'xon-server-linux-x64.tar.gz', 'xon-server-linux-x64.tar.gz.sha256',
   'xon-android-arm64.apk', 'xon-android-arm64.apk.sha256', 'xon-android-arm64.json',
-  'xon-install.json', 'xon-install.json.sha256',
   'xon-installer.tar.gz', 'xon-installer.tar.gz.sha256',
 ];

@@ -105,7 +105,7 @@ async function fixture(t, { rawInstaller = false, repository = 'example/xon' } =
     }
     env.PATH=tools;
   }
-  async function upstreamDependencies() {
+  async function upstreamDependencies({ legacy = false } = {}) {
     const dependencies = { base: [], voice: [] };
     for (const group of ['base', 'voice']) {
       const name = 'fixture-' + group, parent = join(root, name);
@@ -117,17 +117,37 @@ async function fixture(t, { rawInstaller = false, repository = 'example/xon' } =
       components.set('/registry.npmjs.org' + new URL(url).pathname, bytes);
       dependencies[group].push({ path: 'node_modules/' + name, name, version: '1.0.0', url, integrity: 'sha512-' + createHash('sha512').update(bytes).digest('base64') });
     }
-    const installer = await buildInstaller(source, root);
-    components.set('/' + installer.asset, await readFile(join(root, installer.asset)));
-    await pack('1.0.0', { format: 4, dependencies, installer });
-    const plan = { format: 4, version: '1.0.0', repository, platform: 'linux-x64', dependencies, installer,
-      server: { asset: 'xon-server-linux-x64.tar.gz', sha256: checksum } };
-    const publish = () => {
-      const text = JSON.stringify(plan);
-      components.set('/xon-install.json', text);
-      components.set('/xon-install.json.sha256', createHash('sha256').update(text).digest('hex') + '  xon-install.json\n');
-    };
-    publish(); env.XON_TEST_UPSTREAM_BASE = env.XON_TEST_RELEASE_BASE;
+    const plan = { format: 4, version: '1.0.0', repository, platform: 'linux-x64', dependencies, sourceCommit: null };
+    async function publish() {
+      const installer = await buildInstaller(source, root, plan);
+      for (const asset of [installer.asset, installer.asset + '.sha256']) {
+        components.set('/' + asset, await readFile(join(root, asset)));
+      }
+      return installer;
+    }
+    if (legacy) {
+      let installer;
+      if (legacy === 'bootstrap') {
+        await publish();
+        const asset = 'xon-installer.tar.gz', archive = join(root, asset);
+        assert.equal(spawnSync('tar', ['-xzf', archive, '-C', root]).status, 0);
+        await rm(join(root, 'installer/plan.json'));
+        assert.equal(spawnSync('tar', ['-czf', archive, '-C', root, 'installer']).status, 0);
+        const bytes = await readFile(archive), sha256 = createHash('sha256').update(bytes).digest('hex');
+        components.set('/' + asset, bytes);
+        components.set('/' + asset + '.sha256', sha256 + '  ' + asset + '\n');
+        installer = { asset, sha256 };
+      }
+      await pack('1.0.0', { ...plan, installer });
+      const sidecar = JSON.stringify({ format: plan.format, version: plan.version, repository, platform: plan.platform,
+        dependencies, installer, server: { asset: 'xon-server-linux-x64.tar.gz', sha256: checksum } });
+      components.set('/xon-install.json', sidecar);
+      components.set('/xon-install.json.sha256', createHash('sha256').update(sidecar).digest('hex') + '  xon-install.json\n');
+    } else {
+      const installer = await publish();
+      await pack('1.0.0', { ...plan, installer });
+    }
+    env.XON_TEST_UPSTREAM_BASE = env.XON_TEST_RELEASE_BASE;
     return { plan, publish };
   }
   return {root,candidate,install,bin,env,run,pack,separateRuntime,granularComponents,upstreamDependencies,withoutSystemNode,components,requests,corrupt:()=>{checksum='0'.repeat(64)},missing:()=>{missing=true},failDownload:()=>{downloadFailed=true},slow:()=>{slow=true}};
@@ -141,6 +161,7 @@ test('upstream dependencies download before core, including configured voice, an
     const core = f.requests.indexOf('/xon-server-linux-x64.tar.gz');
     const base = '/registry.npmjs.org/fixture-base/-/fixture-base-1.0.0.tgz', speech = '/registry.npmjs.org/fixture-voice/-/fixture-voice-1.0.0.tgz';
     assert.ok(f.requests.indexOf(base) >= 0 && f.requests.indexOf(base) < core);
+    assert.ok(!f.requests.some(path => path.startsWith('/xon-install.json')));
     assert.equal(f.requests.includes(speech), voice);
     if (voice) assert.ok(f.requests.indexOf(speech) < core);
     assert.match(result.stdout, /\[2\/4\][\s\S]*服务端 npm 依赖 · 完成 · 1\/1[\s\S]*\[3\/4\]/);
@@ -165,9 +186,20 @@ test('dependency bootstrap corruption and plan/core mismatches fail without swit
   plan.dependencies.base[0].path = 'node_modules/altered'; plan.dependencies.base[0].name = 'altered';
   plan.dependencies.base[0].url = 'https://registry.npmjs.org/altered/-/altered-1.0.0.tgz';
   f.components.set('/registry.npmjs.org/altered/-/altered-1.0.0.tgz', f.components.get('/registry.npmjs.org/fixture-base/-/fixture-base-1.0.0.tgz'));
-  publish();
+  await publish();
   const mismatch = await f.run(); assert.equal(mismatch.code, 1); assert.match(mismatch.stderr, /依赖下载清单与安装包不一致/);
   assert.equal(await readlink(join(f.install, 'current')), before);
+});
+
+test('older upstream releases still work with their standalone installation plan', { skip: process.platform !== 'linux' }, async t => {
+  for (const legacy of ['sidecar', 'bootstrap']) {
+    const f = await fixture(t);
+    await f.upstreamDependencies({ legacy });
+    const result = await f.run('1.0.0', { pipe: true });
+    assert.equal(result.code, 0, result.stderr);
+    assert.ok(f.requests.includes('/xon-install.json'));
+    assert.ok(await readFile(join(f.install, 'current/node_modules/fixture-base/package.json')));
+  }
 });
 
 test('interactive dumb terminals keep installer colors and consistent indents, while NO_COLOR disables colors', {skip:process.platform!=='linux', timeout:25000}, async t => {

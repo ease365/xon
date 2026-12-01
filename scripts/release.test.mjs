@@ -65,19 +65,23 @@ function apiFixture(repository = 'example/xon') {
 }
 
 const plan = { tag: 'v0.0.1-alpha.1', version: '0.0.1-alpha.1', sha, buildNumber: 77 };
-async function artifacts(t, repository = 'example/xon') {
+async function artifacts(t, repository = 'example/xon', changePlan = value => value) {
   const root = await mkdtemp(join(tmpdir(), 'xon unified release '));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'xon'));
   const locked = name => ({ path: 'node_modules/' + name, name, version: '1.0.0',
     url: `https://registry.npmjs.org/${name}/-/${name.split('/').at(-1)}-1.0.0.tgz`,
     integrity: 'sha512-' + Buffer.alloc(64).toString('base64') });
-  const helper = Buffer.from('isolated installer helper');
-  const installer = { asset: 'xon-installer.tar.gz', sha256: createHash('sha256').update(helper).digest('hex') };
-  await writeFile(join(root, installer.asset), helper);
-  await writeFile(join(root, installer.asset + '.sha256'), `${installer.sha256}  ${installer.asset}\n`);
-  const manifest = { format: 4, dependencies: { base: [locked('fastify')], voice: [locked('onnxruntime-node')] },
-    installer, version: plan.version, sourceCommit: sha, repository, platform: 'linux-x64' };
+  const downloadPlan = { format: 4, dependencies: { base: [locked('fastify')], voice: [locked('onnxruntime-node')] },
+    version: plan.version, sourceCommit: sha, repository, platform: 'linux-x64' };
+  await mkdir(join(root, 'installer'));
+  await writeFile(join(root, 'installer/plan.json'), JSON.stringify(changePlan(structuredClone(downloadPlan))));
+  const asset = 'xon-installer.tar.gz';
+  assert.equal(spawnSync('tar', ['-czf', join(root, asset), '-C', root, 'installer']).status, 0);
+  const installer = { asset, sha256: createHash('sha256').update(await readFile(join(root, asset))).digest('hex') };
+  const manifest = { ...downloadPlan, installer };
+  await writeFile(join(root, asset + '.sha256'), `${installer.sha256}  ${asset}\n`);
+  await writeFile(join(root, 'xon/install.sh'), '#!/bin/sh\nrepo=${XON_REPO:-' + repository + '}\n');
   await writeFile(join(root, 'xon/release.json'), JSON.stringify(manifest));
   assert.equal(spawnSync('tar', ['-czf', join(root, releaseAssets[0]), '-C', root, 'xon']).status, 0);
   await writeFile(join(root, 'xon-android-arm64.apk'), 'fixture apk');
@@ -85,10 +89,6 @@ async function artifacts(t, repository = 'example/xon') {
     const digest = createHash('sha256').update(await readFile(join(root, name))).digest('hex');
     await writeFile(join(root, `${name}.sha256`), `${digest}  ${name}\n`);
   }
-  const sidecar=JSON.stringify({format:manifest.format,version:manifest.version,repository:manifest.repository,platform:manifest.platform,dependencies:manifest.dependencies,installer,server:{asset:'xon-server-linux-x64.tar.gz',sha256:createHash('sha256').update(await readFile(join(root,'xon-server-linux-x64.tar.gz'))).digest('hex')}});
-  await writeFile(join(root,'xon-install.json'),sidecar);
-  await writeFile(join(root,'xon-install.json.sha256'),`${createHash('sha256').update(sidecar).digest('hex')}  xon-install.json\n`);
-  await writeFile(join(root, 'install.sh'), '#!/bin/sh\nrepo=${XON_REPO:-' + repository + '}\n');
   await writeFile(join(root, 'xon-android-arm64.json'), JSON.stringify({ version: plan.version, sourceCommit: sha, buildNumber: 77, applicationId: 'dev.xon.xon', certificateSha256: 'A'.repeat(64) }));
   return root;
 }
@@ -132,7 +132,11 @@ test('draft contains both packages, is marked prerelease and repeated uploads do
   await createReleaseDraft({ ...options, ...plan, directory });
   assert.equal(state.release.draft, true); assert.equal(state.release.prerelease, true);
   assert.ok(state.release.body.includes('curl -fsSL https://raw.githubusercontent.com/example/xon/main/install.sh | XON_REPO=example/xon XON_VERSION=0.0.1-alpha.1 sh'));
-  assert.deepEqual(state.uploadNames, releaseAssets);
+  assert.deepEqual(state.uploadNames, [
+    'xon-server-linux-x64.tar.gz', 'xon-server-linux-x64.tar.gz.sha256',
+    'xon-android-arm64.apk', 'xon-android-arm64.apk.sha256', 'xon-android-arm64.json',
+    'xon-installer.tar.gz', 'xon-installer.tar.gz.sha256',
+  ]);
   await createReleaseDraft({ ...options, ...plan, directory });
   assert.equal(state.uploadNames.length, releaseAssets.length);
   state.release.draft = false;
@@ -160,20 +164,9 @@ test('mismatched package hashes and source commits cannot reach GitHub release c
   await assert.rejects(validateReleaseAssets(directory, plan, options.repository), /校验失败/);
 });
 
-test('a separately checksummed download plan must still match the core release and its archive', async t => {
-  const directory = await artifacts(t);
-  const sidecar = JSON.parse(await readFile(join(directory, 'xon-install.json'), 'utf8'));
-  for (const altered of [
-    { ...sidecar, repository: 'different/repo' },
-    { ...sidecar, server: { ...sidecar.server, sha256: '0'.repeat(64) } },
-    { ...sidecar, dependencies: { ...sidecar.dependencies, base: [] } },
-    { ...sidecar, installer: { ...sidecar.installer, sha256: '0'.repeat(64) } },
-  ]) {
-    const data = JSON.stringify(altered);
-    await writeFile(join(directory, 'xon-install.json'), data);
-    await writeFile(join(directory, 'xon-install.json.sha256'), `${createHash('sha256').update(data).digest('hex')}  xon-install.json\n`);
-    await assert.rejects(validateReleaseAssets(directory, plan, 'example/xon'), /发布清单与核心安装包不一致/);
-  }
+test('the checksummed bootstrap must still carry the same dependency plan as the core release', async t => {
+  const directory = await artifacts(t, 'example/xon', value => ({ ...value, sourceCommit: '2'.repeat(40) }));
+  await assert.rejects(validateReleaseAssets(directory, plan, 'example/xon'), /依赖下载清单与核心安装包不一致/);
 });
 
 test('APK metadata verification checks the actual identity, version, ABI and signing certificate', () => {
