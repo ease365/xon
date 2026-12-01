@@ -10,6 +10,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import { officialRepository, installerRepositoryLine } from './xon/release-version.mjs';
+import { buildInstaller } from './build-installer.mjs';
 
 const source = fileURLToPath(new URL('../', import.meta.url));
 async function fixture(t, { rawInstaller = false, repository = 'example/xon' } = {}) {
@@ -23,7 +24,7 @@ async function fixture(t, { rawInstaller = false, repository = 'example/xon' } =
   await mkdir(join(candidate, 'bin'));
   await mkdir(join(candidate, 'server/dist/src/storage'), { recursive: true });
   await cp(join(source, 'server/src/storage/schema-version.mjs'), join(candidate, 'server/dist/src/storage/schema-version.mjs'));
-  for (const path of ['scripts/install-release.mjs', 'scripts/xon/components.mjs', 'scripts/xon/upstream-dependencies.mjs', 'scripts/xon/same-tree.mjs', 'scripts/xon/component-catalog.mjs', 'scripts/xon/download.mjs', 'scripts/xon/runtime.mjs', 'scripts/xon/environment.mjs', 'scripts/xon/service-state.mjs', 'scripts/xon/service-instance.mjs', 'scripts/xon/shell-path.mjs', 'scripts/xon/release-version.mjs', 'bin/xon']) await cp(join(source,path), join(candidate,path));
+  for (const path of ['scripts/install-release.mjs', 'scripts/xon/components.mjs', 'scripts/xon/install-output.mjs', 'scripts/xon/upstream-dependencies.mjs', 'scripts/xon/same-tree.mjs', 'scripts/xon/component-catalog.mjs', 'scripts/xon/download.mjs', 'scripts/xon/runtime.mjs', 'scripts/xon/environment.mjs', 'scripts/xon/service-state.mjs', 'scripts/xon/service-instance.mjs', 'scripts/xon/shell-path.mjs', 'scripts/xon/release-version.mjs', 'bin/xon']) await cp(join(source,path), join(candidate,path));
   await writeFile(join(candidate,'runtime/bin/node'), `#!/bin/sh\nexec '${process.execPath.replaceAll("'", "'\\''")}' "$@"\n`, {mode:0o700});
   await writeFile(join(candidate,'scripts/xon.mjs'), `import{readFileSync}from'node:fs';const m=JSON.parse(readFileSync(new URL('../release.json',import.meta.url)));if(process.argv[2]==='_check-release')process.exit(m.fail?1:0);console.log('Xon '+m.version);`);
   let archive, checksum, missing=false, downloadFailed=false, slow=false;
@@ -104,8 +105,90 @@ async function fixture(t, { rawInstaller = false, repository = 'example/xon' } =
     }
     env.PATH=tools;
   }
-  return {root,candidate,install,bin,env,run,pack,separateRuntime,granularComponents,withoutSystemNode,components,requests,corrupt:()=>{checksum='0'.repeat(64)},missing:()=>{missing=true},failDownload:()=>{downloadFailed=true},slow:()=>{slow=true}};
+  async function upstreamDependencies() {
+    const dependencies = { base: [], voice: [] };
+    for (const group of ['base', 'voice']) {
+      const name = 'fixture-' + group, parent = join(root, name);
+      await mkdir(join(parent, 'package'), { recursive: true });
+      await writeFile(join(parent, 'package/package.json'), JSON.stringify({ name, version: '1.0.0' }));
+      const file = join(parent, 'package.tgz');
+      assert.equal(spawnSync('tar', ['-czf', file, '-C', parent, 'package']).status, 0);
+      const bytes = await readFile(file), url = `https://registry.npmjs.org/${name}/-/${name}-1.0.0.tgz`;
+      components.set('/registry.npmjs.org' + new URL(url).pathname, bytes);
+      dependencies[group].push({ path: 'node_modules/' + name, name, version: '1.0.0', url, integrity: 'sha512-' + createHash('sha512').update(bytes).digest('base64') });
+    }
+    const installer = await buildInstaller(source, root);
+    components.set('/' + installer.asset, await readFile(join(root, installer.asset)));
+    await pack('1.0.0', { format: 4, dependencies, installer });
+    const plan = { format: 4, version: '1.0.0', repository, platform: 'linux-x64', dependencies, installer,
+      server: { asset: 'xon-server-linux-x64.tar.gz', sha256: checksum } };
+    const publish = () => {
+      const text = JSON.stringify(plan);
+      components.set('/xon-install.json', text);
+      components.set('/xon-install.json.sha256', createHash('sha256').update(text).digest('hex') + '  xon-install.json\n');
+    };
+    publish(); env.XON_TEST_UPSTREAM_BASE = env.XON_TEST_RELEASE_BASE;
+    return { plan, publish };
+  }
+  return {root,candidate,install,bin,env,run,pack,separateRuntime,granularComponents,upstreamDependencies,withoutSystemNode,components,requests,corrupt:()=>{checksum='0'.repeat(64)},missing:()=>{missing=true},failDownload:()=>{downloadFailed=true},slow:()=>{slow=true}};
 }
+
+test('upstream dependencies download before core, including configured voice, and stage four only installs verified caches', {skip:process.platform!=='linux'}, async t => {
+  for (const voice of [false, true]) {
+    const f = await fixture(t); await f.upstreamDependencies();
+    if (voice) { await mkdir(join(f.root, 'config'), { recursive: true }); await writeFile(join(f.root, 'config/livekit.env'), '# isolated saved voice configuration\n'); }
+    const result = await f.run('1.0.0', { pipe: true }); assert.equal(result.code, 0, result.stderr);
+    const core = f.requests.indexOf('/xon-server-linux-x64.tar.gz');
+    const base = '/registry.npmjs.org/fixture-base/-/fixture-base-1.0.0.tgz', speech = '/registry.npmjs.org/fixture-voice/-/fixture-voice-1.0.0.tgz';
+    assert.ok(f.requests.indexOf(base) >= 0 && f.requests.indexOf(base) < core);
+    assert.equal(f.requests.includes(speech), voice);
+    if (voice) assert.ok(f.requests.indexOf(speech) < core);
+    assert.match(result.stdout, /\[2\/4\][\s\S]*服务端 npm 依赖 · 完成 · 1\/1[\s\S]*\[3\/4\]/);
+    assert.doesNotMatch(result.stdout.split('[4/4]')[1], /准备.*依赖|下载|npm 依赖/);
+    assert.doesNotMatch(result.stderr, /ExperimentalWarning|trace-warnings/);
+    for (const line of result.stdout.split('[4/4]')[1].split('\n').slice(1)) if (line && !line.startsWith('─') && !line.startsWith('接下来运行')) assert.ok(line.startsWith('  '), line);
+    assert.ok(await readFile(join(f.install, 'current/node_modules/fixture-base/package.json')));
+    const before = f.requests.filter(path => path.startsWith('/registry.npmjs.org/')).length;
+    assert.equal((await f.run()).code, 0);
+    assert.equal(f.requests.filter(path => path.startsWith('/registry.npmjs.org/')).length, before);
+  }
+});
+
+test('dependency bootstrap corruption and plan/core mismatches fail without switching an installation', {skip:process.platform!=='linux'}, async t => {
+  const f = await fixture(t); assert.equal((await f.run()).code, 0);
+  const before = await readlink(join(f.install, 'current'));
+  const { plan, publish } = await f.upstreamDependencies();
+  const original = f.components.get('/xon-installer.tar.gz');
+  f.components.set('/xon-installer.tar.gz', Buffer.from('corrupt helper'));
+  const corrupt = await f.run(); assert.equal(corrupt.code, 1); assert.match(corrupt.stderr, /安装引导 SHA-256 不匹配/);
+  f.components.set('/xon-installer.tar.gz', original);
+  plan.dependencies.base[0].path = 'node_modules/altered'; plan.dependencies.base[0].name = 'altered';
+  plan.dependencies.base[0].url = 'https://registry.npmjs.org/altered/-/altered-1.0.0.tgz';
+  f.components.set('/registry.npmjs.org/altered/-/altered-1.0.0.tgz', f.components.get('/registry.npmjs.org/fixture-base/-/fixture-base-1.0.0.tgz'));
+  publish();
+  const mismatch = await f.run(); assert.equal(mismatch.code, 1); assert.match(mismatch.stderr, /依赖下载清单与安装包不一致/);
+  assert.equal(await readlink(join(f.install, 'current')), before);
+});
+
+test('interactive dumb terminals keep installer colors and consistent indents, while NO_COLOR disables colors', {skip:process.platform!=='linux', timeout:25000}, async t => {
+  const f = await fixture(t); await f.upstreamDependencies();
+  const command = ['sh', '-c', 'curl -fsSL "$1/install.sh" | sh', 'sh', f.env.XON_TEST_RELEASE_BASE];
+  for (const noColor of ['', '1']) {
+    const child = spawn('python3', [join(source, 'scripts/test-support/terminal.py'), JSON.stringify({ command, steps: [], columns: 80 })],
+      { env: { ...f.env, TERM: 'dumb', NO_COLOR: noColor, XON_NO_SETUP: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '', stderr = ''; child.stdout.on('data', s => stdout += s); child.stderr.on('data', s => stderr += s);
+    assert.equal((await once(child, 'close'))[0], 0, stderr);
+    const result = JSON.parse(stdout); assert.equal(result.code, 0, result.output);
+    if (noColor) assert.doesNotMatch(result.output, /\x1b/);
+    else {
+      assert.match(result.output, /\x1b\[94m/);
+      assert.match(result.output, /  \x1b\[92m✓ 服务端生产依赖/);
+    }
+    const plain = result.output.replace(/\x1b\[[0-9;]*m/g, '');
+    assert.match(plain, /\[4\/4\] 校验并安装\r?\n  → 正在检查运行环境并安装 Xon…\r?\n  · 安装位置：/);
+    assert.doesNotMatch(result.output, /ExperimentalWarning|trace-warnings/);
+  }
+});
 
 test('granular components download before core, are materialized and reuse verified caches on upgrade', {skip:process.platform!=='linux'}, async t=>{
   const f=await fixture(t);await f.granularComponents();

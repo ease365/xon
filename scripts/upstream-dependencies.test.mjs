@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { dependencyPlan } from './release-dependency-plan.mjs';
-import { ensureUpstreamDependencies, validateDependencyPlan } from './xon/upstream-dependencies.mjs';
+import { ensureUpstreamDependencies, validateDependencyPlan, prefetchUpstreamDependencies } from './xon/upstream-dependencies.mjs';
 
 test('release plans keep the locked Linux production tree and defer the LiveKit dependency chain', async () => {
   const lock = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url)));
@@ -69,4 +69,10 @@ test('upstream integrity prevents partial installs and repaired archives are reu
   assert.deepEqual((await readdir(join(app, 'node_modules'))).sort(), ['fixture-base', 'fixture-helper']);
   assert.equal(calls.filter(url => url === first.entry.url).length, 1);
   assert.equal(calls.filter(url => url === second.entry.url).length, 2);
+  const archives = await prefetchUpstreamDependencies(plan, 'base', { cacheOnly: true });
+  const offline = { announce() {}, cacheOnly: true, request() { throw new Error('stage four must not download'); } };
+  await ensureUpstreamDependencies(app, plan, 'base', offline);
+  await writeFile(archives.get(first.entry.integrity), 'damaged after prefetch');
+  await assert.rejects(ensureUpstreamDependencies(app, plan, 'base', offline), /缓存缺失或损坏/);
+  assert.equal((JSON.parse(await readFile(join(app, first.entry.path, 'package.json'), 'utf8'))).name, first.entry.name);
 });

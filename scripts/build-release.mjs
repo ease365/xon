@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { installerRepositoryLine, officialRepository, releaseVersion } from './xon/release-version.mjs';
 import { nodeVersion } from './xon/runtime.mjs';
 import { dependencyPlan } from './release-dependency-plan.mjs';
+import { buildInstaller } from './build-installer.mjs';
 
 const source = fileURLToPath(new URL('../', import.meta.url));
 function run(binary, args, options = {}) {
@@ -38,8 +39,10 @@ try {
   await chmod(join(packageRoot, 'bin/xon'), 0o755);
   const commit = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: source, encoding: 'utf8' });
   const { schemaVersion } = await import(new URL('../server/dist/src/storage/migrations.js', import.meta.url));
+  await mkdir(output, { recursive: true });
+  const bootstrap = await buildInstaller(source, output);
   const manifest = { format: 4, version, repository, platform: 'linux-x64', nodeVersion,
-    dependencies,
+    dependencies, installer: bootstrap,
     databaseSchema: schemaVersion, sourceCommit: commit.status === 0 ? commit.stdout.trim() : null };
   await writeFile(join(packageRoot, 'release.json'), JSON.stringify(manifest, null, 2) + '\n');
   const installerSource = await readFile(join(source, 'install.sh'), 'utf8');
@@ -52,7 +55,8 @@ try {
   run('tar', ['-czf', destination, '-C', temporary, 'xon']);
   const digest = createHash('sha256').update(await readFile(destination)).digest('hex');
   await writeFile(`${destination}.sha256`, `${digest}  ${asset}\n`);
-  const sidecar = Buffer.from(JSON.stringify({ format: manifest.format, version, repository, platform: manifest.platform, server: { asset, sha256: digest } }, null, 2) + '\n');
+  const sidecar = Buffer.from(JSON.stringify({ format: manifest.format, version, repository, platform: manifest.platform,
+    dependencies, installer: bootstrap, server: { asset, sha256: digest } }, null, 2) + '\n');
   await writeFile(join(output, 'xon-install.json'), sidecar);
   await writeFile(join(output, 'xon-install.json.sha256'), `${createHash('sha256').update(sidecar).digest('hex')}  xon-install.json\n`);
   await writeFile(join(output, 'install.sh'), installer, { mode: 0o755 });

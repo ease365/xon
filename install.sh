@@ -4,7 +4,7 @@ main() {
 set -eu
 umask 077
 color='' success='' error='' reset=''
-if [ -t 1 ] && [ "${TERM:-}" != dumb ] && [ -z "${NO_COLOR+x}" ]; then
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
   color=$(printf '\033[94m'); success=$(printf '\033[92m'); error=$(printf '\033[91m'); reset=$(printf '\033[0m')
 fi
 say() { printf '%s\n' "$*"; }
@@ -190,7 +190,20 @@ const release = JSON.parse(readFileSync(join(directory, 'install.json'), 'utf8')
 if (release.format !== 4 || release.repository !== repository || 'v' + release.version !== tag || release.platform !== 'linux-x64' ||
     release.server?.asset !== 'xon-server-linux-x64.tar.gz' || !/^[a-f0-9]{64}$/.test(release.server.sha256)) process.exit(1);
 writeFileSync(join(directory, 'planned-core.sha256'), release.server.sha256);
+if (release.installer) {
+  if (release.installer.asset !== 'xon-installer.tar.gz' || !/^[a-f0-9]{64}$/.test(release.installer.sha256)) process.exit(1);
+  writeFileSync(join(directory, 'installer.sha256'), release.installer.sha256);
+}
 XON_INSTALL_PLAN
+  if [ -f "$temp/installer.sha256" ]; then
+    download "$base/xon-installer.tar.gz" "$temp/installer.tar.gz" || fail '安装引导下载失败。'
+    [ "$(checksum "$temp/installer.tar.gz")" = "$(cat "$temp/installer.sha256")" ] || fail '安装引导 SHA-256 不匹配。'
+    tar -tzf "$temp/installer.tar.gz" > "$temp/installer-entries" || fail '安装引导无法读取。'
+    tar -tvzf "$temp/installer.tar.gz" > "$temp/installer-types" || fail '安装引导无法读取。'
+    if grep -Eq '(^/|(^|/)\.\.(/|$))' "$temp/installer-entries" || grep -Ev '^installer(/|$)' "$temp/installer-entries" | grep -q . || grep -Ev '^[d-]' "$temp/installer-types" | grep -q .; then fail '安装引导包含不支持的路径或文件类型。'; fi
+    tar -xzf "$temp/installer.tar.gz" --no-same-owner -C "$temp" || fail '安装引导解包失败。'
+    "${chosen:-$official_node}" --disable-warning=ExperimentalWarning "$temp/installer/prepare-dependencies.mjs" "$temp/install.json" || fail '依赖准备失败。'
+  fi
 # The previous release format still uses detached Xon components.
 elif download "$base/xon-release.json.sha256" "$temp/release.sha256" 0 1; then
   download "$base/xon-release.json" "$temp/release.json" || fail '发布清单下载失败。'
@@ -279,8 +292,10 @@ else
     "$candidate/runtime/bin/node" "$candidate/scripts/xon/runtime.mjs" verify-archive "$candidate" "$node_expected" || fail 'Node.js 与发布声明不匹配。'
   fi
 fi
-say '正在检查运行环境并安装 Xon…'
-"$candidate/runtime/bin/node" "$candidate/scripts/install-release.mjs" "$candidate" "$repo" "$version" "$expected" "$temp/components"
+printf '  %s→%s 正在检查运行环境并安装 Xon…\n' "$color" "$reset"
+prepared_plan=''
+if [ -f "$temp/installer.sha256" ]; then prepared_plan="$temp/install.json"; fi
+"$candidate/runtime/bin/node" --disable-warning=ExperimentalWarning "$candidate/scripts/install-release.mjs" "$candidate" "$repo" "$version" "$expected" "$temp/components" "$prepared_plan"
 }
 
 # Wait for the complete script before doing any work when invoked as curl | sh.

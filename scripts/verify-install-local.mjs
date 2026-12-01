@@ -26,6 +26,7 @@ const voiceAssets = upstream ? [...new Set(manifest.dependencies.voice.map(asset
 const mirrorAssets = new Set(['xon-server-linux-x64.tar.gz', ...componentAssets].flatMap(asset => [asset, asset + '.sha256']));
 const planFile = upstream ? 'xon-install.json' : 'xon-release.json';
 mirrorAssets.add(planFile); mirrorAssets.add(planFile + '.sha256');
+if (manifest.installer) { mirrorAssets.add(manifest.installer.asset); mirrorAssets.add(manifest.installer.asset + '.sha256'); }
 const root = await mkdtemp(join(tmpdir(), 'xon-installed-smoke-'));
 const upstreamFiles = new Map();
 if (upstream) {
@@ -87,6 +88,12 @@ try {
     const entries = spawnSync('tar', ['-tzf', archive], { encoding: 'utf8' }).stdout.split('\n');
     assert.ok(entries.every(path => !path.startsWith('xon/node_modules/')), 'Xon release contains third-party npm packages');
     assert.ok(downloads.includes('nodejs.org' + new URL(upstreamNode.url).pathname));
+    if (manifest.installer) {
+      const coreIndex = downloads.indexOf('xon-server-linux-x64.tar.gz');
+      for (const entry of manifest.dependencies.base) assert.ok(downloads.indexOf(assetPath(entry)) < coreIndex, `${entry.name} downloaded after core`);
+      assert.doesNotMatch(install.stdout.split('[4/4]')[1], /准备.*依赖/);
+      assert.doesNotMatch(install.stderr, /ExperimentalWarning/);
+    }
     assert.ok(!downloads.some(path => /^xon-(node|claude|voice|livekit|onnx|opentelemetry|sharp|openai|ffmpeg)-/.test(path)));
   }
   if (manifest.format === 3) {

@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, access } from 'node:fs/promises';
 import { join, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 
@@ -21,6 +21,12 @@ export function parseEnvironment(text, label = 'runtime.env') {
 export async function runtimeEnvironment(path = configFile()) {
   try { return parseEnvironment(await readFile(process.env.XON_ENV_FILE ?? join(dirname(path), 'runtime.env'), 'utf8')); }
   catch (error) { if (error.code === 'ENOENT') return {}; throw error; }
+}
+export async function hasVoiceConfiguration() {
+  const runtime = await runtimeEnvironment();
+  if (runtime.XON_LIVEKIT_URL || process.env.XON_LIVEKIT_URL) return true;
+  try { await access(join(dirname(configFile()), 'livekit.env')); return true; }
+  catch (error) { if (error.code === 'ENOENT') return false; throw error; }
 }
 export function encodeEnvironment(values) {
   return Object.entries(values).map(([name, value]) => {

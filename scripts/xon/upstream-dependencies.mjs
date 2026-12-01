@@ -46,13 +46,14 @@ export function upstreamFixtureUrl(url) {
   return mirror.origin + '/' + upstream.hostname + upstream.pathname;
 }
 
-export async function cacheNpmArchive(entry, cache, request = downloadFile) {
+export async function cacheNpmArchive(entry, cache, request = downloadFile, { cacheOnly = false } = {}) {
   const { url, integrity, name } = entry;
   const filename = Buffer.from(integrity.slice(7), 'base64').toString('hex') + '.tgz';
   const archive = join(cache, filename);
   try {
     if ((await lstat(archive)).isFile() && await integrityOf(archive) === integrity) return archive;
   } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  if (cacheOnly) throw new Error(`${name} 的已校验缓存缺失或损坏，请重新运行安装。`);
   const temp = await mkdtemp(join(cache, '.download-'));
   try {
     const file = join(temp, 'package.tgz');
@@ -85,24 +86,34 @@ async function extract(entry, archive, destination) {
   if (metadata.name !== entry.name || metadata.version !== entry.version) throw new Error(`${entry.name} npm 包身份与锁文件不一致。`);
 }
 
-export async function ensureUpstreamDependencies(root, plan, group, { announce = console.log, request = downloadFile } = {}) {
+export async function prefetchUpstreamDependencies(plan, group, { request = downloadFile, progress = () => {}, cacheOnly = false } = {}) {
   const entries = validateDependencyPlan(plan)[group];
+  if (!entries) throw new Error('未知依赖分组。');
   const cache = resolve(process.env.XON_UPSTREAM_CACHE_DIR ??
     join(process.env.XON_INSTALL_DIR ?? join(homedir(), '.local/share/xon'), 'npm-cache'));
   await mkdir(cache, { recursive: true, mode: 0o700 });
+  const archives = new Map();
+  const unique = [...new Map(entries.map(entry => [entry.integrity, entry])).values()];
+  let done = 0;
+  progress(done, unique.length);
+  for (let i = 0; i < unique.length; i += 8) {
+    const results = await Promise.allSettled(unique.slice(i, i + 8).map(async entry => {
+      archives.set(entry.integrity, await cacheNpmArchive(entry, cache, request, { cacheOnly }));
+      progress(++done, unique.length);
+    }));
+    const failure = results.find(result => result.status === 'rejected');
+    if (failure) throw failure.reason;
+  }
+  return archives;
+}
+
+export async function ensureUpstreamDependencies(root, plan, group, { announce = console.log, request = downloadFile, cacheOnly = false } = {}) {
+  const entries = validateDependencyPlan(plan)[group];
   const stage = await mkdtemp(join(root, '.npm-install-'));
   const label = group === 'voice' ? 'LiveKit 连续语音依赖' : '服务端 npm 依赖';
   announce(`→ 准备${label}…`);
   try {
-    const archives = new Map();
-    const unique = [...new Map(entries.map(entry => [entry.integrity, entry])).values()];
-    for (let i = 0; i < unique.length; i += 8) {
-      const results = await Promise.allSettled(unique.slice(i, i + 8).map(async entry => {
-        archives.set(entry.integrity, await cacheNpmArchive(entry, cache, request));
-      }));
-      const failure = results.find(result => result.status === 'rejected');
-      if (failure) throw failure.reason;
-    }
+    const archives = await prefetchUpstreamDependencies(plan, group, { request, cacheOnly });
     // A parent tarball must be unpacked before any locked nested dependency.
     for (const entry of [...entries].sort((a, b) => a.path.length - b.path.length)) {
       await extract(entry, archives.get(entry.integrity), join(stage, entry.path));

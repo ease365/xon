@@ -72,8 +72,12 @@ async function artifacts(t, repository = 'example/xon') {
   const locked = name => ({ path: 'node_modules/' + name, name, version: '1.0.0',
     url: `https://registry.npmjs.org/${name}/-/${name.split('/').at(-1)}-1.0.0.tgz`,
     integrity: 'sha512-' + Buffer.alloc(64).toString('base64') });
+  const helper = Buffer.from('isolated installer helper');
+  const installer = { asset: 'xon-installer.tar.gz', sha256: createHash('sha256').update(helper).digest('hex') };
+  await writeFile(join(root, installer.asset), helper);
+  await writeFile(join(root, installer.asset + '.sha256'), `${installer.sha256}  ${installer.asset}\n`);
   const manifest = { format: 4, dependencies: { base: [locked('fastify')], voice: [locked('onnxruntime-node')] },
-    version: plan.version, sourceCommit: sha, repository, platform: 'linux-x64' };
+    installer, version: plan.version, sourceCommit: sha, repository, platform: 'linux-x64' };
   await writeFile(join(root, 'xon/release.json'), JSON.stringify(manifest));
   assert.equal(spawnSync('tar', ['-czf', join(root, releaseAssets[0]), '-C', root, 'xon']).status, 0);
   await writeFile(join(root, 'xon-android-arm64.apk'), 'fixture apk');
@@ -81,7 +85,7 @@ async function artifacts(t, repository = 'example/xon') {
     const digest = createHash('sha256').update(await readFile(join(root, name))).digest('hex');
     await writeFile(join(root, `${name}.sha256`), `${digest}  ${name}\n`);
   }
-  const sidecar=JSON.stringify({format:manifest.format,version:manifest.version,repository:manifest.repository,platform:manifest.platform,server:{asset:'xon-server-linux-x64.tar.gz',sha256:createHash('sha256').update(await readFile(join(root,'xon-server-linux-x64.tar.gz'))).digest('hex')}});
+  const sidecar=JSON.stringify({format:manifest.format,version:manifest.version,repository:manifest.repository,platform:manifest.platform,dependencies:manifest.dependencies,installer,server:{asset:'xon-server-linux-x64.tar.gz',sha256:createHash('sha256').update(await readFile(join(root,'xon-server-linux-x64.tar.gz'))).digest('hex')}});
   await writeFile(join(root,'xon-install.json'),sidecar);
   await writeFile(join(root,'xon-install.json.sha256'),`${createHash('sha256').update(sidecar).digest('hex')}  xon-install.json\n`);
   await writeFile(join(root, 'install.sh'), '#!/bin/sh\nrepo=${XON_REPO:-' + repository + '}\n');
@@ -162,6 +166,8 @@ test('a separately checksummed download plan must still match the core release a
   for (const altered of [
     { ...sidecar, repository: 'different/repo' },
     { ...sidecar, server: { ...sidecar.server, sha256: '0'.repeat(64) } },
+    { ...sidecar, dependencies: { ...sidecar.dependencies, base: [] } },
+    { ...sidecar, installer: { ...sidecar.installer, sha256: '0'.repeat(64) } },
   ]) {
     const data = JSON.stringify(altered);
     await writeFile(join(directory, 'xon-install.json'), data);

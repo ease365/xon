@@ -169,9 +169,9 @@ curl -fsSL https://raw.githubusercontent.com/ease365/xon/main/install.sh | sh
 
 安装入口使用 `main` 分支的 `install.sh`，默认从官方仓库 `ease365/xon` 下载。使用 Fork 时，将 URL 换为 Fork 地址，并在管道右侧用 `XON_REPO=所有者/仓库` 指定发布仓库。脚本从已发布 Release 下载服务端，默认只选正式版；仓库只有测试版时，必须显式设置 `XON_VERSION`。也可从对应 Release 下载已填入仓库地址的 `install.sh`，执行 `XON_VERSION=0.0.1-alpha.2 sh install.sh`。修改 `main` 上的安装器时，需保持对已发布安装包的兼容。
 
-安装依次执行「检查安装环境 → 依赖下载 → Xon Server 下载 → 校验并安装」，以 `[1/4]` 等编号紧凑分组。标题为 `XON Server Installer`，副标题为「手机访问云服务器上的Agent」；终端使用冰蓝色文字强调步骤、绿色 `✓` 表示完成、`→` 表示进行中、`!` 表示失败，不修改终端背景。`NO_COLOR` 可关闭颜色，`TERM=dumb` 或非交互日志使用纯文本；安装成功后显示底部横线，再进入首次配置或给出后续命令。
+安装依次执行「检查安装环境 → 依赖下载 → Xon Server 下载 → 校验并安装」，以 `[1/4]` 等编号紧凑分组，各步内容统一缩进两格。标题为 `XON Server Installer`，副标题为「手机访问云服务器上的Agent」；交互终端使用冰蓝色文字强调步骤、绿色 `✓` 表示完成、`→` 表示进行中、`!` 表示失败，不修改终端背景。非空的 `NO_COLOR` 可关闭颜色，非交互日志使用纯文本；`TERM=dumb` 仅关闭单行动态刷新，仍可显示颜色。安装成功后显示底部横线，再进入首次配置或给出后续命令。
 
-新版 format 4 安装先准备 Node.js，再从 Xon Release 下载服务端和安装清单。安装器根据服务端包里的锁定清单下载基础 npm 依赖，校验后解包到版本目录。归档缓存于 `~/.local/share/xon/npm-cache/`，每次复用都重新核对完整性值。终端在同一行更新 Node.js 和 Xon Server 的下载状态。旧 format 1/2/3 发布包仍可按原流程安装。
+新版 format 4 安装先准备 Node.js，通过同一 Release 的小型 Xon 安装引导和锁定清单，在第二步下载、校验基础 npm 依赖；升级已有连续语音配置时，也在第二步准备 LiveKit 依赖。每组依赖占一行，动态更新已完成包数。第三步下载 Xon Server，第四步重新核对下载清单与核心包的一致性、校验缓存、解包依赖并安装，不再发起依赖下载。归档缓存于 `~/.local/share/xon/npm-cache/`，每次复用都重新核对完整性值。旧 format 1/2/3 和未包含安装引导的早期 format 4 发布包仍按原流程兼容安装；这些旧包的依赖准备位置保持原有行为。
 
 从旧版升级时可使用上面的一行安装命令取得最新安装器，完成后继续使用 `xon upgrade`。
 
@@ -273,7 +273,7 @@ npm run build:release -- --version 0.0.1-alpha.1 --repository ease365/xon
 node scripts/verify-install-local.mjs artifacts/releases/0.0.1-alpha.1
 ```
 
-构建器编译服务端，并从源码的 `package-lock.json` 生成 Linux x64 生产依赖清单。输出服务端包 `xon-server-linux-x64.tar.gz`、安装清单 `xon-install.json`、两份 SHA-256 校验文件和 `install.sh`。清单记录固定 npm 下载地址和完整性值，第三方归档由安装器直接从上游获取。
+构建器编译服务端，并从源码的 `package-lock.json` 生成 Linux x64 生产依赖清单。输出服务端包 `xon-server-linux-x64.tar.gz`、仅含 Xon 下载工具的小型安装引导 `xon-installer.tar.gz`、安装清单 `xon-install.json`、三份 SHA-256 校验文件和 `install.sh`。安装清单与核心包共同绑定引导校验值、固定 npm 下载地址和完整性值，第三方归档由安装器直接从上游获取。
 
 实际安装验证先获取并校验官方归档，再通过 loopback 镜像，以临时配置、端口和假 CLI 验证基础安装、连续语音依赖及升级。
 
@@ -298,7 +298,7 @@ node scripts/verify-install-local.mjs artifacts/releases/0.0.1-alpha.1
 2. 进入 **Actions → Xon release → Run workflow**，分支选择 `main`，填写如 `v0.0.1-alpha.1` 的版本号。
 3. 流程先检查签名配置与版本，再将本次 `main` 提交固定为标签；已有同名标签必须指向同一提交。两端构建使用这个提交，已公开的版本不能重建覆盖。
 4. 等待服务端构建、假 CLI 隔离安装验证，以及 Flutter 检查、Release APK 构建和签名核对全部通过。
-5. 在 Releases 检查生成的草稿和 8 个附件，包括 5 个服务端文件、APK、APK 校验文件及 Android 版本和签名声明。Alpha/Beta/RC 会自动标记为 Pre-release。
+5. 在 Releases 检查生成的草稿和 10 个附件，包括 7 个服务端文件、APK、APK 校验文件及 Android 版本和签名声明。Alpha/Beta/RC 会自动标记为 Pre-release。
 6. 检查后点击 Publish release，即可使用安装命令；无需额外同步安装入口。首个测试版安装时使用上面的 `XON_VERSION` 命令。
 
 也支持直接推送已合入 `main` 的 `v*` 标签来构建；流程不会移动同名标签。重试可恢复已有草稿，保留用户填写的标题和说明，匹配校验值的附件会跳过；已公开的版本拒绝修改。

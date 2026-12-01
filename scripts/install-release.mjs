@@ -3,8 +3,9 @@ import { join, dirname, resolve, relative, isAbsolute } from 'node:path';
 import { homedir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { openSync, closeSync } from 'node:fs';
-import { optionalJson, configFile } from './xon/environment.mjs';
+import { optionalJson, configFile, hasVoiceConfiguration } from './xon/environment.mjs';
 import { runningDataDirectory } from './xon/service-instance.mjs';
 import { requireIdle, requireDatabaseVersion } from './xon/service-state.mjs';
 import { configureShellPath, shellQuote } from './xon/shell-path.mjs';
@@ -12,13 +13,23 @@ import { releaseVersion } from './xon/release-version.mjs';
 import { ensureVoiceComponent, ensureReleaseComponents } from './xon/components.mjs';
 import { sameTree } from './xon/same-tree.mjs';
 import { ensureUpstreamDependencies } from './xon/upstream-dependencies.mjs';
+import { installMessage, installRule } from './xon/install-output.mjs';
 
 async function main() {
-  const [candidate, repository, tag, digest, archiveDirectory] = process.argv.slice(2);
+  const [candidate, repository, tag, digest, archiveDirectory, preparedPlan] = process.argv.slice(2);
   if (!candidate || !/^[a-f0-9]{64}$/i.test(digest ?? '')) throw new Error('安装参数无效。');
   const manifest = await optionalJson(join(candidate, 'release.json'));
   if (!manifest || ![1, 2, 3, 4].includes(manifest.format) || !Number.isSafeInteger(manifest.databaseSchema) || manifest.platform !== 'linux-x64' || releaseVersion(manifest.version).tag !== tag || manifest.repository !== repository) throw new Error('安装包版本、仓库或平台不匹配。');
   if (process.platform !== 'linux' || process.arch !== 'x64') throw new Error('安装包仅支持 Linux x64。');
+  if (preparedPlan) {
+    const plan = await optionalJson(preparedPlan);
+    if (manifest.format !== 4 || !plan || plan.format !== manifest.format || plan.version !== manifest.version ||
+        plan.repository !== repository || plan.platform !== manifest.platform ||
+        plan.server?.asset !== 'xon-server-linux-x64.tar.gz' || plan.server.sha256 !== digest ||
+        !isDeepStrictEqual(plan.installer, manifest.installer) || !isDeepStrictEqual(plan.dependencies, manifest.dependencies)) {
+      throw new Error('依赖下载清单与安装包不一致，保留原安装。');
+    }
+  }
   const checkDatabase = async () => {
     const path = configFile();
     const config = await optionalJson(path);
@@ -29,7 +40,7 @@ async function main() {
   await checkDatabase();
   const root = resolve(process.env.XON_INSTALL_DIR ?? join(homedir(), '.local/share/xon'));
   const bin = resolve(process.env.XON_BIN_DIR ?? join(homedir(), '.local/bin'));
-  console.log(`  · 安装位置：${root}`);
+  installMessage(`· 安装位置：${root}`);
   for (const path of [root, bin]) await mkdir(path, { recursive: true, mode: 0o700 });
   const marker = join(root, 'installation.json'), current = join(root, 'current'), launcher = join(bin, 'xon');
   const lock = join(root, 'install.lock');
@@ -74,13 +85,10 @@ async function main() {
     }
     await check(stage);
     if (manifest.format === 3) await ensureReleaseComponents(stage, manifest.requiredComponents, { archiveDirectory, announce() {} });
-    if (manifest.format === 4) await ensureUpstreamDependencies(stage, manifest.dependencies, 'base');
-    const { runtimeEnvironment } = await import('./xon/environment.mjs');
-    const runtime = await runtimeEnvironment();
-    let savedVoice = false;
-    try { await lstat(join(dirname(configFile()), 'livekit.env')); savedVoice = true; } catch (error) { if (error.code !== 'ENOENT') throw error; }
-    const withVoice = Boolean(runtime.XON_LIVEKIT_URL || process.env.XON_LIVEKIT_URL || savedVoice);
-    if (manifest.format >= 2 && withVoice) await ensureVoiceComponent(stage);
+    const dependencyOptions = { cacheOnly: Boolean(preparedPlan), announce: preparedPlan ? () => {} : installMessage };
+    if (manifest.format === 4) await ensureUpstreamDependencies(stage, manifest.dependencies, 'base', dependencyOptions);
+    const withVoice = await hasVoiceConfiguration();
+    if (manifest.format >= 2 && withVoice) await ensureVoiceComponent(stage, dependencyOptions);
     let destination = releasePath;
     if (installed?.digest === digest && previousPath?.startsWith(releasePath + '-') &&
         dirname(previousPath) === releases && await sameTree(stage, previousPath)) {
@@ -93,7 +101,7 @@ async function main() {
     }
     const probe = spawnSync(join(destination, 'bin/xon'), ['_check-release', ...(manifest.format === 3 ? ['--required'] : []), ...(withVoice ? ['--voice'] : [])], { stdio: 'ignore', timeout: 60000 });
     if (probe.status !== 0) throw new Error('安装包无法在本机运行；原安装未改动。');
-    console.log('✓ 服务端生产依赖、SQLite 和 Agent 历史读取模块检查通过。');
+    installMessage('✓ 服务端生产依赖、SQLite 和 Agent 历史读取模块检查通过。');
     await checkDatabase();
     // Record ownership first. If interrupted between these atomic renames, the
     // next installer can finish safely instead of mistaking our link for an
@@ -106,11 +114,14 @@ async function main() {
     if (!executable) { await symlink(join(current, 'bin/xon'), launcher); createdLauncher = true; }
     if (process.env.XON_NO_MODIFY_PATH !== '1') {
       try { await configureShellPath(bin); }
-      catch { console.log('未能自动配置命令路径，请手动将命令目录加入 PATH。'); }
+      catch { installMessage('未能自动配置命令路径，请手动将命令目录加入 PATH。'); }
     }
-    console.log(`Xon ${manifest.version} 已安装。配置、配对和聊天数据未修改；服务未重启。`);
-    if (!process.env.PATH?.split(':').includes(bin)) console.log(`当前终端请执行：export PATH=${shellQuote(bin)}:"$PATH"\n或直接运行 ${launcher}。新终端会加载已保存的路径。`);
-    if (!firstInstall) console.log('✓ 升级完成，保留现有配置；服务未重启。任务结束后可运行 xon restart 启用新版。');
+    installMessage(`Xon ${manifest.version} 已安装。配置、配对和聊天数据未修改；服务未重启。`);
+    if (!process.env.PATH?.split(':').includes(bin)) {
+      installMessage(`当前终端请执行：export PATH=${shellQuote(bin)}:"$PATH"`);
+      installMessage(`或直接运行 ${launcher}。新终端会加载已保存的路径。`);
+    }
+    if (!firstInstall) installMessage('✓ 升级完成，保留现有配置；服务未重启。任务结束后可运行 xon restart 启用新版。');
   } catch (error) {
     if (moved) {
       if (previous) { const rollback = `${current}.${randomUUID()}.tmp`; await symlink(previous, rollback); await rename(rollback, current); }
@@ -123,7 +134,7 @@ async function main() {
     }
     throw error;
   } finally { if (stage) await rm(stage, { recursive: true, force: true }); await rm(lock, { recursive: true, force: true }); }
-  console.log('─'.repeat(36));
+  installRule();
   if (firstInstall && process.stdout.isTTY && process.env.XON_NO_SETUP !== '1') {
     let terminal;
     try {

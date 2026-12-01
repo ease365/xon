@@ -53,8 +53,11 @@ export async function validateReleaseAssets(directory, plan, repository) {
   if (server.format !== 4) throw new Error('服务端安装包必须声明上游依赖。');
   validateDependencyPlan(server.dependencies);
   const sidecar = JSON.parse(contents.get('xon-install.json'));
+  const bootstrap = { asset: 'xon-installer.tar.gz', sha256: createHash('sha256').update(contents.get('xon-installer.tar.gz')).digest('hex') };
+  if (!isDeepStrictEqual(server.installer, bootstrap)) throw new Error('安装引导与服务端发布声明不一致。');
   const expectedPlan = {
     format: server.format, version: server.version, repository, platform: server.platform,
+    dependencies: server.dependencies, installer: bootstrap,
     server: { asset: 'xon-server-linux-x64.tar.gz', sha256: createHash('sha256').update(contents.get('xon-server-linux-x64.tar.gz')).digest('hex') },
   };
   if (!isDeepStrictEqual(sidecar, expectedPlan)) throw new Error('发布清单与核心安装包不一致。');
