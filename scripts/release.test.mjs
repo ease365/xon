@@ -8,6 +8,7 @@ import { createHash, X509Certificate } from 'node:crypto';
 import { releaseVersion, compareVersions, androidBuildNumber, releaseAssets } from './xon/release-version.mjs';
 import { signingEnvironment, verifyAndroidMetadata } from './build-android-release.mjs';
 import { prepareRelease, createReleaseDraft, validateReleaseAssets } from './release.mjs';
+import { componentKeys, requiredComponents, voiceComponents } from './xon/component-catalog.mjs';
 
 // Public fixture certificate only; no private key is stored in the repository.
 const signingCertificate = `-----BEGIN CERTIFICATE-----
@@ -70,20 +71,24 @@ async function artifacts(t) {
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'xon'));
   const components = {};
-  for (const name of ['node', 'voice']) {
+  for (const name of ['node', ...componentKeys]) {
     const asset = `xon-${name}-linux-x64.tar.gz`;
     await writeFile(join(root, asset), `${name} fixture`);
     const digest = createHash('sha256').update(await readFile(join(root, asset))).digest('hex');
     await writeFile(join(root, `${asset}.sha256`), `${digest}  ${asset}\n`);
-    components[name] = { asset, sha256: digest };
+    components[name] = { asset, sha256: digest, ...(name === 'node' ? {} : { manifestSha256:'a'.repeat(64), packages:[`fixture-${name}`], requires:[] }) };
   }
-  await writeFile(join(root, 'xon/release.json'), JSON.stringify({ format: 2, components, version: plan.version, sourceCommit: sha, repository: 'example/xon', platform: 'linux-x64' }));
+  const manifest={format:3,components,requiredComponents,voiceComponents,version:plan.version,sourceCommit:sha,repository:'example/xon',platform:'linux-x64'};
+  await writeFile(join(root, 'xon/release.json'), JSON.stringify(manifest));
   assert.equal(spawnSync('tar', ['-czf', join(root, releaseAssets[0]), '-C', root, 'xon']).status, 0);
   await writeFile(join(root, 'xon-android-arm64.apk'), 'fixture apk');
   for (const name of ['xon-server-linux-x64.tar.gz', 'xon-android-arm64.apk']) {
     const digest = createHash('sha256').update(await readFile(join(root, name))).digest('hex');
     await writeFile(join(root, `${name}.sha256`), `${digest}  ${name}\n`);
   }
+  const sidecar=JSON.stringify({...manifest,server:{asset:'xon-server-linux-x64.tar.gz',sha256:createHash('sha256').update(await readFile(join(root,'xon-server-linux-x64.tar.gz'))).digest('hex')}});
+  await writeFile(join(root,'xon-release.json'),sidecar);
+  await writeFile(join(root,'xon-release.json.sha256'),`${createHash('sha256').update(sidecar).digest('hex')}  xon-release.json\n`);
   await writeFile(join(root, 'install.sh'), '#!/bin/sh\nrepo=${XON_REPO:-example/xon}\n');
   await writeFile(join(root, 'xon-android-arm64.json'), JSON.stringify({ version: plan.version, sourceCommit: sha, buildNumber: 77, applicationId: 'dev.xon.xon', certificateSha256: 'A'.repeat(64) }));
   return root;
@@ -146,6 +151,20 @@ test('mismatched package hashes and source commits cannot reach GitHub release c
   await writeFile(metadata, original);
   await writeFile(join(directory, 'xon-android-arm64.apk'), 'modified');
   await assert.rejects(validateReleaseAssets(directory, plan, options.repository), /校验失败/);
+});
+
+test('a separately checksummed download plan must still match the core release and its archive', async t => {
+  const directory = await artifacts(t);
+  const sidecar = JSON.parse(await readFile(join(directory, 'xon-release.json'), 'utf8'));
+  for (const altered of [
+    { ...sidecar, requiredComponents: [] },
+    { ...sidecar, server: { ...sidecar.server, sha256: '0'.repeat(64) } },
+  ]) {
+    const data = JSON.stringify(altered);
+    await writeFile(join(directory, 'xon-release.json'), data);
+    await writeFile(join(directory, 'xon-release.json.sha256'), `${createHash('sha256').update(data).digest('hex')}  xon-release.json\n`);
+    await assert.rejects(validateReleaseAssets(directory, plan, 'example/xon'), /发布清单与核心安装包不一致/);
+  }
 });
 
 test('APK metadata verification checks the actual identity, version, ABI and signing certificate', () => {

@@ -34,10 +34,16 @@ async function main() {
     if (!compatibleNode(process.versions.node)) throw new Error('需要 Node.js 22.16+。');
     if (release?.format === 1 && process.versions.node !== release.nodeVersion) throw new Error('运行时版本不匹配。');
     await import('node:sqlite');
-    const dependencies = ['fastify', '@anthropic-ai/claude-agent-sdk'];
+    const dependencies = ['fastify'];
+    if (release?.format !== 3 || args.includes('--required')) dependencies.push('@anthropic-ai/claude-agent-sdk');
     if (!release || release.format === 1 || args.includes('--voice')) dependencies.push('@livekit/rtc-node', '@livekit/agents-plugin-silero', 'onnxruntime-node');
+    if (release?.format === 3 && args.includes('--voice')) dependencies.push('@livekit/agents');
     for (const dependency of dependencies) await import(dependency);
     await import('../server/dist/src/config.js');
+    if (release?.format === 3) {
+      await import('../server/dist/src/api/server.js');
+      await import('../server/dist/src/adapters/registry.js');
+    }
     const { schemaVersion } = await import('../server/dist/src/storage/migrations.js');
     if (release && release.databaseSchema !== schemaVersion) throw new Error('数据库版本声明不匹配。');
     console.log('发布包运行时检查通过。'); return;

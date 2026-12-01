@@ -9,7 +9,7 @@ import { runningDataDirectory } from './xon/service-instance.mjs';
 import { requireIdle, requireDatabaseVersion } from './xon/service-state.mjs';
 import { configureShellPath, shellQuote } from './xon/shell-path.mjs';
 import { releaseVersion } from './xon/release-version.mjs';
-import { ensureVoiceComponent } from './xon/components.mjs';
+import { ensureVoiceComponent, ensureReleaseComponents } from './xon/components.mjs';
 
 async function fileDigest(path) {
   const hash = createHash('sha256');
@@ -43,10 +43,10 @@ async function sameRelease(expected, installed) {
 }
 
 async function main() {
-  const [candidate, repository, tag, digest] = process.argv.slice(2);
+  const [candidate, repository, tag, digest, archiveDirectory] = process.argv.slice(2);
   if (!candidate || !/^[a-f0-9]{64}$/i.test(digest ?? '')) throw new Error('安装参数无效。');
   const manifest = await optionalJson(join(candidate, 'release.json'));
-  if (!manifest || ![1, 2].includes(manifest.format) || !Number.isSafeInteger(manifest.databaseSchema) || manifest.platform !== 'linux-x64' || releaseVersion(manifest.version).tag !== tag || manifest.repository !== repository) throw new Error('安装包版本、仓库或平台不匹配。');
+  if (!manifest || ![1, 2, 3].includes(manifest.format) || !Number.isSafeInteger(manifest.databaseSchema) || manifest.platform !== 'linux-x64' || releaseVersion(manifest.version).tag !== tag || manifest.repository !== repository) throw new Error('安装包版本、仓库或平台不匹配。');
   if (process.platform !== 'linux' || process.arch !== 'x64') throw new Error('安装包仅支持 Linux x64。');
   const checkDatabase = async () => {
     const path = configFile();
@@ -58,6 +58,7 @@ async function main() {
   await checkDatabase();
   const root = resolve(process.env.XON_INSTALL_DIR ?? join(homedir(), '.local/share/xon'));
   const bin = resolve(process.env.XON_BIN_DIR ?? join(homedir(), '.local/bin'));
+  console.log(`  · 安装位置：${root}`);
   for (const path of [root, bin]) await mkdir(path, { recursive: true, mode: 0o700 });
   const marker = join(root, 'installation.json'), current = join(root, 'current'), launcher = join(bin, 'xon');
   const lock = join(root, 'install.lock');
@@ -101,12 +102,13 @@ async function main() {
       }
     }
     await check(stage);
+    if (manifest.format === 3) await ensureReleaseComponents(stage, manifest.requiredComponents, { archiveDirectory, announce() {} });
     const { runtimeEnvironment } = await import('./xon/environment.mjs');
     const runtime = await runtimeEnvironment();
     let savedVoice = false;
     try { await lstat(join(dirname(configFile()), 'livekit.env')); savedVoice = true; } catch (error) { if (error.code !== 'ENOENT') throw error; }
     const withVoice = Boolean(runtime.XON_LIVEKIT_URL || process.env.XON_LIVEKIT_URL || savedVoice);
-    if (manifest.format === 2 && withVoice) await ensureVoiceComponent(stage);
+    if (manifest.format >= 2 && withVoice) await ensureVoiceComponent(stage);
     let destination = releasePath;
     if (installed?.digest === digest && previousPath?.startsWith(releasePath + '-') &&
         dirname(previousPath) === releases && await sameRelease(stage, previousPath)) {
@@ -117,7 +119,7 @@ async function main() {
       await rename(stage, destination);
       stage = undefined;
     }
-    const probe = spawnSync(join(destination, 'bin/xon'), ['_check-release', ...(withVoice ? ['--voice'] : [])], { stdio: 'ignore', timeout: 60000 });
+    const probe = spawnSync(join(destination, 'bin/xon'), ['_check-release', ...(manifest.format === 3 ? ['--required'] : []), ...(withVoice ? ['--voice'] : [])], { stdio: 'ignore', timeout: 60000 });
     if (probe.status !== 0) throw new Error('安装包无法在本机运行；原安装未改动。');
     console.log('✓ 服务端生产依赖、SQLite 和 Agent 历史读取模块检查通过。');
     await checkDatabase();
@@ -149,6 +151,7 @@ async function main() {
     }
     throw error;
   } finally { if (stage) await rm(stage, { recursive: true, force: true }); await rm(lock, { recursive: true, force: true }); }
+  console.log('─'.repeat(36));
   if (firstInstall && process.stdout.isTTY && process.env.XON_NO_SETUP !== '1') {
     let terminal;
     try {

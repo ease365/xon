@@ -8,7 +8,10 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { releaseVersion } from './xon/release-version.mjs';
 import { nodeVersion } from './xon/runtime.mjs';
-import { pruneClaudeExecutable, splitVoice, pack } from './release-components.mjs';
+import { pruneClaudeExecutable, pack } from './release-components.mjs';
+import { splitDependencies } from './split-release-dependencies.mjs';
+import { componentKeys, requiredComponents, voiceComponents } from './xon/component-catalog.mjs';
+import { ensureReleaseComponents } from './xon/components.mjs';
 
 const source = fileURLToPath(new URL('../', import.meta.url));
 function run(binary, args, options = {}) {
@@ -60,7 +63,7 @@ try {
   await pruneClaudeExecutable(packageRoot);
   await mkdir(output, { recursive: true });
   const nodeComponent = await pack({ parent: packageRoot, entry: 'runtime' }, 'xon-node-linux-x64', output);
-  const voiceComponent = await splitVoice(packageRoot, temporary, output);
+  const dependencyComponents = await splitDependencies(packageRoot, temporary, output);
   const paths = ['server/dist/src', 'scripts/xon', 'scripts/xon.mjs', 'scripts/install-release.mjs', 'scripts/server-process.mjs', 'scripts/setup-livekit.mjs', 'scripts/export-runtime-env.mjs', 'bin/xon'];
   for (const path of paths) {
     await mkdir(dirname(join(packageRoot, path)), { recursive: true }); await cp(join(source, path), join(packageRoot, path), { recursive: true });
@@ -68,22 +71,26 @@ try {
   await chmod(join(packageRoot, 'bin/xon'), 0o755);
   const commit = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: source, encoding: 'utf8' });
   const { schemaVersion } = await import(new URL('../server/dist/src/storage/migrations.js', import.meta.url));
-  await writeFile(join(packageRoot, 'release.json'), JSON.stringify({ format: 2, version, repository, platform: 'linux-x64', nodeVersion, components: { node: { ...nodeComponent, version: nodeVersion }, voice: voiceComponent }, databaseSchema: schemaVersion, sourceCommit: commit.status === 0 ? commit.stdout.trim() : null }, null, 2) + '\n');
+  const manifest = { format: 3, version, repository, platform: 'linux-x64', nodeVersion,
+    components: { node: { ...nodeComponent, version: nodeVersion }, ...dependencyComponents }, requiredComponents, voiceComponents,
+    databaseSchema: schemaVersion, sourceCommit: commit.status === 0 ? commit.stdout.trim() : null };
+  await writeFile(join(packageRoot, 'release.json'), JSON.stringify(manifest, null, 2) + '\n');
   const installer = (await readFile(join(source, 'install.sh'), 'utf8')).replaceAll('__XON_REPOSITORY__', repository);
   await writeFile(join(packageRoot, 'install.sh'), installer, { mode: 0o755 });
   run(node, [join(packageRoot, 'scripts/xon.mjs'), '_check-release'], { cwd: packageRoot, env });
-  // Test the exact detached ONNX files, then remove temporary links before packing core.
-  for (const name of ['onnxruntime-node', 'onnxruntime-common']) {
-    const { symlink } = await import('node:fs/promises');
-    await symlink(join(temporary, 'voice/node_modules', name), join(packageRoot, 'node_modules', name));
-  }
+  await ensureReleaseComponents(packageRoot, componentKeys, { archiveDirectory: output, cacheDirectory: join(temporary, 'component-cache'), announce() {} });
+  run(node, [join(packageRoot, 'scripts/xon.mjs'), '_check-release', '--required'], { cwd: packageRoot, env });
   run(node, [join(packageRoot, 'scripts/xon.mjs'), '_check-release', '--voice'], { cwd: packageRoot, env });
-  for (const name of ['onnxruntime-node', 'onnxruntime-common']) await rm(join(packageRoot, 'node_modules', name));
+  for (const descriptor of Object.values(dependencyComponents)) for (const name of descriptor.packages) await rm(join(packageRoot, 'node_modules', name), { recursive: true });
   await rm(runtime, { recursive: true });
   await mkdir(output, { recursive: true });
   const asset = 'xon-server-linux-x64.tar.gz', destination = join(output, asset);
   run('tar', ['-czf', destination, '-C', temporary, 'xon']);
-  await writeFile(`${destination}.sha256`, `${createHash('sha256').update(await readFile(destination)).digest('hex')}  ${asset}\n`);
+  const digest = createHash('sha256').update(await readFile(destination)).digest('hex');
+  await writeFile(`${destination}.sha256`, `${digest}  ${asset}\n`);
+  const sidecar = Buffer.from(JSON.stringify({ ...manifest, server: { asset, sha256: digest } }, null, 2) + '\n');
+  await writeFile(join(output, 'xon-release.json'), sidecar);
+  await writeFile(join(output, 'xon-release.json.sha256'), `${createHash('sha256').update(sidecar).digest('hex')}  xon-release.json\n`);
   await writeFile(join(output, 'install.sh'), installer, { mode: 0o755 });
   console.log(`发布文件已生成：${output}`);
 } finally { await rm(temporary, { recursive: true, force: true }); }

@@ -1,4 +1,4 @@
-import { getSessionInfo, getSessionMessages, listSessions, type SDKSessionInfo } from '@anthropic-ai/claude-agent-sdk';
+import type { SDKSessionInfo } from '@anthropic-ai/claude-agent-sdk';
 import { historySnapshot, historyTime, type HistoryMessage, type HistoryReader, type NativeSession } from '../../domain/history.js';
 import { wireList, wireObject, wireText } from '../native-wire.js';
 import { historyByteLimit } from '../history-io.js';
@@ -6,6 +6,8 @@ import { historyByteLimit } from '../history-io.js';
 const metadata = (s: SDKSessionInfo): NativeSession => ({ id: s.sessionId, cwd: s.cwd ?? '', title: s.customTitle ?? s.summary, createdAt: historyTime(s.createdAt), updatedAt: historyTime(s.lastModified) });
 export class ClaudeHistory implements HistoryReader {
   async *list(cwd: string, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const { listSessions } = await import('@anthropic-ai/claude-agent-sdk');
     for (let offset = 0; ; offset += 100) {
       signal.throwIfAborted();
       const page = await listSessions({ dir: cwd, includeWorktrees: false, limit: 100, offset });
@@ -15,6 +17,7 @@ export class ClaudeHistory implements HistoryReader {
   }
   async read(cwd: string, id: string, signal: AbortSignal) {
     signal.throwIfAborted();
+    const { getSessionInfo, getSessionMessages } = await import('@anthropic-ai/claude-agent-sdk');
     const before = await getSessionInfo(id, { dir: cwd });
     if (!before) throw new Error('history_missing');
     if (before.cwd !== cwd) throw new Error('history_project_mismatch');

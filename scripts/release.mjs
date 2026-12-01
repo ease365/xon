@@ -3,8 +3,10 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { githubReleaseApi, findRelease } from './github-release-api.mjs';
 import { releaseVersion, androidBuildNumber, releaseAssets } from './xon/release-version.mjs';
+import { componentKeys, componentAsset, componentPlan, requiredComponents, voiceComponents } from './xon/component-catalog.mjs';
 
 export async function prepareRelease(options) {
   const { event, ref, sha, signingReady, pubspec, runNumber } = options;
@@ -33,7 +35,7 @@ export async function prepareRelease(options) {
 export async function validateReleaseAssets(directory, plan, repository) {
   const contents = new Map();
   for (const name of releaseAssets) contents.set(name, await readFile(join(directory, name)));
-  for (const name of ['xon-server-linux-x64.tar.gz', 'xon-android-arm64.apk', 'xon-node-linux-x64.tar.gz', 'xon-voice-linux-x64.tar.gz']) {
+  for (const name of releaseAssets.filter(name => name.endsWith('.sha256')).map(name => name.slice(0, -7))) {
     const actual = createHash('sha256').update(contents.get(name)).digest('hex');
     if (contents.get(`${name}.sha256`).toString().trim() !== `${actual}  ${name}`) throw new Error(`安装包校验失败：${name}`);
   }
@@ -48,10 +50,13 @@ export async function validateReleaseAssets(directory, plan, repository) {
   if (server.version !== plan.version || server.sourceCommit !== plan.sha || server.repository !== repository || server.platform !== 'linux-x64') {
     throw new Error('服务端版本、仓库或构建提交不一致。');
   }
-  if (server.format !== 2) throw new Error('服务端安装包必须包含按需组件声明。');
-  for (const [key, asset] of [['node', 'xon-node-linux-x64.tar.gz'], ['voice', 'xon-voice-linux-x64.tar.gz']]) {
+  if (server.format !== 3 || !isDeepStrictEqual(server.requiredComponents, requiredComponents) || !isDeepStrictEqual(server.voiceComponents, voiceComponents)) throw new Error('服务端安装包必须包含完整的逐项组件声明。');
+  componentPlan(server, [...requiredComponents, ...voiceComponents]);
+  for (const [key, asset] of ['node', ...componentKeys].map(key => [key, componentAsset(key)])) {
     if (server.components?.[key]?.asset !== asset || server.components[key].sha256 !== createHash('sha256').update(contents.get(asset)).digest('hex')) throw new Error('组件与服务端发布声明不一致。');
   }
+  const { server: sidecarServer, ...sidecar } = JSON.parse(contents.get('xon-release.json'));
+  if (!isDeepStrictEqual(sidecar, server) || sidecarServer?.asset !== 'xon-server-linux-x64.tar.gz' || sidecarServer.sha256 !== createHash('sha256').update(contents.get(sidecarServer.asset)).digest('hex')) throw new Error('发布清单与核心安装包不一致。');
   const installer = contents.get('install.sh').toString();
   if (installer.includes('__XON_REPOSITORY__') || !installer.split('\n').includes('repo=${XON_REPO:-' + repository + '}')) {
     throw new Error('安装脚本仓库不一致。');

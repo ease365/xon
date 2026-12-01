@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { githubReleaseApi } from './github-release-api.mjs';
-import { releaseVersion, compareVersions, releaseAssets } from './xon/release-version.mjs';
+import { releaseVersion, compareVersions, releaseAssets, legacyReleaseAssets } from './xon/release-version.mjs';
 
 export async function publishInstaller({ repository, token, request = fetch }) {
   const api = githubReleaseApi({ repository, token, request });
@@ -22,10 +22,11 @@ export async function publishInstaller({ repository, token, request = fetch }) {
   const stable = candidates.filter(release => !release.prerelease);
   const release = (stable.length ? stable : candidates).sort((a, b) => compareVersions(b.tag_name, a.tag_name))[0];
   if (!release) throw new Error('没有可用的已发布 Xon Release。');
-  // Older complete releases contain six assets. New split releases must carry
-  // all four component assets together; never publish a half-built entry.
+  // Keep already-published complete/ONNX-only releases usable; new component
+  // releases must contain the sidecar and every dependency asset together.
   const split = release.assets?.some(asset => asset.name.startsWith('xon-node-') || asset.name.startsWith('xon-voice-'));
-  for (const name of split ? releaseAssets : releaseAssets.slice(0, 6)) {
+  const granular = release.assets?.some(asset => releaseAssets.slice(8).includes(asset.name));
+  for (const name of granular ? releaseAssets : split ? legacyReleaseAssets : legacyReleaseAssets.slice(0, 6)) {
     if (release.assets?.filter(asset => asset.name === name && asset.state === 'uploaded').length !== 1) {
       throw new Error(`Release 缺少完整资产：${name}`);
     }

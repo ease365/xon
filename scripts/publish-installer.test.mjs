@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { publishInstaller } from './publish-installer.mjs';
-import { releaseAssets } from './xon/release-version.mjs';
+import { releaseAssets, legacyReleaseAssets } from './xon/release-version.mjs';
 
 function fixture(repository = 'example/xon') {
   const state = {
@@ -71,6 +71,8 @@ test('legacy complete releases remain publishable while partial split releases a
   const partial = fixture(); partial.state.release.assets.pop();
   await assert.rejects(publishInstaller(partial.options));
   assert.ok(partial.state.calls.every(call => call.method === 'GET'));
+  const oldSplit=fixture();oldSplit.state.release.assets=legacyReleaseAssets.map((name,index)=>({id:index+1,name,state:'uploaded'}));
+  assert.equal((await publishInstaller(oldSplit.options)).changed,true);
 });
 
 test('repeated publication is idempotent and a changed installer preserves branch history without force', async () => {

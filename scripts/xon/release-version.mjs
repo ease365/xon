@@ -1,3 +1,5 @@
+import { componentKeys, componentAsset } from './component-catalog.mjs';
+
 const identifier = '(?:0|[1-9][0-9]*)';
 const versionPattern = new RegExp(`^(${identifier})\\.(${identifier})\\.(${identifier})(?:-([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?$`);
 
@@ -42,9 +44,14 @@ export function androidBuildNumber(pubspec, runNumber) {
   return result;
 }
 
-export const releaseAssets = [
+export const legacyReleaseAssets = [
   'xon-server-linux-x64.tar.gz', 'xon-server-linux-x64.tar.gz.sha256', 'install.sh',
   'xon-android-arm64.apk', 'xon-android-arm64.apk.sha256', 'xon-android-arm64.json',
   'xon-node-linux-x64.tar.gz', 'xon-node-linux-x64.tar.gz.sha256',
   'xon-voice-linux-x64.tar.gz', 'xon-voice-linux-x64.tar.gz.sha256',
+];
+export const releaseAssets = [
+  ...legacyReleaseAssets.slice(0, 8),
+  ...componentKeys.flatMap(key => [componentAsset(key), componentAsset(key) + '.sha256']),
+  'xon-release.json', 'xon-release.json.sha256',
 ];

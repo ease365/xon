@@ -3,65 +3,99 @@
 main() {
 set -eu
 umask 077
-color='' reset=''
-if [ -t 1 ] && [ "${TERM:-}" != dumb ] && [ -z "${NO_COLOR+x}" ]; then color=$(printf '\033[36m'); reset=$(printf '\033[0m'); fi
+color='' success='' error='' reset=''
+if [ -t 1 ] && [ "${TERM:-}" != dumb ] && [ -z "${NO_COLOR+x}" ]; then
+  color=$(printf '\033[94m'); success=$(printf '\033[92m'); error=$(printf '\033[91m'); reset=$(printf '\033[0m')
+fi
 say() { printf '%s\n' "$*"; }
-step() { printf '\n%s◆ %s%s\n' "$color" "$*" "$reset"; }
-ok() { printf '✓ %s\n' "$*"; }
-fail() { printf '%s\n' "Xon 安装失败：$*" >&2; exit 1; }
-printf '\n%s────────────────────────────────────────────────────────────%s\n' "$color" "$reset"
-say '  Xon Server · 安装向导'
-say '  连接持续运行的云服务器或开发机，让 Agent 随时可用。'
-printf '%s────────────────────────────────────────────────────────────%s\n' "$color" "$reset"
+rule() { printf '%s────────────────────────────────────%s\n' "$color" "$reset"; }
+step() { printf '\n%s[%s]%s %s\n' "$color" "${1%% *}" "$reset" "${1#* }"; }
+ok() { printf '  %s✓%s %s\n' "$success" "$reset" "$*"; }
+fail() { if [ "${item_active:-0}" = 1 ]; then item_finish '失败'; fi; printf '%s\n' "Xon 安装失败：$*" >&2; exit 1; }
+printf '\n'
+rule
+printf '\n  %sXON%s  Server Installer\n' "$color" "$reset"
+say '  手机访问云服务器上的Agent'
+printf '\n'
+rule
 repo=${XON_REPO:-__XON_REPOSITORY__}
 printf '%s\n' "$repo" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$' || fail '请设置 XON_REPO=GitHub账号/仓库名，或使用 Release 中的 install.sh。'
 step '1/4 检查安装环境'
 [ "$(uname -s)" = Linux ] || fail '目前支持 Debian/Ubuntu Linux x64。'
 case "$(uname -m)" in x86_64|amd64) ;; *) fail '目前仅支持 x64。' ;; esac
-ok 'Linux x64'
 for tool in curl tar gzip mktemp grep cut rm mkdir readlink dirname awk wc sleep cat; do command -v "$tool" >/dev/null 2>&1 || fail "缺少 $tool，请先通过系统包管理器安装。"; done
-ok '下载与解包工具已就绪（curl、tar、gzip、coreutils）'
 if command -v sha256sum >/dev/null 2>&1; then checksum() { sha256sum "$1" | cut -d' ' -f1; }
 elif command -v shasum >/dev/null 2>&1; then checksum() { shasum -a 256 "$1" | cut -d' ' -f1; }
 else fail '缺少 sha256sum 或 shasum。'; fi
-ok 'SHA-256 校验工具已就绪'
-if command -v openssl >/dev/null 2>&1; then ok 'OpenSSL 已找到（首次配置证书时使用）'; else say '○ 未找到 OpenSSL；首次 setup 前请通过系统包管理器安装。'; fi
+ok 'Linux x64 · 安装工具已就绪'
+if ! command -v openssl >/dev/null 2>&1; then say '  · 未找到 OpenSSL；首次 setup 前请通过系统包管理器安装。'; fi
 version=${XON_VERSION:-latest}
-download_progress() {
-  [ -n "$download_label" ] || return 0
-  download_bytes=0
-  if [ -f "$download_destination" ]; then download_bytes=$(wc -c < "$download_destination"); fi
-  download_line=$(LC_ALL=C awk -v label="$download_label" -v bytes="$download_bytes" -v state="$1" '
+item_begin() {
+  item_label=$1 item_destination='' item_headers=/dev/null item_active=1 item_interactive=0
+  if [ -t 1 ] && [ "${TERM:-}" != dumb ]; then item_interactive=1; fi
+  item_update '检查中'
+}
+item_render() {
+  item_bytes=0
+  if [ -n "$item_destination" ] && [ -f "$item_destination" ]; then item_bytes=$(wc -c < "$item_destination"); fi
+  item_line=$(LC_ALL=C awk -v label="$item_label" -v bytes="$item_bytes" -v state="$1" -v measured="$item_destination" '
     /^HTTP\// { total=0 }
     tolower($1)=="content-length:" { total=$2+0 }
     END {
       percent="--%"
       if (total>0) { n=int(bytes/total*100); if(n>99)n=99; percent=n "%" }
-      if(state=="complete")percent="100%"
-      printf "下载 %s  %.1f MB · %s%s", label, bytes/1000000, percent, state=="failed"?"（失败）":""
-    }' "$download_headers")
-  if [ "$download_interactive" = 1 ]; then printf '\r\033[2K%s' "$download_line"; else printf '%s' "$download_line"; fi
-  if [ "$1" != running ]; then printf '\n'; fi
+      if(state=="完成")percent="100%"
+      printf "%s · %s", label, state
+      if(measured!="")printf " · %.1f MB · %s", bytes/1000000, percent
+    }' "$item_headers")
+  item_symbol='→' item_color=$color
+  case "$1" in
+    完成*) item_symbol='✓' item_color=$success ;;
+    失败|已取消) item_symbol='!' item_color=$error ;;
+    待*) item_symbol='·' item_color='' ;;
+  esac
+  if [ "$item_interactive" = 1 ]; then printf '\r\033[2K'; fi
+  printf '  %s%s%s %s' "$item_color" "$item_symbol" "$reset" "$item_line"
+}
+item_update() { if [ "$item_interactive" = 1 ]; then item_render "$1"; fi; }
+item_finish() { item_render "$1"; printf '\n'; item_active=0; }
+check_node() {
+  # Match runtime.mjs: Linux x64, Node >=22.16, and a working in-memory SQLite.
+  "$1" --input-type=module -e '
+    try {
+      const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(process.versions.node);
+      if (!match) process.exit(1);
+      const [major, minor] = match.slice(1).map(Number);
+      if (!(major > 22 || (major === 22 && minor >= 16)) || process.platform !== "linux" || process.arch !== "x64") process.exit(1);
+      const { DatabaseSync } = await import("node:sqlite");
+      const db = new DatabaseSync(":memory:"); db.exec("SELECT 1"); db.close();
+      console.log(process.execPath);
+    } catch { process.exit(1); }
+  ' 2>/dev/null
 }
 download() {
-  download_destination=$2 download_label=${3:-}
-  download_headers="$2.headers" download_errors="$2.errors" download_interactive=0
-  if [ -t 1 ] && [ "${TERM:-}" != dumb ]; then download_interactive=1; fi
+  download_headers="$2.headers" download_errors="$2.errors" download_http="$2.http" download_track=${3:-0} download_optional=${4:-0}
+  if [ "$download_track" = 1 ]; then item_destination=$2 item_headers=$download_headers; fi
   : > "$download_headers"
   if [ "${XON_INSTALL_TESTING:-}" = 1 ] && [ -n "${XON_TEST_RELEASE_BASE:-}" ]; then
-    curl -fsSL --max-time 30 --dump-header "$download_headers" "$1" -o "$2" 2> "$download_errors" &
+    curl -fsSL --max-time 30 --dump-header "$download_headers" -w '%{http_code}' "$1" -o "$2" > "$download_http" 2> "$download_errors" &
   else
-    curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 600 --retry 2 --dump-header "$download_headers" "$1" -o "$2" 2> "$download_errors" &
+    curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 600 --retry 2 --dump-header "$download_headers" -w '%{http_code}' "$1" -o "$2" > "$download_http" 2> "$download_errors" &
   fi
   download_pid=$!
   while kill -0 "$download_pid" 2>/dev/null; do
-    if [ "$download_interactive" = 1 ]; then download_progress running; fi
+    if [ "$download_track" = 1 ]; then item_update '下载中'; fi
     sleep 0.2
   done
   if wait "$download_pid"; then download_status=0; else download_status=$?; fi
   download_pid=''
-  if [ "$download_status" = 0 ]; then download_progress complete; else download_progress failed; cat "$download_errors" >&2; fi
-  rm -f "$download_headers" "$download_errors"
+  download_http_code=$(cat "$download_http")
+  if [ "$download_status" != 0 ] && ! { [ "$download_optional" = 1 ] && [ "$download_http_code" = 404 ]; }; then
+    if [ "${item_active:-0}" = 1 ]; then item_finish '失败'; fi
+    cat "$download_errors" >&2
+  fi
+  # Keep progress headers until the item finishes; checksum downloads have their own files.
+  rm -f "$download_errors" "$download_http"
   return "$download_status"
 }
 if [ "$version" = latest ]; then
@@ -78,63 +112,134 @@ if [ "${XON_INSTALL_TESTING:-}" = 1 ] && [ -n "${XON_TEST_RELEASE_BASE:-}" ]; th
 fi
 temp=$(mktemp -d)
 trap 'if [ -n "${download_pid:-}" ]; then kill "$download_pid" 2>/dev/null || :; wait "$download_pid" 2>/dev/null || :; fi; rm -rf "$temp"' 0
-trap 'exit 1' 1 2 15
+trap 'if [ "${item_active:-0}" = 1 ]; then item_finish "已取消"; fi; exit 1' 1 2 15
+step '2/4 依赖下载'
+item_begin 'Node.js'
+chosen='' runtime_downloaded=0
+system_node=$(command -v node || true)
+if [ -n "$system_node" ]; then chosen=$(check_node "$system_node") || chosen=''; fi
+if [ -n "$chosen" ]; then
+  case "$chosen" in
+    "${XON_INSTALL_DIR:-$HOME/.local/share/xon}/releases/"*) item_finish "完成（复用缓存 $("$chosen" --version)）" ;;
+    *) item_finish "完成（复用系统 $("$chosen" --version)）" ;;
+  esac
+else
+  cached_node="${XON_INSTALL_DIR:-$HOME/.local/share/xon}/current/runtime/bin/node"
+  if [ -x "$cached_node" ]; then chosen=$(check_node "$cached_node") || chosen=''; fi
+  if [ -n "$chosen" ]; then
+    item_finish "完成（复用缓存 $("$chosen" --version)）"
+  else
+    runtime_asset=xon-node-linux-x64.tar.gz
+    item_update '下载中'
+    if download "$base/$runtime_asset.sha256" "$temp/node.sha256" 0 1; then
+      node_expected=$(cut -d' ' -f1 "$temp/node.sha256")
+      printf '%s\n' "$node_expected" | grep -Eq '^[0-9a-fA-F]{64}$' || fail 'Node.js 校验文件无效。'
+      download "$base/$runtime_asset" "$temp/$runtime_asset" 1 || fail 'Node.js 下载失败。'
+      item_update '校验中'
+      [ "$(checksum "$temp/$runtime_asset")" = "$node_expected" ] || fail 'Node.js SHA-256 不匹配。'
+      tar -tzf "$temp/$runtime_asset" > "$temp/runtime-entries" || fail 'Node.js 压缩包无效。'
+      if grep -Eq '(^/|(^|/)\.\.(/|$))' "$temp/runtime-entries" || grep -Ev '^runtime(/|$)' "$temp/runtime-entries" | grep -q .; then fail 'Node.js 压缩包包含越界路径。'; fi
+      runtime_downloaded=1
+      item_finish '完成'
+    elif [ "$download_http_code" = 404 ]; then
+      # Older format-1 releases have no detached runtime; inspect their bundled Node later.
+      item_finish '待主包确认（旧版可能内置运行时）'
+    else fail '缺少 Node.js 校验文件。'; fi
+  fi
+fi
+bootstrap_node=$chosen
+if [ "$runtime_downloaded" = 1 ]; then
+  tar -xzf "$temp/$runtime_asset" --no-same-owner -C "$temp" || fail 'Node.js 解包失败。'
+  bootstrap_node="$temp/runtime/bin/node"
+  check_node "$bootstrap_node" >/dev/null || fail '下载的 Node.js 与当前系统不兼容。'
+fi
+mkdir "$temp/components"
+# New releases publish a small bootstrap plan. A 404 keeps older releases usable.
+if download "$base/xon-release.json.sha256" "$temp/release.sha256" 0 1; then
+  download "$base/xon-release.json" "$temp/release.json" || fail '发布清单下载失败。'
+  release_expected=$(cut -d' ' -f1 "$temp/release.sha256")
+  printf '%s\n' "$release_expected" | grep -Eq '^[0-9a-fA-F]{64}$' || fail '发布清单校验文件无效。'
+  [ "$(checksum "$temp/release.json")" = "$release_expected" ] || fail '发布清单 SHA-256 不匹配。'
+  [ -n "$bootstrap_node" ] || fail '发布清单需要兼容的 Node.js。'
+  "$bootstrap_node" --input-type=module - "$temp" "$repo" "$version" "${XON_COMPONENT_DIR:-${XON_INSTALL_DIR:-$HOME/.local/share/xon}/components}" <<'XON_COMPONENT_PLAN' || fail '发布清单无效。'
+import {readFileSync,writeFileSync,readdirSync,lstatSync} from 'node:fs';
+import {join} from 'node:path';
+import {createHash} from 'node:crypto';
+const [directory,repository,tag,cache]=process.argv.slice(2);
+const release=JSON.parse(readFileSync(join(directory,'release.json')));
+const hex=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+if(release.format!==3||release.repository!==repository||'v'+release.version!==tag||release.platform!=='linux-x64'||!Array.isArray(release.requiredComponents)||release.server?.asset!=='xon-server-linux-x64.tar.gz'||!hex(release.server.sha256))throw Error('release');
+const plan=[],visited=new Set(),active=new Set();
+function visit(key){
+  if(visited.has(key))return;
+  if(typeof key!=='string'||!/^(claude|livekit|onnx|opentelemetry|sharp|openai|ffmpeg)$/.test(key)||active.has(key))throw Error('component');
+  const d=release.components?.[key];
+  if(d?.asset!==`xon-${key}-linux-x64.tar.gz`||!hex(d.sha256)||!hex(d.manifestSha256)||!Array.isArray(d.requires))throw Error('descriptor');
+  const label=d.label??key;
+  if(typeof label!=='string'||label.length>64||/[\x00-\x1f\x7f]/.test(label))throw Error('label');
+  active.add(key);d.requires.forEach(visit);active.delete(key);visited.add(key);
+  let cached=false;
+  for(const entry of (()=>{try{return readdirSync(cache)}catch{return []}})().filter(name=>name===`${key}-${d.sha256}`||name.startsWith(`${key}-${d.sha256}-`))){
+    try{
+      const path=join(cache,entry),text=readFileSync(join(path,'component.json'));
+      if(createHash('sha256').update(text).digest('hex')!==d.manifestSha256)continue;
+      const manifest=JSON.parse(text);
+      cached=Object.entries(manifest.files).every(([file,digest])=>file.startsWith('node_modules/')&&!file.split('/').includes('..')&&lstatSync(join(path,file)).isFile()&&createHash('sha256').update(readFileSync(join(path,file))).digest('hex')===digest);
+      if(cached)break;
+    }catch{}
+  }
+  plan.push([key,d.asset,d.sha256,label,cached?'cache':'download'].join('\t'));
+}
+release.requiredComponents.forEach(visit);
+writeFileSync(join(directory,'required-components.tsv'),plan.join('\n')+(plan.length?'\n':''));
+writeFileSync(join(directory,'planned-core.sha256'),release.server.sha256);
+XON_COMPONENT_PLAN
+  component_tab=$(printf '\t')
+  while IFS="$component_tab" read -r component_key component_asset component_digest component_label component_action; do
+    item_begin "$component_label"
+    if [ "$component_action" = cache ]; then item_finish '完成（复用缓存）'; continue; fi
+    item_update '下载中'
+    download "$base/$component_asset" "$temp/components/$component_asset" 1 || fail '依赖组件下载失败。'
+    item_update '校验中'
+    [ "$(checksum "$temp/components/$component_asset")" = "$component_digest" ] || fail '依赖组件 SHA-256 不匹配。'
+    item_finish '完成'
+  done < "$temp/required-components.tsv"
+elif [ "$download_http_code" != 404 ]; then fail '发布清单校验文件下载失败。'; fi
 asset=xon-server-linux-x64.tar.gz
-step "2/4 下载 Xon $version"
-download "$base/$asset" "$temp/$asset" 'Xon Server' || fail '安装包下载失败。'
+step "3/4 Xon Server 下载（$version）"
+item_begin 'Xon Server'
+item_update '下载中'
+download "$base/$asset" "$temp/$asset" 1 || fail '安装包下载失败。'
+item_update '校验中'
 download "$base/$asset.sha256" "$temp/checksum" || fail '缺少校验文件，未安装。'
-say '正在校验安装包…'
 expected=$(cut -d' ' -f1 "$temp/checksum")
 printf '%s\n' "$expected" | grep -Eq '^[0-9a-fA-F]{64}$' || fail '校验文件格式无效。'
+if [ -f "$temp/planned-core.sha256" ]; then [ "$expected" = "$(cat "$temp/planned-core.sha256")" ] || fail '安装包与发布清单不匹配。'; fi
 [ "$(checksum "$temp/$asset")" = "$expected" ] || fail 'SHA-256 不匹配，保留原安装。'
-say 'SHA-256 校验通过，正在解压安装包…'
+item_update '解压中'
 tar -tzf "$temp/$asset" > "$temp/entries" || fail '安装包无法读取。'
 if grep -Eq '(^/|(^|/)\.\.(/|$))' "$temp/entries" || grep -Ev '^xon(/|$)' "$temp/entries" | grep -q .; then fail '安装包包含越界路径。'; fi
 mkdir "$temp/unpack"
 tar -xzf "$temp/$asset" --no-same-owner -C "$temp/unpack" || fail '解包失败。'
 candidate="$temp/unpack/xon"
 [ -f "$candidate/scripts/install-release.mjs" ] || fail '安装包不完整。'
-step '3/4 准备 Node.js 运行环境'
+item_finish '完成'
+step '4/4 校验并安装'
 if [ -x "$candidate/runtime/bin/node" ]; then
   "$candidate/runtime/bin/node" --version >/dev/null 2>&1 || fail '包内运行时与当前系统不兼容。'
-  ok '复用完整发布包自带的 Node.js'
 else
   [ -f "$candidate/scripts/xon/runtime.mjs" ] || fail '安装包缺少运行时引导模块。'
-  chosen=''
-  system_node=$(command -v node || true)
-  if [ -n "$system_node" ]; then
-    chosen=$("$system_node" "$candidate/scripts/xon/runtime.mjs" check 2>/dev/null) || chosen=''
-    if [ -n "$chosen" ]; then
-      case "$chosen" in
-        "${XON_INSTALL_DIR:-$HOME/.local/share/xon}/releases/"*) ok "复用已有 Xon 运行时（$("$chosen" --version)）。" ;;
-        *) ok "系统 Node.js 可用（$("$chosen" --version)），无需下载。" ;;
-      esac
-    else say '○ 系统 Node.js 不兼容，将检查已缓存运行时。'; fi
-  else say '○ 未找到系统 Node.js，将检查已缓存运行时。'; fi
-  cached_node="${XON_INSTALL_DIR:-$HOME/.local/share/xon}/current/runtime/bin/node"
-  if [ -z "$chosen" ] && [ -x "$cached_node" ]; then
-    chosen=$("$cached_node" "$candidate/scripts/xon/runtime.mjs" check 2>/dev/null) || chosen=''
-    if [ -n "$chosen" ]; then ok "复用已有 Xon 运行时（$("$chosen" --version)）。"; fi
-  fi
   if [ -n "$chosen" ]; then
+    "$chosen" "$candidate/scripts/xon/runtime.mjs" check >/dev/null 2>&1 || fail 'Node.js 与安装包运行要求不兼容。'
     "$chosen" "$candidate/scripts/xon/runtime.mjs" link "$candidate/runtime/bin/node" || fail '运行时关联失败。'
   else
-    runtime_asset=xon-node-linux-x64.tar.gz
-    download "$base/$runtime_asset" "$temp/$runtime_asset" 'Node.js' || fail 'Node.js 下载失败。'
-    download "$base/$runtime_asset.sha256" "$temp/node.sha256" || fail '缺少 Node.js 校验文件。'
-    node_expected=$(cut -d' ' -f1 "$temp/node.sha256")
-    printf '%s\n' "$node_expected" | grep -Eq '^[0-9a-fA-F]{64}$' || fail 'Node.js 校验文件无效。'
-    [ "$(checksum "$temp/$runtime_asset")" = "$node_expected" ] || fail 'Node.js SHA-256 不匹配。'
-    tar -tzf "$temp/$runtime_asset" > "$temp/runtime-entries" || fail 'Node.js 压缩包无效。'
-    if grep -Eq '(^/|(^|/)\.\.(/|$))' "$temp/runtime-entries" || grep -Ev '^runtime(/|$)' "$temp/runtime-entries" | grep -q .; then fail 'Node.js 压缩包包含越界路径。'; fi
+    [ "$runtime_downloaded" = 1 ] || fail '缺少 Node.js 校验文件，且安装包未内置运行时。'
     tar -xzf "$temp/$runtime_asset" --no-same-owner -C "$candidate" || fail 'Node.js 解包失败。'
     "$candidate/runtime/bin/node" "$candidate/scripts/xon/runtime.mjs" verify-archive "$candidate" "$node_expected" || fail 'Node.js 与发布声明不匹配。'
-    ok 'Node.js 下载、校验完成。'
   fi
 fi
-step '4/4 校验并安装 Xon'
 say '正在检查运行环境并安装 Xon…'
-"$candidate/runtime/bin/node" "$candidate/scripts/install-release.mjs" "$candidate" "$repo" "$version" "$expected"
+"$candidate/runtime/bin/node" "$candidate/scripts/install-release.mjs" "$candidate" "$repo" "$version" "$expected" "$temp/components"
 }
 
 # Wait for the complete script before doing any work when invoked as curl | sh.

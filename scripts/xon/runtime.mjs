@@ -26,6 +26,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     const { readFile } = await import('node:fs/promises');
     const { join } = await import('node:path');
     const release = JSON.parse(await readFile(join(process.argv[3], 'release.json'), 'utf8'));
-    if (release.format !== 2 || release.components?.node?.sha256 !== process.argv[4] || process.versions.node !== release.components.node.version) throw new Error('Node.js 组件与发布声明不匹配。');
+    if (![2, 3].includes(release.format) || release.components?.node?.sha256 !== process.argv[4] || process.versions.node !== release.components.node.version) throw new Error('Node.js 组件与发布声明不匹配。');
   } else process.exit(1);
 }

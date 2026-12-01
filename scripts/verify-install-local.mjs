@@ -15,6 +15,10 @@ import { DatabaseSync } from 'node:sqlite';
 const directory = resolve(process.argv[2] ?? 'artifacts/release');
 const archive = join(directory, 'xon-server-linux-x64.tar.gz');
 const manifest = JSON.parse(spawnSync('tar', ['-xOf', archive, 'xon/release.json'], { encoding:'utf8' }).stdout);
+const componentAssets = Object.values(manifest.components).map(component => component.asset);
+const voiceAssets = manifest.format === 3 ? manifest.voiceComponents.map(key => manifest.components[key].asset) : ['xon-voice-linux-x64.tar.gz'];
+const mirrorAssets = new Set(['xon-server-linux-x64.tar.gz', ...componentAssets].flatMap(asset => [asset, asset + '.sha256']));
+mirrorAssets.add('xon-release.json'); mirrorAssets.add('xon-release.json.sha256');
 const root = await mkdtemp(join(tmpdir(), 'xon-installed-smoke-'));
 const isolatedPath = join(root, 'tools'); await mkdir(isolatedPath);
 for (const name of ['curl','tar','gzip','mktemp','grep','cut','rm','mkdir','uname','readlink','dirname','openssl','sh','sha256sum','awk','wc','sleep','cat']) {
@@ -27,7 +31,7 @@ const downloads = [];
 const mirror = createServer((req,res) => {
   const name = req.url?.slice(1);
   downloads.push(name);
-  if (!['server','node','voice'].flatMap(key=>[`xon-${key}-linux-x64.tar.gz`,`xon-${key}-linux-x64.tar.gz.sha256`]).includes(name)) { res.writeHead(404).end(); return; }
+  if (!mirrorAssets.has(name)) { res.writeHead(404).end(); return; }
   const stream = createReadStream(join(directory,name)); stream.on('error',()=>res.destroy()); stream.pipe(res);
 });
 mirror.listen(0,'127.0.0.1'); await once(mirror,'listening');
@@ -45,8 +49,13 @@ const xon=join(env.XON_BIN_DIR,'xon');
 let started=false;
 try {
   const install=await run('/bin/sh',[join(directory,'install.sh')]); assert.equal(install.code,0,`Actual release install failed: ${install.stderr}`);
-  assert.match(install.stdout,/Node.js 下载、校验完成/);
+  assert.match(install.stdout,/Node.js · 完成 · [0-9.]+ MB · 100%/);
   assert.ok(!spawnSync('tar',['-tzf',archive],{encoding:'utf8'}).stdout.split('\n').some(name=>name.includes('/runtime/bin/node')||/claude-agent-sdk-[^/]+\/claude$/.test(name)||name.includes('/onnxruntime-node/')));
+  if (manifest.format === 3) {
+    const entries=spawnSync('tar',['-tzf',archive],{encoding:'utf8'}).stdout.split('\n');
+    for (const [key,descriptor] of Object.entries(manifest.components)) if(key!=='node') for(const name of descriptor.packages) assert.ok(!entries.some(path=>path.startsWith(`xon/node_modules/${name}/`)),`Core still contains ${name}`);
+    assert.ok(!entries.some(path=>path.startsWith('xon/node_modules/typescript/')||path.startsWith('xon/node_modules/@typescript/')));
+  }
   assert.equal((await run(xon,['--version'])).stdout.trim(),`Xon ${manifest.version}`);
   assert.equal(spawnSync('node',['--version'],{env,stdio:'ignore'}).error?.code,'ENOENT');
   const portServer=createServer();portServer.listen(0,'127.0.0.1');await once(portServer,'listening');const port=portServer.address().port;await new Promise(r=>portServer.close(r));
@@ -71,12 +80,13 @@ try {
   const host=await api('GET','/v1/host',null,paired.data.token);assert.equal(host.code,200);assert.ok(host.data.agents.some(a=>a.id==='claude'&&a.available&&a.capabilities.historySync));
   console.log('Actual bundle: setup, pinned HTTPS, pairing and Agent capability passed without system Node or model calls');
   const upgrade=await run(xon,['upgrade',manifest.version]);assert.equal(upgrade.code,0,'Installed upgrade failed');
-  assert.match(upgrade.stdout,/复用已有 Xon 运行时/);
+  assert.match(upgrade.stdout,/Node.js · 完成（复用缓存/);
   assert.equal(JSON.parse(await readFile(join(env.XON_RUNTIME_DIR,'server.pid.json'),'utf8')).pid,record.pid);
   assert.equal(createHash('sha256').update(await readFile(config)).digest('hex'),beforeConfig);assert.deepEqual(await readFile(settings.tls.cert),certificate);
   assert.equal((await run(xon,['stop'])).code,0);started=false;assert.equal((await run(xon,['status'])).code,3);
   console.log('Actual bundle: repeated start and upgrade preserve PID/config/TLS; stop completes cleanly; no autostart enabled');
-  assert.ok(!downloads.some(name=>name?.includes('xon-voice-')), 'Basic setup must not fetch continuous voice dependencies');
+  assert.ok(!downloads.some(name=>voiceAssets.includes(name)), 'Basic setup must not fetch continuous voice dependencies');
+  if(manifest.format===3)assert.equal(downloads.filter(name=>name===manifest.components.claude.asset).length,1,'Upgrade must reuse the Claude component');
   const installed = join(env.XON_INSTALL_DIR,'current'), node = join(installed,'runtime/bin/node');
   const historyCheck = `
     import assert from 'node:assert/strict';
@@ -101,11 +111,11 @@ try {
   const componentCheck = `const {ensureVoiceComponent}=await import(${JSON.stringify(join(installed,'scripts/xon/components.mjs'))});await ensureVoiceComponent(${JSON.stringify(installed)});`;
   const voice = await run(node,['--input-type=module','-e',componentCheck]);assert.equal(voice.code,0,voice.stderr);
   assert.equal((await run(xon,['_check-release','--voice'])).code,0,'Detached ONNX/RTC/Silero imports failed');
-  const voiceDownloads=()=>downloads.filter(name=>name==='xon-voice-linux-x64.tar.gz').length;
-  assert.equal(voiceDownloads(),1);
-  assert.equal((await run(node,['--input-type=module','-e',componentCheck])).code,0);assert.equal(voiceDownloads(),1);
+  const voiceDownloads=()=>voiceAssets.map(asset=>downloads.filter(name=>name===asset).length);
+  assert.deepEqual(voiceDownloads(),voiceAssets.map(()=>1));
+  assert.equal((await run(node,['--input-type=module','-e',componentCheck])).code,0);assert.deepEqual(voiceDownloads(),voiceAssets.map(()=>1));
   await writeFile(join(dirname(config),'livekit.env'),'# Isolated configured-voice upgrade fixture\n',{mode:0o600});
-  const voiceUpgrade=await run(xon,['upgrade',manifest.version]);assert.equal(voiceUpgrade.code,0,voiceUpgrade.stderr);assert.equal(voiceDownloads(),1);
+  const voiceUpgrade=await run(xon,['upgrade',manifest.version]);assert.equal(voiceUpgrade.code,0,voiceUpgrade.stderr);assert.deepEqual(voiceDownloads(),voiceAssets.map(()=>1));
   assert.equal((await run(xon,['_check-release','--voice'])).code,0);
   assert.equal(createHash('sha256').update(await readFile(config)).digest('hex'),beforeConfig);assert.deepEqual(await readFile(settings.tls.cert),certificate);
   console.log('Actual bundle: continuous voice downloads once, loads the CPU binding and survives configured upgrades without another download');

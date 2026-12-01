@@ -21,7 +21,7 @@ async function fixture(t) {
   await mkdir(join(candidate, 'bin'));
   await mkdir(join(candidate, 'server/dist/src/storage'), { recursive: true });
   await cp(join(source, 'server/src/storage/schema-version.mjs'), join(candidate, 'server/dist/src/storage/schema-version.mjs'));
-  for (const path of ['scripts/install-release.mjs', 'scripts/xon/components.mjs', 'scripts/xon/download.mjs', 'scripts/xon/runtime.mjs', 'scripts/xon/environment.mjs', 'scripts/xon/service-state.mjs', 'scripts/xon/service-instance.mjs', 'scripts/xon/shell-path.mjs', 'scripts/xon/release-version.mjs', 'bin/xon']) await cp(join(source,path), join(candidate,path));
+  for (const path of ['scripts/install-release.mjs', 'scripts/xon/components.mjs', 'scripts/xon/component-catalog.mjs', 'scripts/xon/download.mjs', 'scripts/xon/runtime.mjs', 'scripts/xon/environment.mjs', 'scripts/xon/service-state.mjs', 'scripts/xon/service-instance.mjs', 'scripts/xon/shell-path.mjs', 'scripts/xon/release-version.mjs', 'bin/xon']) await cp(join(source,path), join(candidate,path));
   await writeFile(join(candidate,'runtime/bin/node'), `#!/bin/sh\nexec '${process.execPath.replaceAll("'", "'\\''")}' "$@"\n`, {mode:0o700});
   await writeFile(join(candidate,'scripts/xon.mjs'), `import{readFileSync}from'node:fs';const m=JSON.parse(readFileSync(new URL('../release.json',import.meta.url)));if(process.argv[2]==='_check-release')process.exit(m.fail?1:0);console.log('Xon '+m.version);`);
   let archive, checksum, missing=false, downloadFailed=false, slow=false;
@@ -35,16 +35,22 @@ async function fixture(t) {
   await pack('1.0.0');
   const server=createServer((req,res)=>{
     requests.push(req.url);
-    if(components.has(req.url)) res.end(components.get(req.url));
-    else if(req.url?.includes('xon-node-')) res.writeHead(404).end();
-    else if(req.url === '/install.sh') res.end(installer);
-    else if(req.url.endsWith('.sha256')) { if(missing){res.writeHead(404).end();return;}res.end(`${checksum}  xon-server-linux-x64.tar.gz\n`); }
-    else if(req.url.endsWith('.tar.gz')) {
-      if(downloadFailed){res.writeHead(403).end();return;}
-      if(!slow){res.end(archive);return;}
-      res.writeHead(200,{'content-length':archive.length});let offset=0;
-      const chunk=Math.ceil(archive.length/8),timer=setInterval(()=>{if(offset>=archive.length){clearInterval(timer);res.end();return;}res.write(archive.subarray(offset,offset+chunk));offset+=chunk;},100);
+    function sendArchive(bytes) {
+      if(!slow){res.end(bytes);return;}
+      res.writeHead(200,{'content-length':bytes.length});let offset=0;
+      const chunk=Math.ceil(bytes.length/8),timer=setInterval(()=>{if(offset>=bytes.length){clearInterval(timer);res.end();return;}res.write(bytes.subarray(offset,offset+chunk));offset+=chunk;},100);
       res.on('close',()=>clearInterval(timer));
+    }
+    if(components.has(req.url)) {
+      const bytes=components.get(req.url);
+      if(req.url.endsWith('.tar.gz'))sendArchive(bytes);else res.end(bytes);
+    }
+    else if(req.url?.includes('xon-node-') || req.url?.startsWith('/xon-release.json')) res.writeHead(404).end();
+    else if(req.url === '/install.sh') res.end(installer);
+    else if(req.url==='/xon-server-linux-x64.tar.gz.sha256') { if(missing){res.writeHead(404).end();return;}res.end(`${checksum}  xon-server-linux-x64.tar.gz\n`); }
+    else if(req.url==='/xon-server-linux-x64.tar.gz') {
+      if(downloadFailed){res.writeHead(403).end();return;}
+      sendArchive(archive);
     }
     else res.writeHead(404).end();
   });
@@ -68,26 +74,116 @@ async function fixture(t) {
     await rm(join(candidate,'runtime'),{recursive:true});
     await pack(version,{format:2,components:{node:{asset,sha256:digest,version:process.versions.node}}});
   }
-  return {root,candidate,install,bin,env,run,pack,separateRuntime,components,requests,corrupt:()=>{checksum='0'.repeat(64)},missing:()=>{missing=true},failDownload:()=>{downloadFailed=true},slow:()=>{slow=true}};
+  async function granularComponents(version='1.0.0') {
+    await separateRuntime(version);
+    const metadata=JSON.parse(await readFile(join(candidate,'release.json'),'utf8'));
+    const staging=join(root,'dependency'),directory=join(staging,'component'),packageDirectory=join(directory,'node_modules/fixture-claude');
+    await mkdir(packageDirectory,{recursive:true});
+    const files={};
+    for(const [name,body] of Object.entries({'package.json':'{"type":"module","main":"index.js"}','index.js':'export const ready=true;'})) {
+      await writeFile(join(packageDirectory,name),body);files[`node_modules/fixture-claude/${name}`]=createHash('sha256').update(body).digest('hex');
+    }
+    const text=JSON.stringify({format:1,name:'xon-claude',platform:'linux-x64',files});await writeFile(join(directory,'component.json'),text);
+    const asset='xon-claude-linux-x64.tar.gz',path=join(root,asset);assert.equal(spawnSync('tar',['-czf',path,'-C',staging,'component']).status,0);
+    const bytes=await readFile(path);components.set('/'+asset,bytes);
+    const descriptor={asset,label:'Claude SDK',sha256:createHash('sha256').update(bytes).digest('hex'),manifestSha256:createHash('sha256').update(text).digest('hex'),packages:['fixture-claude'],requires:[]};
+    await pack(version,{format:3,components:{...metadata.components,claude:descriptor},requiredComponents:['claude'],voiceComponents:[]});
+    const sidecar=JSON.parse(await readFile(join(candidate,'release.json'),'utf8'));sidecar.server={asset:'xon-server-linux-x64.tar.gz',sha256:checksum};
+    function publishSidecar(value=sidecar) {
+      const body=JSON.stringify(value);components.set('/xon-release.json',body);components.set('/xon-release.json.sha256',`${createHash('sha256').update(body).digest('hex')}  xon-release.json\n`);
+    }
+    publishSidecar();return {sidecar,publishSidecar};
+  }
+  async function withoutSystemNode() {
+    const tools=join(root,'tools');await mkdir(tools);
+    for(const tool of ['curl','tar','gzip','mktemp','grep','cut','rm','mkdir','readlink','dirname','sha256sum','uname','openssl','sh','awk','wc','sleep','cat','python3']) {
+      const path=spawnSync('sh',['-c','command -v "$1"','sh',tool],{encoding:'utf8'}).stdout.trim();await symlink(path,join(tools,tool));
+    }
+    env.PATH=tools;
+  }
+  return {root,candidate,install,bin,env,run,pack,separateRuntime,granularComponents,withoutSystemNode,components,requests,corrupt:()=>{checksum='0'.repeat(64)},missing:()=>{missing=true},failDownload:()=>{downloadFailed=true},slow:()=>{slow=true}};
 }
 
-test('installer refreshes MB and percentage on the same terminal line without curl tables', {skip:process.platform!=='linux',timeout:20000}, async t=>{
-  const f=await fixture(t);f.slow();
+test('granular components download before core, are materialized and reuse verified caches on upgrade', {skip:process.platform!=='linux'}, async t=>{
+  const f=await fixture(t);await f.granularComponents();
+  const first=await f.run('1.0.0',{pipe:true});assert.equal(first.code,0,first.stderr);
+  assert.ok(f.requests.indexOf('/xon-claude-linux-x64.tar.gz')<f.requests.indexOf('/xon-server-linux-x64.tar.gz'));
+  assert.match(first.stdout,/Claude SDK · 完成/);
+  const installed=await readlink(join(f.install,'current'));assert.match(await readFile(join(installed,'node_modules/fixture-claude/index.js'),'utf8'),/ready=true/);
+  const count=()=>f.requests.filter(path=>path==='/xon-claude-linux-x64.tar.gz').length;assert.equal(count(),1);
+  const repeat=await f.run();assert.equal(repeat.code,0,repeat.stderr);assert.match(repeat.stdout,/Claude SDK · 完成（复用缓存）/);assert.equal(count(),1);
+  assert.equal(await readlink(join(f.install,'current')),installed);
+});
+
+test('granular bootstrap works without system Node and binds the downloaded runtime to the core manifest', {skip:process.platform!=='linux'}, async t=>{
+  const f=await fixture(t);await f.granularComponents();await f.withoutSystemNode();
+  const result=await f.run();assert.equal(result.code,0,result.stderr);assert.match(result.stdout,/Node.js · 完成 ·/);assert.match(result.stdout,/Claude SDK · 完成 ·/);
+});
+
+test('bootstrap/core mismatches and damaged dependency archives preserve an existing installation', {skip:process.platform!=='linux'}, async t=>{
+  const f=await fixture(t);assert.equal((await f.run()).code,0);const before=await readlink(join(f.install,'current'));
+  const {sidecar,publishSidecar}=await f.granularComponents('1.1.0');
+  const changed=structuredClone(sidecar);changed.server.sha256='f'.repeat(64);publishSidecar(changed);
+  const mismatch=await f.run('1.1.0');assert.equal(mismatch.code,1);assert.match(mismatch.stderr,/安装包与发布清单不匹配/);assert.equal(await readlink(join(f.install,'current')),before);
+  publishSidecar();f.components.set('/xon-claude-linux-x64.tar.gz',Buffer.from('damaged component'));
+  const damaged=await f.run('1.1.0');assert.equal(damaged.code,1);assert.match(damaged.stderr,/依赖组件 SHA-256 不匹配/);assert.equal(await readlink(join(f.install,'current')),before);
+});
+
+test('bootstrap rejects unknown component names before fetching any archive', {skip:process.platform!=='linux'}, async t=>{
+  const f=await fixture(t);const {sidecar,publishSidecar}=await f.granularComponents();sidecar.requiredComponents=['../../outside'];publishSidecar();
+  const result=await f.run();assert.equal(result.code,1);assert.match(result.stderr,/发布清单无效/);
+  assert.ok(!f.requests.includes('/xon-server-linux-x64.tar.gz'));assert.ok(!f.requests.includes('/xon-claude-linux-x64.tar.gz'));
+});
+
+test('installer downloads dependencies before the server and refreshes all states on each single terminal line', {skip:process.platform!=='linux',timeout:20000}, async t=>{
+  const f=await fixture(t);await f.separateRuntime();await f.withoutSystemNode();f.slow();
   const command=['sh',join(source,'install.sh')];
-  const child=spawn('python3',[join(source,'scripts/test-support/terminal.py'),JSON.stringify({command,steps:[]})],{env:{...f.env,TERM:'xterm',XON_NO_SETUP:'1'},stdio:['ignore','pipe','pipe']});
+  const env={...f.env,TERM:'xterm',XON_NO_SETUP:'1'};delete env.NO_COLOR;
+  const child=spawn('python3',[join(source,'scripts/test-support/terminal.py'),JSON.stringify({command,steps:[],columns:40})],{env,stdio:['ignore','pipe','pipe']});
   let stdout='',stderr='';child.stdout.on('data',s=>stdout+=s);child.stderr.on('data',s=>stderr+=s);const [code]=await once(child,'close');assert.equal(code,0,stderr);
   const result=JSON.parse(stdout);assert.equal(result.code,0,result.output);
-  const start=result.output.indexOf('\r\x1b[2K下载 Xon Server');assert.ok(start>=0);
-  const row=result.output.slice(start,result.output.indexOf('\n',start));
-  assert.ok((row.match(/\r\x1b\[2K/g)??[]).length>1,row);
-  assert.match(row,/MB · [1-9][0-9]?%/);assert.match(row,/MB · 100%\r?$/);
+  assert.match(result.output,/\x1b\[94m/);assert.match(result.output,/\x1b\[92m/);
+  assert.doesNotMatch(result.output,/\x1b\[(?:4[0-9]|10[0-7]|48)[;m]/);
+  const plain=result.output.replace(/\x1b\[[0-9;]*m/g,'');
+  for(const label of ['Node.js','Xon Server']) {
+    const start=plain.indexOf('\r\x1b[2K  → '+label);assert.ok(start>=0);
+    const row=plain.slice(start,plain.indexOf('\n',start));
+    assert.ok((row.match(/\r\x1b\[2K/g)??[]).length>1,row);
+    assert.match(row,/下载中[\s\S]*校验中[\s\S]*完成/);
+    assert.match(row,/MB · [1-9][0-9]?%/);assert.match(row,/完成 · [0-9.]+ MB · 100%\r?$/);
+  }
+  assert.match(plain,/\[1\/4\] 检查安装环境[\s\S]*\[2\/4\] 依赖下载[\s\S]*\[3\/4\] Xon Server 下载[\s\S]*\[4\/4\] 校验并安装/);
+  assert.match(plain,/XON  Server Installer\r?\n  手机访问云服务器上的Agent/);
+  assert.match(plain,/\[1\/4\] 检查安装环境\r?\n  ✓ Linux x64 · 安装工具已就绪\r?\n\r?\n\[2\/4\]/);
+  assert.match(plain,/  ✓ Node.js · 完成/);assert.match(plain,/  ✓ Xon Server · 完成/);
+  assert.equal((plain.match(/─{36}/g)??[]).length,3);
+  assert.ok(f.requests.indexOf('/xon-node-linux-x64.tar.gz')<f.requests.indexOf('/xon-server-linux-x64.tar.gz'));
   assert.doesNotMatch(result.output,/% Total|Average Speed|下载统计/);
+});
+
+test('terminal download failures finish the status line before errors, including TERM=dumb', {skip:process.platform!=='linux',timeout:20000}, async t=>{
+  const f=await fixture(t);f.failDownload();
+  for(const term of ['xterm','dumb']) {
+    const command=['sh',join(source,'install.sh')];
+    const child=spawn('python3',[join(source,'scripts/test-support/terminal.py'),JSON.stringify({command,steps:[],columns:40})],{env:{...f.env,TERM:term,NO_COLOR:'1',XON_NO_SETUP:'1'},stdio:['ignore','pipe','pipe']});
+    let stdout='',stderr='';child.stdout.on('data',s=>stdout+=s);child.stderr.on('data',s=>stderr+=s);const [code]=await once(child,'close');assert.equal(code,0,stderr);
+    const result=JSON.parse(stdout);assert.equal(result.code,1,result.output);
+    assert.match(result.output,/Xon Server · 失败[^\n]*\ncurl: \(22\)/);
+    assert.equal((result.output.match(/Xon Server · 失败/g)??[]).length,1);
+    assert.doesNotMatch(result.output,/Xon Server · 完成|4\/4/);
+    assert.doesNotMatch(result.output,/\x1b\[[0-9;]*m/);
+    assert.match(result.output,/  ! Xon Server · 失败/);
+    if(term==='dumb') {
+      assert.doesNotMatch(result.output,/\x1b/);
+      assert.equal((result.output.match(/^  ! Xon Server ·/gm)??[]).length,1);
+    }
+  }
 });
 
 test('split installer reuses compatible system Node, supports spaces in paths and skips setup without a terminal', {skip:process.platform!=='linux'}, async t=>{
   const f=await fixture(t);await f.separateRuntime();
   const result=await f.run('1.0.0',{pipe:true});
-  assert.equal(result.code,0,result.stderr);assert.match(result.stdout,/系统 Node.js 可用/);
+  assert.equal(result.code,0,result.stderr);assert.match(result.stdout,/Node.js · 完成（复用系统/);
   assert.ok(!f.requests.some(path=>path.includes('xon-node-')));
   assert.match(result.stdout,/接下来运行：/);assert.doesNotMatch(result.stdout,/正在进入 Xon 配置向导/);
   assert.equal(spawnSync(join(f.bin,'xon'),['--version'],{encoding:'utf8'}).stdout.trim(),'Xon 1.0.0');
@@ -103,6 +199,8 @@ test('piped first install hands setup to the controlling terminal, while upgrade
     let stdout='',stderr='';child.stdout.on('data',s=>stdout+=s);child.stderr.on('data',s=>stderr+=s);const [code]=await once(child,'close');assert.equal(code,0,stderr);return JSON.parse(stdout);
   }
   const first=await terminal([['TTY-HANDOFF','continue\r']]);assert.equal(first.code,0);assert.match(first.output,/TTY-DONE/);assert.doesNotMatch(first.output,/\x1b\[[0-9;]*m/);
+  assert.match(first.output,/─{36}\r?\n[\s\S]*正在进入 Xon 配置向导[\s\S]*TTY-HANDOFF/);
+  assert.ok(first.output.lastIndexOf('─'.repeat(36))<first.output.indexOf('TTY-HANDOFF'));
   const upgrade=await terminal([]);assert.equal(upgrade.code,0);assert.doesNotMatch(upgrade.output,/TTY-HANDOFF/);
   await rm(f.install,{recursive:true});await rm(join(f.bin,'xon'));
   const skipped=await terminal([],{XON_NO_SETUP:'1'});assert.equal(skipped.code,0);assert.doesNotMatch(skipped.output,/TTY-HANDOFF/);
@@ -111,27 +209,53 @@ test('piped first install hands setup to the controlling terminal, while upgrade
 test('a downloaded Node component must match the core descriptor before switching an installation', {skip:process.platform!=='linux'}, async t=>{
   const f=await fixture(t);assert.equal((await f.run()).code,0);const before=await readlink(join(f.install,'current'));
   await f.separateRuntime('1.1.0');
-  const tools=join(f.root,'tools');await mkdir(tools);
-  for(const tool of ['curl','tar','gzip','mktemp','grep','cut','rm','mkdir','readlink','dirname','sha256sum','uname','openssl','sh','awk','wc','sleep','cat']) {
-    const path=spawnSync('sh',['-c','command -v "$1"','sh',tool],{encoding:'utf8'}).stdout.trim();await symlink(path,join(tools,tool));
-  }
+  await f.withoutSystemNode();
   // Simulate an incompatible previous runtime; the immutable files remain in place.
   await writeFile(join(before,'runtime/bin/node'),'#!/bin/sh\nexit 1\n',{mode:0o700});
-  f.env.PATH=tools;
   const bytes=Buffer.from('wrong component');const digest=createHash('sha256').update(bytes).digest('hex');
   f.components.set('/xon-node-linux-x64.tar.gz',bytes);f.components.set('/xon-node-linux-x64.tar.gz.sha256',`${digest}  xon-node-linux-x64.tar.gz\n`);
   const result=await f.run('1.1.0');assert.equal(result.code,1);
   assert.equal(await readlink(join(f.install,'current')),before);
-  assert.doesNotMatch(result.stdout,/Node.js 下载、校验完成/);
+  assert.doesNotMatch(result.stdout,/Node.js · 完成/);
 });
 
 test('an incompatible system Node falls back to a verified private runtime and subsequent installs reuse it', {skip:process.platform!=='linux'}, async t=>{
   const f=await fixture(t);await f.separateRuntime();await mkdir(f.bin);
   await writeFile(join(f.bin,'node'),'#!/bin/sh\nexit 1\n',{mode:0o700});f.env.PATH=`${f.bin}:${process.env.PATH}`;
-  const first=await f.run();assert.equal(first.code,0,first.stderr);assert.match(first.stdout,/系统 Node.js 不兼容/);assert.match(first.stdout,/Node.js 下载、校验完成/);
+  const first=await f.run();assert.equal(first.code,0,first.stderr);assert.match(first.stdout,/Node.js · 完成 · [0-9.]+ MB · 100%/);
   const count=()=>f.requests.filter(path=>path==='/xon-node-linux-x64.tar.gz').length;assert.equal(count(),1);
-  const repeat=await f.run();assert.equal(repeat.code,0,repeat.stderr);assert.match(repeat.stdout,/复用已有 Xon 运行时/);assert.equal(count(),1);
+  const repeat=await f.run();assert.equal(repeat.code,0,repeat.stderr);assert.match(repeat.stdout,/Node.js · 完成（复用缓存/);assert.equal(count(),1);
 });
+
+test('legacy complete bundles still install without system Node or detached runtime assets', {skip:process.platform!=='linux'}, async t=>{
+  const f=await fixture(t);await f.withoutSystemNode();
+  const result=await f.run();assert.equal(result.code,0,result.stderr);
+  assert.match(result.stdout,/Node.js · 待主包确认/);
+  assert.equal(spawnSync(join(f.bin,'xon'),['--version'],{encoding:'utf8'}).stdout.trim(),'Xon 1.0.0');
+});
+
+test('missing or damaged runtime components cannot install a split bundle', {skip:process.platform!=='linux'}, async t=>{
+  const f=await fixture(t);await f.separateRuntime();await f.withoutSystemNode();
+  const checksum=f.components.get('/xon-node-linux-x64.tar.gz.sha256');
+  f.components.delete('/xon-node-linux-x64.tar.gz.sha256');
+  const missing=await f.run();assert.equal(missing.code,1);assert.match(missing.stderr,/缺少 Node.js 校验文件/);
+  await assert.rejects(access(join(f.install,'current')),{code:'ENOENT'});
+  f.components.set('/xon-node-linux-x64.tar.gz.sha256',checksum);
+  f.components.set('/xon-node-linux-x64.tar.gz',Buffer.from('damaged runtime'));
+  const damaged=await f.run();assert.equal(damaged.code,1);assert.match(damaged.stderr,/Node.js SHA-256 不匹配/);
+  assert.match(damaged.stdout,/Node.js · 失败/);assert.doesNotMatch(damaged.stdout,/Node.js · 完成|3\/4/);
+});
+
+test('verified runtime archives must also match the server descriptor before switching versions', {skip:process.platform!=='linux'}, async t=>{
+  const f=await fixture(t);assert.equal((await f.run()).code,0);const before=await readlink(join(f.install,'current'));
+  await f.separateRuntime('1.1.0');await f.withoutSystemNode();
+  await writeFile(join(before,'runtime/bin/node'),'#!/bin/sh\nexit 1\n',{mode:0o700});
+  await f.pack('1.1.0',{format:2,components:{node:{asset:'xon-node-linux-x64.tar.gz',sha256:'0'.repeat(64),version:process.versions.node}}});
+  const result=await f.run('1.1.0');assert.equal(result.code,1);assert.match(result.stderr,/Node.js 与发布声明不匹配/);
+  assert.equal(await readlink(join(f.install,'current')),before);
+  assert.doesNotMatch(result.stdout,/Xon 1.1.0 已安装/);
+});
+
 test('installer switches complete versioned bundles, repeats safely and leaves configuration/data untouched', {skip:process.platform!=='linux'},async t=>{
   const f=await fixture(t);
   assert.equal((await f.run()).code,0);
@@ -150,9 +274,13 @@ test('generated installer works through curl | sh without XON_REPO and leaves se
   const result = await f.run('1.0.0', { pipe: true });
   assert.equal(result.code, 0, result.stderr);
   assert.doesNotMatch(result.stdout + result.stderr, /% Total|Average Speed|下载统计|字节\/秒/);
-  assert.match(result.stdout, /下载 Xon Server  [0-9.]+ MB · 100%\n/);
-  assert.equal((result.stdout.match(/下载 Xon Server/g) ?? []).length, 1);
-  assert.match(result.stdout, /正在校验安装包[\s\S]*SHA-256 校验通过，正在解压安装包[\s\S]*正在检查运行环境并安装 Xon/);
+  assert.match(result.stdout, /Xon Server · 完成 · [0-9.]+ MB · 100%\n/);
+  assert.equal((result.stdout.match(/^  ✓ Xon Server ·/gm) ?? []).length, 1);
+  assert.equal((result.stdout.match(/^  ✓ Node.js ·/gm) ?? []).length, 1);
+  assert.doesNotMatch(result.stdout, /\x1b|\r|正在校验安装包|正在解压安装包/);
+  assert.match(result.stdout, /\[4\/4\] 校验并安装[\s\S]*正在检查运行环境并安装 Xon/);
+  assert.ok(result.stdout.includes(`  · 安装位置：${f.install}\n`));
+  assert.match(result.stdout, /已安装[\s\S]*─{36}\n接下来运行：/);
   const launch = spawnSync(join(f.bin, 'xon'), ['--version'], { encoding: 'utf8' });
   assert.equal(launch.status, 0, launch.stderr);
   assert.match(launch.stdout, /1\.0\.0/);
@@ -169,7 +297,7 @@ test('failed downloads report the transfer error without claiming completion or 
   assert.equal(result.code, 1);
   assert.match(result.stderr, /curl: \(22\)[\s\S]*安装包下载失败/);
   assert.doesNotMatch(result.stdout, /100%|正在校验|正在解压|正在检查运行环境/);
-  assert.match(result.stdout, /下载 Xon Server  [0-9.]+ MB · .*失败/);
+  assert.match(result.stdout, /Xon Server · 失败 · [0-9.]+ MB/);
   assert.equal(await readlink(join(f.install, 'current')), current);
   assert.deepEqual(await readFile(join(f.install, 'installation.json')), marker);
 });
