@@ -11,10 +11,11 @@ import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 
 const source = fileURLToPath(new URL('../', import.meta.url));
-async function fixture(t) {
+async function fixture(t, { rawInstaller = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'xon installer '));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const installer = (await readFile(join(source, 'install.sh'), 'utf8')).replaceAll('__XON_REPOSITORY__', 'example/xon');
+  const raw = await readFile(join(source, 'install.sh'), 'utf8');
+  const installer = rawInstaller ? raw : raw.replaceAll('__XON_REPOSITORY__', 'example/xon');
   const candidate = join(root, 'bundle/xon');
   await mkdir(join(candidate, 'runtime/bin'), { recursive: true });
   await mkdir(join(candidate, 'scripts/xon'), { recursive: true });
@@ -61,7 +62,7 @@ async function fixture(t) {
   async function run(version='1.0.0', { pipe = false } = {}) {
     const executionEnv = { ...env, XON_VERSION: version };
     if (pipe) delete executionEnv.XON_REPO;
-    const args = pipe ? ['-c', 'curl -fsSL "$1/install.sh" | sh', 'sh', env.XON_TEST_RELEASE_BASE] : [join(source, 'install.sh')];
+    const args = pipe ? ['-c', rawInstaller ? 'curl -fsSL "$1/install.sh" | XON_REPO="$2" sh' : 'curl -fsSL "$1/install.sh" | sh', 'sh', env.XON_TEST_RELEASE_BASE, env.XON_REPO] : [join(source, 'install.sh')];
     const child=spawn('sh',args,{env:executionEnv,stdio:['ignore','pipe','pipe']});
     let stdout='',stderr='';child.stdout.on('data',p=>stdout+=p);child.stderr.on('data',p=>stderr+=p);
     const [code]=await once(child,'close');return {code,stdout,stderr};
@@ -269,23 +270,25 @@ test('installer switches complete versioned bundles, repeats safely and leaves c
   assert.equal(await readFile(f.env.XON_CONFIG,'utf8'),JSON.stringify(config));assert.deepEqual(await readFile(join(config.dataDir,'xon.sqlite')),before);
   const version=spawnSync(join(f.bin,'xon'),['--version'],{encoding:'utf8'});assert.equal(version.status,0);assert.match(version.stdout,/1.1.0/);
 });
-test('generated installer works through curl | sh without XON_REPO and leaves service setup explicit', { skip: process.platform !== 'linux' }, async t => {
-  const f = await fixture(t);
-  const result = await f.run('1.0.0', { pipe: true });
-  assert.equal(result.code, 0, result.stderr);
-  assert.doesNotMatch(result.stdout + result.stderr, /% Total|Average Speed|下载统计|字节\/秒/);
-  assert.match(result.stdout, /Xon Server · 完成 · [0-9.]+ MB · 100%\n/);
-  assert.equal((result.stdout.match(/^  ✓ Xon Server ·/gm) ?? []).length, 1);
-  assert.equal((result.stdout.match(/^  ✓ Node.js ·/gm) ?? []).length, 1);
-  assert.doesNotMatch(result.stdout, /\x1b|\r|正在校验安装包|正在解压安装包/);
-  assert.match(result.stdout, /\[4\/4\] 校验并安装[\s\S]*正在检查运行环境并安装 Xon/);
-  assert.ok(result.stdout.includes(`  · 安装位置：${f.install}\n`));
-  assert.match(result.stdout, /已安装[\s\S]*─{36}\n接下来运行：/);
-  const launch = spawnSync(join(f.bin, 'xon'), ['--version'], { encoding: 'utf8' });
-  assert.equal(launch.status, 0, launch.stderr);
-  assert.match(launch.stdout, /1\.0\.0/);
-  await assert.rejects(access(f.env.XON_CONFIG), { code: 'ENOENT' });
-});
+for (const rawInstaller of [false, true]) {
+  test(`${rawInstaller ? 'main installer with XON_REPO' : 'generated installer without XON_REPO'} works through curl | sh and leaves service setup explicit`, { skip: process.platform !== 'linux' }, async t => {
+    const f = await fixture(t, { rawInstaller });
+    const result = await f.run('1.0.0', { pipe: true });
+    assert.equal(result.code, 0, result.stderr);
+    assert.doesNotMatch(result.stdout + result.stderr, /% Total|Average Speed|下载统计|字节\/秒/);
+    assert.match(result.stdout, /Xon Server · 完成 · [0-9.]+ MB · 100%\n/);
+    assert.equal((result.stdout.match(/^  ✓ Xon Server ·/gm) ?? []).length, 1);
+    assert.equal((result.stdout.match(/^  ✓ Node.js ·/gm) ?? []).length, 1);
+    assert.doesNotMatch(result.stdout, /\x1b|\r|正在校验安装包|正在解压安装包/);
+    assert.match(result.stdout, /\[4\/4\] 校验并安装[\s\S]*正在检查运行环境并安装 Xon/);
+    assert.ok(result.stdout.includes(`  · 安装位置：${f.install}\n`));
+    assert.match(result.stdout, /已安装[\s\S]*─{36}\n接下来运行：/);
+    const launch = spawnSync(join(f.bin, 'xon'), ['--version'], { encoding: 'utf8' });
+    assert.equal(launch.status, 0, launch.stderr);
+    assert.match(launch.stdout, /1\.0\.0/);
+    await assert.rejects(access(f.env.XON_CONFIG), { code: 'ENOENT' });
+  });
+}
 
 test('failed downloads report the transfer error without claiming completion or changing an existing installation', { skip: process.platform !== 'linux' }, async t => {
   const f = await fixture(t);

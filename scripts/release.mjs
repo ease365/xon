@@ -72,12 +72,12 @@ export async function createReleaseDraft(options) {
   let release = await findRelease(api, version.tag);
   if (release && !release.draft) throw new Error('该版本已公开发布，拒绝修改附件。');
   if (!release) {
-    const install = version.prerelease ? `XON_VERSION=${version.version} sh` : 'sh';
+    const install = `XON_REPO=${options.repository} ${version.prerelease ? `XON_VERSION=${version.version} ` : ''}sh`;
     release = await api('/releases', {
       method: 'POST', body: {
         tag_name: version.tag, target_commitish: options.sha, name: `Xon ${version.tag}`, draft: true,
         prerelease: version.prerelease,
-        body: `Android 与 Linux x64 服务端统一发布。\n\n版本：${version.tag}\n提交：${options.sha}\n\n下载 xon-android-arm64.apk 安装手机 App。服务端安装命令（本草稿发布后可用）：\n\n\`\`\`sh\ncurl -fsSL https://raw.githubusercontent.com/${options.repository}/install/install.sh | ${install}\n\`\`\`\n\n首次交互安装后自动进入配置向导；升级保留配置且不重启服务。安装器按需准备 Node.js，连续语音运行库在 setup 中启用时下载。无交互终端时，安装后运行 xon setup。\n\n检查附件和安装验证结果后再发布。`,
+        body: `Android 与 Linux x64 服务端统一发布。\n\n版本：${version.tag}\n提交：${options.sha}\n\n下载 xon-android-arm64.apk 安装手机 App。服务端安装命令（本草稿发布后可用）：\n\n\`\`\`sh\ncurl -fsSL https://raw.githubusercontent.com/${options.repository}/main/install.sh | ${install}\n\`\`\`\n\n首次交互安装后自动进入配置向导；升级保留配置且不重启服务。安装器按需准备 Node.js，连续语音运行库在 setup 中启用时下载。无交互终端时，安装后运行 xon setup。\n\n检查附件和安装验证结果后再发布。`,
       },
     });
   } else {

@@ -158,16 +158,16 @@ node scripts/setup-livekit.mjs LAN_IP --enable-ice-lite
 Alpha/Beta/RC 测试版需明确指定版本，以下以已发布的 `0.0.1-alpha.2` 为例；安装其他测试版时替换 `XON_VERSION`：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ease365/xon/install/install.sh | XON_VERSION=0.0.1-alpha.2 sh
+curl -fsSL https://raw.githubusercontent.com/ease365/xon/main/install.sh | XON_REPO=ease365/xon XON_VERSION=0.0.1-alpha.2 sh
 ```
 
 不指定版本时仅选择最新正式版，不自动选择测试版；仓库已有正式版时可使用：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ease365/xon/install/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ease365/xon/main/install.sh | XON_REPO=ease365/xon sh
 ```
 
-`install` 是发布流程维护的独立分支，脚本已填入实际仓库地址。已有正式版时优先采用最新正式版中的安装器；尚无正式版时可由已发布 Alpha 等测试版生成入口。草稿不更新入口。仓库只有测试版时，必须显式设置 `XON_VERSION`；也可从对应 Release 下载 `install.sh`，执行 `XON_VERSION=0.0.1-alpha.2 sh install.sh`。
+安装入口直接使用 `main` 分支的 `install.sh`，通过管道右侧的 `XON_REPO` 指定下载仓库；使用 Fork 时需同时替换 URL 和 `XON_REPO`。脚本从已发布 Release 下载服务端和组件，默认只选正式版；仓库只有测试版时，必须显式设置 `XON_VERSION`。也可从对应 Release 下载已填入仓库地址的 `install.sh`，执行 `XON_VERSION=0.0.1-alpha.2 sh install.sh`。修改 `main` 上的安装器时，需保持对已发布安装包的兼容。
 
 安装依次执行「检查安装环境 → 依赖下载 → Xon Server 下载 → 校验并安装」，以 `[1/4]` 等编号紧凑分组。标题为 `XON Server Installer`，副标题为「手机访问云服务器上的Agent」；终端使用冰蓝色文字强调步骤、绿色 `✓` 表示完成、`→` 表示进行中、`!` 表示失败，不修改终端背景。`NO_COLOR` 可关闭颜色，`TERM=dumb` 或非交互日志使用纯文本；安装成功后显示底部横线，再进入首次配置或给出后续命令。
 
@@ -311,10 +311,10 @@ node scripts/verify-install-local.mjs artifacts/releases/0.0.1-alpha.1
 3. 流程先检查签名配置与版本，再将本次 `main` 提交固定为标签；已有同名标签必须指向同一提交。两端构建使用这个提交，已公开的版本不能重建覆盖。
 4. 等待服务端构建、假 CLI 隔离安装验证，以及 Flutter 检查、Release APK 构建和签名核对全部通过。
 5. 在 Releases 检查生成的草稿和 24 个附件：核心包、八个独立组件及九个校验文件，下载计划及其校验文件，`install.sh`、APK、APK 校验文件和 Android 版本/签名证书声明。Alpha/Beta/RC 会自动标记为 Pre-release。
-6. 检查后点击 Publish release，再确认 **Publish Raw installer** 工作流成功。首个测试版安装时使用上面的 `XON_VERSION` 命令。
+6. 检查后点击 Publish release，即可使用安装命令；无需额外同步安装入口。首个测试版安装时使用上面的 `XON_VERSION` 命令。
 
 也支持直接推送已合入 `main` 的 `v*` 标签来构建；流程不会移动同名标签。重试可恢复已有草稿，保留用户填写的标题和说明，匹配校验值的附件会跳过；已公开的版本拒绝修改。
 
 自动化 API 回归使用假 GitHub 响应，不创建真实标签或发布；实际安装验证只使用临时配置、端口和假 CLI，不修改运行中的服务。安装器下载的是已发布资产，仅推送源码或生成草稿不会启用安装下载。
 
-[server-installer.yml](../.github/workflows/server-installer.yml) 在 Release 发布后维护 `install` 分支，也可手动运行重试。入口同步前检查已发布版本、两端资产是否齐备和安装器仓库归属，保留提交历史并拒绝强制覆盖，不修改 `main`。仓库地址由构建时的 `GITHUB_REPOSITORY` 填入。
+Release 草稿中的安装命令使用 `main/install.sh`，仓库地址由发布流程传入 `XON_REPO`；Release 附件中的安装脚本仍由构建时的 `GITHUB_REPOSITORY` 填入仓库地址，可独立下载使用。

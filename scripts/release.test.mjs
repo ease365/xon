@@ -132,7 +132,7 @@ test('draft contains both packages, is marked prerelease and repeated uploads do
   const { state, options } = apiFixture();
   await createReleaseDraft({ ...options, ...plan, directory });
   assert.equal(state.release.draft, true); assert.equal(state.release.prerelease, true);
-  assert.match(state.release.body, /XON_VERSION=0\.0\.1-alpha\.1 sh/);
+  assert.ok(state.release.body.includes('curl -fsSL https://raw.githubusercontent.com/example/xon/main/install.sh | XON_REPO=example/xon XON_VERSION=0.0.1-alpha.1 sh'));
   assert.deepEqual(state.uploadNames, releaseAssets);
   await createReleaseDraft({ ...options, ...plan, directory });
   assert.equal(state.uploadNames.length, releaseAssets.length);
