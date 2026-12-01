@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { githubReleaseApi, findRelease } from './github-release-api.mjs';
-import { releaseVersion, androidBuildNumber, releaseAssets } from './xon/release-version.mjs';
+import { releaseVersion, androidBuildNumber, releaseAssets, officialRepository, installerRepositoryLine } from './xon/release-version.mjs';
 import { validateDependencyPlan } from './xon/upstream-dependencies.mjs';
 
 export async function prepareRelease(options) {
@@ -59,7 +59,7 @@ export async function validateReleaseAssets(directory, plan, repository) {
   };
   if (!isDeepStrictEqual(sidecar, expectedPlan)) throw new Error('发布清单与核心安装包不一致。');
   const installer = contents.get('install.sh').toString();
-  if (installer.includes('__XON_REPOSITORY__') || !installer.split('\n').includes('repo=${XON_REPO:-' + repository + '}')) {
+  if (!installer.split('\n').includes(installerRepositoryLine(repository))) {
     throw new Error('安装脚本仓库不一致。');
   }
   return contents;
@@ -73,7 +73,8 @@ export async function createReleaseDraft(options) {
   let release = await findRelease(api, version.tag);
   if (release && !release.draft) throw new Error('该版本已公开发布，拒绝修改附件。');
   if (!release) {
-    const install = `XON_REPO=${options.repository} ${version.prerelease ? `XON_VERSION=${version.version} ` : ''}sh`;
+    const repositoryArg = options.repository === officialRepository ? '' : `XON_REPO=${options.repository} `;
+    const install = `${repositoryArg}${version.prerelease ? `XON_VERSION=${version.version} ` : ''}sh`;
     release = await api('/releases', {
       method: 'POST', body: {
         tag_name: version.tag, target_commitish: options.sha, name: `Xon ${version.tag}`, draft: true,

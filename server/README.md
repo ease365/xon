@@ -158,16 +158,16 @@ node scripts/setup-livekit.mjs LAN_IP --enable-ice-lite
 Alpha/Beta/RC 测试版需明确指定版本，以下以已发布的 `0.0.1-alpha.2` 为例；安装其他测试版时替换 `XON_VERSION`：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ease365/xon/main/install.sh | XON_REPO=ease365/xon XON_VERSION=0.0.1-alpha.2 sh
+curl -fsSL https://raw.githubusercontent.com/ease365/xon/main/install.sh | XON_VERSION=0.0.1-alpha.2 sh
 ```
 
 不指定版本时仅选择最新正式版，不自动选择测试版；仓库已有正式版时可使用：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ease365/xon/main/install.sh | XON_REPO=ease365/xon sh
+curl -fsSL https://raw.githubusercontent.com/ease365/xon/main/install.sh | sh
 ```
 
-安装入口直接使用 `main` 分支的 `install.sh`，通过管道右侧的 `XON_REPO` 指定下载仓库；使用 Fork 时需同时替换 URL 和 `XON_REPO`。脚本从已发布 Release 下载服务端，默认只选正式版；仓库只有测试版时，必须显式设置 `XON_VERSION`。也可从对应 Release 下载已填入仓库地址的 `install.sh`，执行 `XON_VERSION=0.0.1-alpha.2 sh install.sh`。修改 `main` 上的安装器时，需保持对已发布安装包的兼容。
+安装入口使用 `main` 分支的 `install.sh`，默认从官方仓库 `ease365/xon` 下载。使用 Fork 时，将 URL 换为 Fork 地址，并在管道右侧用 `XON_REPO=所有者/仓库` 指定发布仓库。脚本从已发布 Release 下载服务端，默认只选正式版；仓库只有测试版时，必须显式设置 `XON_VERSION`。也可从对应 Release 下载已填入仓库地址的 `install.sh`，执行 `XON_VERSION=0.0.1-alpha.2 sh install.sh`。修改 `main` 上的安装器时，需保持对已发布安装包的兼容。
 
 安装依次执行「检查安装环境 → 依赖下载 → Xon Server 下载 → 校验并安装」，以 `[1/4]` 等编号紧凑分组。标题为 `XON Server Installer`，副标题为「手机访问云服务器上的Agent」；终端使用冰蓝色文字强调步骤、绿色 `✓` 表示完成、`→` 表示进行中、`!` 表示失败，不修改终端背景。`NO_COLOR` 可关闭颜色，`TERM=dumb` 或非交互日志使用纯文本；安装成功后显示底部横线，再进入首次配置或给出后续命令。
 
@@ -208,7 +208,7 @@ xon autostart disable   # 取消 Xon 自启动，当前进程继续运行
 
 从旧版完整包首次升级到新版分包时，请重新执行新版安装器（或从目标 Release 下载 `install.sh` 后运行）；旧版内置的 `xon upgrade` 尚不能识别新的分包格式。新版安装器仍保留原配置和运行中的进程。
 
-下载时可用 `XON_VERSION=0.0.1-alpha.2` 固定版本，对应标签为 `v0.0.1-alpha.2`；`XON_INSTALL_DIR` 和 `XON_BIN_DIR` 调整程序及命令目录，`XON_NO_MODIFY_PATH=1` 禁止修改 shell 路径配置，`XON_NO_SETUP=1` 跳过首次自动向导，`NO_COLOR=1` 关闭颜色。直接运行源码版 `install.sh` 时需提供 `XON_REPO=ease365/xon`；Release 中的安装器自动包含实际仓库地址。新版流程需发布包含这些改动的新版本，已有 Release 附件保持不变。
+下载时可用 `XON_VERSION=0.0.1-alpha.2` 固定版本，对应标签为 `v0.0.1-alpha.2`；`XON_INSTALL_DIR` 和 `XON_BIN_DIR` 调整程序及命令目录，`XON_NO_MODIFY_PATH=1` 禁止修改 shell 路径配置，`XON_NO_SETUP=1` 跳过首次自动向导，`NO_COLOR=1` 关闭颜色。源码版 `install.sh` 默认使用 `ease365/xon`，可用 `XON_REPO` 覆盖。Release 中的安装脚本默认使用发布所在仓库。新版流程需发布包含这些改动的新版本，已有 Release 附件保持不变。
 
 ## 环境与检查
 
@@ -305,4 +305,4 @@ node scripts/verify-install-local.mjs artifacts/releases/0.0.1-alpha.1
 
 自动化 API 回归使用假 GitHub 响应，不创建真实标签或发布；实际安装验证只使用临时配置、端口和假 CLI，不修改运行中的服务。安装器从公开 Release 获取 Xon 程序与清单，第三方依赖使用各自的上游源。
 
-Release 草稿中的安装命令使用 `main/install.sh`，仓库地址由发布流程传入 `XON_REPO`；Release 附件中的安装脚本仍由构建时的 `GITHUB_REPOSITORY` 填入仓库地址，可独立下载使用。
+Release 草稿使用 `main/install.sh`。Fork 的草稿命令会带上 `XON_REPO`。Release 附件中的安装脚本由构建时的 `GITHUB_REPOSITORY` 设置默认仓库，可独立下载使用。

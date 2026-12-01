@@ -9,13 +9,14 @@ import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
+import { officialRepository, installerRepositoryLine } from './xon/release-version.mjs';
 
 const source = fileURLToPath(new URL('../', import.meta.url));
-async function fixture(t, { rawInstaller = false } = {}) {
+async function fixture(t, { rawInstaller = false, repository = 'example/xon' } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'xon installer '));
   t.after(() => rm(root, { recursive: true, force: true }));
   const raw = await readFile(join(source, 'install.sh'), 'utf8');
-  const installer = rawInstaller ? raw : raw.replaceAll('__XON_REPOSITORY__', 'example/xon');
+  const installer = rawInstaller ? raw : raw.replace(installerRepositoryLine(officialRepository), installerRepositoryLine(repository));
   const candidate = join(root, 'bundle/xon');
   await mkdir(join(candidate, 'runtime/bin'), { recursive: true });
   await mkdir(join(candidate, 'scripts/xon'), { recursive: true });
@@ -28,7 +29,7 @@ async function fixture(t, { rawInstaller = false } = {}) {
   let archive, checksum, missing=false, downloadFailed=false, slow=false;
   const components = new Map(), requests = [];
   async function pack(version, extra={}) {
-    await writeFile(join(candidate,'release.json'),JSON.stringify({format:1,repository:'example/xon',version,platform:'linux-x64',nodeVersion:process.versions.node,databaseSchema:10,...extra}));
+    await writeFile(join(candidate,'release.json'),JSON.stringify({format:1,repository,version,platform:'linux-x64',nodeVersion:process.versions.node,databaseSchema:10,...extra}));
     const file=join(root,'bundle.tar.gz');
     assert.equal(spawnSync('tar',['-czf',file,'-C',join(root,'bundle'),'xon']).status,0);
     archive=await readFile(file);checksum=createHash('sha256').update(archive).digest('hex');
@@ -58,11 +59,12 @@ async function fixture(t, { rawInstaller = false } = {}) {
   server.listen(0,'127.0.0.1');await once(server,'listening');
   t.after(()=>new Promise(resolve=>server.close(resolve)));
   const install=join(root,"install $literal's dir"), bin=join(root,'commands with space');
-  const env={...process.env,XON_NO_MODIFY_PATH:'1',XON_CONFIG:join(root,'config/config.json'),XON_INSTALL_DIR:install,XON_BIN_DIR:bin,XON_REPO:'example/xon',XON_VERSION:'1.0.0',XON_INSTALL_TESTING:'1',XON_TEST_RELEASE_BASE:`http://127.0.0.1:${server.address().port}`};
+  const env={...process.env,XON_NO_MODIFY_PATH:'1',XON_CONFIG:join(root,'config/config.json'),XON_INSTALL_DIR:install,XON_BIN_DIR:bin,XON_REPO:repository,XON_VERSION:'1.0.0',XON_INSTALL_TESTING:'1',XON_TEST_RELEASE_BASE:`http://127.0.0.1:${server.address().port}`};
   async function run(version='1.0.0', { pipe = false } = {}) {
     const executionEnv = { ...env, XON_VERSION: version };
     if (pipe) delete executionEnv.XON_REPO;
-    const args = pipe ? ['-c', rawInstaller ? 'curl -fsSL "$1/install.sh" | XON_REPO="$2" sh' : 'curl -fsSL "$1/install.sh" | sh', 'sh', env.XON_TEST_RELEASE_BASE, env.XON_REPO] : [join(source, 'install.sh')];
+    const useOverride = rawInstaller && repository !== officialRepository;
+    const args = pipe ? ['-c', useOverride ? 'curl -fsSL "$1/install.sh" | XON_REPO="$2" sh' : 'curl -fsSL "$1/install.sh" | sh', 'sh', env.XON_TEST_RELEASE_BASE, env.XON_REPO] : [join(source, 'install.sh')];
     const child=spawn('sh',args,{env:executionEnv,stdio:['ignore','pipe','pipe']});
     let stdout='',stderr='';child.stdout.on('data',p=>stdout+=p);child.stderr.on('data',p=>stderr+=p);
     const [code]=await once(child,'close');return {code,stdout,stderr};
@@ -270,9 +272,13 @@ test('installer switches complete versioned bundles, repeats safely and leaves c
   assert.equal(await readFile(f.env.XON_CONFIG,'utf8'),JSON.stringify(config));assert.deepEqual(await readFile(join(config.dataDir,'xon.sqlite')),before);
   const version=spawnSync(join(f.bin,'xon'),['--version'],{encoding:'utf8'});assert.equal(version.status,0);assert.match(version.stdout,/1.1.0/);
 });
-for (const rawInstaller of [false, true]) {
-  test(`${rawInstaller ? 'main installer with XON_REPO' : 'generated installer without XON_REPO'} works through curl | sh and leaves service setup explicit`, { skip: process.platform !== 'linux' }, async t => {
-    const f = await fixture(t, { rawInstaller });
+for (const [label, options] of [
+  ['main installer with the official default', { rawInstaller: true, repository: officialRepository }],
+  ['main installer with a fork override', { rawInstaller: true }],
+  ['fork release installer with its own default', {}],
+]) {
+  test(`${label} works through curl | sh and leaves service setup explicit`, { skip: process.platform !== 'linux' }, async t => {
+    const f = await fixture(t, options);
     const result = await f.run('1.0.0', { pipe: true });
     assert.equal(result.code, 0, result.stderr);
     assert.doesNotMatch(result.stdout + result.stderr, /% Total|Average Speed|下载统计|字节\/秒/);

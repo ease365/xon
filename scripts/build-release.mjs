@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { releaseVersion } from './xon/release-version.mjs';
+import { installerRepositoryLine, officialRepository, releaseVersion } from './xon/release-version.mjs';
 import { nodeVersion } from './xon/runtime.mjs';
 import { dependencyPlan } from './release-dependency-plan.mjs';
 
@@ -42,7 +42,10 @@ try {
     dependencies,
     databaseSchema: schemaVersion, sourceCommit: commit.status === 0 ? commit.stdout.trim() : null };
   await writeFile(join(packageRoot, 'release.json'), JSON.stringify(manifest, null, 2) + '\n');
-  const installer = (await readFile(join(source, 'install.sh'), 'utf8')).replaceAll('__XON_REPOSITORY__', repository);
+  const installerSource = await readFile(join(source, 'install.sh'), 'utf8');
+  const defaultLine = installerRepositoryLine(officialRepository);
+  if (!installerSource.split('\n').includes(defaultLine)) throw new Error('安装脚本缺少官方默认仓库。');
+  const installer = installerSource.replace('\n' + defaultLine + '\n', '\n' + installerRepositoryLine(repository) + '\n');
   await writeFile(join(packageRoot, 'install.sh'), installer, { mode: 0o755 });
   await mkdir(output, { recursive: true });
   const asset = 'xon-server-linux-x64.tar.gz', destination = join(output, asset);

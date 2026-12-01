@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash, X509Certificate } from 'node:crypto';
-import { releaseVersion, compareVersions, androidBuildNumber, releaseAssets } from './xon/release-version.mjs';
+import { releaseVersion, compareVersions, androidBuildNumber, releaseAssets, officialRepository } from './xon/release-version.mjs';
 import { signingEnvironment, verifyAndroidMetadata } from './build-android-release.mjs';
 import { prepareRelease, createReleaseDraft, validateReleaseAssets } from './release.mjs';
 
@@ -31,12 +31,12 @@ RZW/b37Us/nR4mfdqIIEc0p6+SmgSYRCMj0bi89nNNfT533m1oGYdmDa02Ie6JSq
 const signingFingerprint = new X509Certificate(signingCertificate).fingerprint256.replaceAll(':', '');
 
 const sha = '1'.repeat(40);
-function apiFixture() {
+function apiFixture(repository = 'example/xon') {
   const state = { calls: [], tag: null, release: null, uploadNames: [], refs: [] };
   const options = {
-    repository: 'example/xon', token: 'fixture-token',
+    repository, token: 'fixture-token',
     async request(url, { method, body }) {
-      const path = new URL(url).pathname.replace('/repos/example/xon', '');
+      const path = new URL(url).pathname.replace(`/repos/${repository}`, '');
       const input = body && !Buffer.isBuffer(body) ? JSON.parse(body) : body;
       state.calls.push({ method, path, input });
       const json = value => new Response(JSON.stringify(value));
@@ -44,7 +44,7 @@ function apiFixture() {
       if (method === 'GET' && path.startsWith('/git/ref/tags/')) return state.tag ? json(state.tag) : new Response('', { status: 404 });
       if (method === 'POST' && path === '/git/refs') { state.refs.push(input); return json({}); }
       if (method === 'POST' && path === '/releases') {
-        state.release = { id: 5, html_url: 'https://github.com/example/xon/releases/tag/v0.0.1-alpha.1', assets: [], ...input };
+        state.release = { id: 5, html_url: `https://github.com/${repository}/releases/tag/v0.0.1-alpha.1`, assets: [], ...input };
         return json(state.release);
       }
       if (path === '/releases/5') {
@@ -65,7 +65,7 @@ function apiFixture() {
 }
 
 const plan = { tag: 'v0.0.1-alpha.1', version: '0.0.1-alpha.1', sha, buildNumber: 77 };
-async function artifacts(t) {
+async function artifacts(t, repository = 'example/xon') {
   const root = await mkdtemp(join(tmpdir(), 'xon unified release '));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'xon'));
@@ -73,7 +73,7 @@ async function artifacts(t) {
     url: `https://registry.npmjs.org/${name}/-/${name.split('/').at(-1)}-1.0.0.tgz`,
     integrity: 'sha512-' + Buffer.alloc(64).toString('base64') });
   const manifest = { format: 4, dependencies: { base: [locked('fastify')], voice: [locked('onnxruntime-node')] },
-    version: plan.version, sourceCommit: sha, repository: 'example/xon', platform: 'linux-x64' };
+    version: plan.version, sourceCommit: sha, repository, platform: 'linux-x64' };
   await writeFile(join(root, 'xon/release.json'), JSON.stringify(manifest));
   assert.equal(spawnSync('tar', ['-czf', join(root, releaseAssets[0]), '-C', root, 'xon']).status, 0);
   await writeFile(join(root, 'xon-android-arm64.apk'), 'fixture apk');
@@ -84,7 +84,7 @@ async function artifacts(t) {
   const sidecar=JSON.stringify({format:manifest.format,version:manifest.version,repository:manifest.repository,platform:manifest.platform,server:{asset:'xon-server-linux-x64.tar.gz',sha256:createHash('sha256').update(await readFile(join(root,'xon-server-linux-x64.tar.gz'))).digest('hex')}});
   await writeFile(join(root,'xon-install.json'),sidecar);
   await writeFile(join(root,'xon-install.json.sha256'),`${createHash('sha256').update(sidecar).digest('hex')}  xon-install.json\n`);
-  await writeFile(join(root, 'install.sh'), '#!/bin/sh\nrepo=${XON_REPO:-example/xon}\n');
+  await writeFile(join(root, 'install.sh'), '#!/bin/sh\nrepo=${XON_REPO:-' + repository + '}\n');
   await writeFile(join(root, 'xon-android-arm64.json'), JSON.stringify({ version: plan.version, sourceCommit: sha, buildNumber: 77, applicationId: 'dev.xon.xon', certificateSha256: 'A'.repeat(64) }));
   return root;
 }
@@ -133,6 +133,14 @@ test('draft contains both packages, is marked prerelease and repeated uploads do
   assert.equal(state.uploadNames.length, releaseAssets.length);
   state.release.draft = false;
   await assert.rejects(createReleaseDraft({ ...options, ...plan, directory }), /已公开发布/);
+});
+
+test('official release commands use the default repository', async t => {
+  const directory = await artifacts(t, officialRepository);
+  const { state, options } = apiFixture(officialRepository);
+  await createReleaseDraft({ ...options, ...plan, directory });
+  assert.ok(state.release.body.includes('curl -fsSL https://raw.githubusercontent.com/ease365/xon/main/install.sh | XON_VERSION=0.0.1-alpha.1 sh'));
+  assert.doesNotMatch(state.release.body, /XON_REPO=/);
 });
 
 test('mismatched package hashes and source commits cannot reach GitHub release creation', async t => {

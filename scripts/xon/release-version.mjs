@@ -1,4 +1,6 @@
 const identifier = '(?:0|[1-9][0-9]*)';
+export const officialRepository = 'ease365/xon';
+export const installerRepositoryLine = repository => 'repo=${XON_REPO:-' + repository + '}';
 const versionPattern = new RegExp(`^(${identifier})\\.(${identifier})\\.(${identifier})(?:-([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?$`);
 
 export function releaseVersion(value) {

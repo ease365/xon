@@ -48,7 +48,7 @@ Xon 为此而生：在手机上统一使用 Claude Code、Codex、OpenCode 和 P
 登录 Linux x64 开发主机安装服务端。以下为测试版的版本号写法，安装时将 `XON_VERSION` 替换为版本下载页中的目标版本：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ease365/xon/main/install.sh | XON_REPO=ease365/xon XON_VERSION=0.0.1-alpha.2 sh
+curl -fsSL https://raw.githubusercontent.com/ease365/xon/main/install.sh | XON_VERSION=0.0.1-alpha.2 sh
 ```
 
 无需下载源码或安装 npm。新版安装器优先复用兼容的 Node.js，缺少时从 Node.js 官网下载。服务端 npm 依赖（含 Claude SDK）从 npm 官方仓库获取并按锁定校验值缓存。连续语音依赖在启用时准备。首次终端安装后自动进入配置向导，选择连接方式和可选语音；旧版安装包、无交互终端或中途退出时，按提示运行 `xon setup`。更多选项见[发布包安装](server/README.md#发布包安装)。

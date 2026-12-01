@@ -1,5 +1,5 @@
 #!/bin/sh
-# Release builds replace the repository marker. No account is assumed in source.
+# Release builds set the default to the repository that produced the release.
 main() {
 set -eu
 umask 077
@@ -18,8 +18,8 @@ printf '\n  %sXON%s  Server Installer\n' "$color" "$reset"
 say '  手机访问云服务器上的Agent'
 printf '\n'
 rule
-repo=${XON_REPO:-__XON_REPOSITORY__}
-printf '%s\n' "$repo" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$' || fail '请设置 XON_REPO=GitHub账号/仓库名，或使用 Release 中的 install.sh。'
+repo=${XON_REPO:-ease365/xon}
+printf '%s\n' "$repo" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$' || fail 'XON_REPO 格式无效，请使用 GitHub 账号/仓库名。'
 step '1/4 检查安装环境'
 [ "$(uname -s)" = Linux ] || fail '目前支持 Debian/Ubuntu Linux x64。'
 case "$(uname -m)" in x86_64|amd64) ;; *) fail '目前仅支持 x64。' ;; esac
