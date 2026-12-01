@@ -11,17 +11,47 @@ import { X509Certificate, createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
+import { downloadFile, fileHash } from './xon/download.mjs';
+import { cacheNpmArchive } from './xon/upstream-dependencies.mjs';
+import { upstreamNode } from './xon/runtime.mjs';
 
 const directory = resolve(process.argv[2] ?? 'artifacts/release');
 const archive = join(directory, 'xon-server-linux-x64.tar.gz');
 const manifest = JSON.parse(spawnSync('tar', ['-xOf', archive, 'xon/release.json'], { encoding:'utf8' }).stdout);
-const componentAssets = Object.values(manifest.components).map(component => component.asset);
-const voiceAssets = manifest.format === 3 ? manifest.voiceComponents.map(key => manifest.components[key].asset) : ['xon-voice-linux-x64.tar.gz'];
+const upstream = manifest.format === 4;
+const componentAssets = Object.values(manifest.components ?? {}).map(component => component.asset);
+const assetPath = entry => 'registry.npmjs.org' + new URL(entry.url).pathname;
+const voiceAssets = upstream ? [...new Set(manifest.dependencies.voice.map(assetPath))].filter(path => !manifest.dependencies.base.some(entry => assetPath(entry) === path)) :
+  manifest.format === 3 ? manifest.voiceComponents.map(key => manifest.components[key].asset) : ['xon-voice-linux-x64.tar.gz'];
 const mirrorAssets = new Set(['xon-server-linux-x64.tar.gz', ...componentAssets].flatMap(asset => [asset, asset + '.sha256']));
-mirrorAssets.add('xon-release.json'); mirrorAssets.add('xon-release.json.sha256');
+const planFile = upstream ? 'xon-install.json' : 'xon-release.json';
+mirrorAssets.add(planFile); mirrorAssets.add(planFile + '.sha256');
 const root = await mkdtemp(join(tmpdir(), 'xon-installed-smoke-'));
+const upstreamFiles = new Map();
+if (upstream) {
+  // Fetch real upstream bytes for the fixture. Install/upgrade children use loopback only.
+  const cache = resolve(process.env.XON_RELEASE_CACHE_DIR ?? join(root, 'upstream'));
+  await mkdir(cache, { recursive: true });
+  try {
+    const nodeUrl = new URL(upstreamNode.url), nodeFile = join(cache, nodeUrl.pathname.split('/').at(-1));
+    let nodeHash = await fileHash(nodeFile).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    if (nodeHash !== upstreamNode.sha256) {
+      await downloadFile(nodeUrl.href, nodeFile, { label: null });
+      nodeHash = await fileHash(nodeFile);
+    }
+    assert.equal(nodeHash, upstreamNode.sha256, 'Official Node.js SHA-256 mismatch');
+    upstreamFiles.set(nodeUrl.host + nodeUrl.pathname, nodeFile);
+    const entries = [...manifest.dependencies.base, ...manifest.dependencies.voice];
+    for (let i = 0; i < entries.length; i += 8) {
+      await Promise.all(entries.slice(i, i + 8).map(async entry => {
+        const url = new URL(entry.url);
+        upstreamFiles.set(url.host + url.pathname, await cacheNpmArchive(entry, cache));
+      }));
+    }
+  } catch (error) { await rm(root, { recursive: true, force: true }); throw error; }
+}
 const isolatedPath = join(root, 'tools'); await mkdir(isolatedPath);
-for (const name of ['curl','tar','gzip','mktemp','grep','cut','rm','mkdir','uname','readlink','dirname','openssl','sh','sha256sum','awk','wc','sleep','cat']) {
+for (const name of ['curl','tar','gzip','mktemp','grep','cut','rm','mkdir','uname','readlink','dirname','openssl','sh','sha256sum','awk','wc','sleep','cat','cp']) {
   const found = spawnSync('sh', ['-c', 'command -v "$1"', 'sh', name], { encoding:'utf8' }).stdout.trim();
   assert.ok(found, `Missing test prerequisite: ${name}`); await symlink(found, join(isolatedPath, name));
 }
@@ -31,16 +61,18 @@ const downloads = [];
 const mirror = createServer((req,res) => {
   const name = req.url?.slice(1);
   downloads.push(name);
-  if (!mirrorAssets.has(name)) { res.writeHead(404).end(); return; }
-  const stream = createReadStream(join(directory,name)); stream.on('error',()=>res.destroy()); stream.pipe(res);
+  const file = upstreamFiles.get(name) ?? (mirrorAssets.has(name) ? join(directory, name) : null);
+  if (!file) { res.writeHead(404).end(); return; }
+  const stream = createReadStream(file); stream.on('error',()=>res.destroy()); stream.pipe(res);
 });
 mirror.listen(0,'127.0.0.1'); await once(mirror,'listening');
 const config = join(root,'config/xon/config.json');
 const env = { ...process.env, PATH:isolatedPath, XON_NO_MODIFY_PATH:'1', XDG_CONFIG_HOME:join(root,'config'), XDG_STATE_HOME:join(root,'state'), XON_CONFIG:config,
   XON_INSTALL_DIR:join(root,'installed'), XON_BIN_DIR:join(root,'bin'), XON_RUNTIME_DIR:join(root,'runtime'),
   XON_CLAUDE_BIN:fake, XON_CODEX_BIN:join(root,'missing'), XON_OPENCODE_BIN:join(root,'missing'), XON_PI_BIN:join(root,'missing'),
-  XON_REPO:manifest.repository, XON_VERSION:manifest.version, XON_INSTALL_TESTING:'1', XON_TEST_RELEASE_BASE:`http://127.0.0.1:${mirror.address().port}` };
-async function run(binary,args,timeout=120000) {
+  XON_REPO:manifest.repository, XON_VERSION:manifest.version, XON_INSTALL_TESTING:'1', XON_TEST_RELEASE_BASE:`http://127.0.0.1:${mirror.address().port}`,
+  XON_TEST_UPSTREAM_BASE:`http://127.0.0.1:${mirror.address().port}`, XON_UPSTREAM_CACHE_DIR:join(root,'npm-cache') };
+async function run(binary,args,timeout=240000) {
   const child=spawn(binary,args,{env,stdio:['ignore','pipe','pipe']});let stdout='',stderr='';child.stdout.on('data',s=>stdout+=s);child.stderr.on('data',s=>stderr+=s);
   const timer=setTimeout(()=>child.kill('SIGTERM'),timeout);
   try { const[code]=await once(child,'close');return{code,stdout,stderr}; } finally {clearTimeout(timer);}
@@ -51,6 +83,12 @@ try {
   const install=await run('/bin/sh',[join(directory,'install.sh')]); assert.equal(install.code,0,`Actual release install failed: ${install.stderr}`);
   assert.match(install.stdout,/Node.js · 完成 · [0-9.]+ MB · 100%/);
   assert.ok(!spawnSync('tar',['-tzf',archive],{encoding:'utf8'}).stdout.split('\n').some(name=>name.includes('/runtime/bin/node')||/claude-agent-sdk-[^/]+\/claude$/.test(name)||name.includes('/onnxruntime-node/')));
+  if (upstream) {
+    const entries = spawnSync('tar', ['-tzf', archive], { encoding: 'utf8' }).stdout.split('\n');
+    assert.ok(entries.every(path => !path.startsWith('xon/node_modules/')), 'Xon release contains third-party npm packages');
+    assert.ok(downloads.includes('nodejs.org' + new URL(upstreamNode.url).pathname));
+    assert.ok(!downloads.some(path => /^xon-(node|claude|voice|livekit|onnx|opentelemetry|sharp|openai|ffmpeg)-/.test(path)));
+  }
   if (manifest.format === 3) {
     const entries=spawnSync('tar',['-tzf',archive],{encoding:'utf8'}).stdout.split('\n');
     for (const [key,descriptor] of Object.entries(manifest.components)) if(key!=='node') for(const name of descriptor.packages) assert.ok(!entries.some(path=>path.startsWith(`xon/node_modules/${name}/`)),`Core still contains ${name}`);
@@ -87,6 +125,11 @@ try {
   console.log('Actual bundle: repeated start and upgrade preserve PID/config/TLS; stop completes cleanly; no autostart enabled');
   assert.ok(!downloads.some(name=>voiceAssets.includes(name)), 'Basic setup must not fetch continuous voice dependencies');
   if(manifest.format===3)assert.equal(downloads.filter(name=>name===manifest.components.claude.asset).length,1,'Upgrade must reuse the Claude component');
+  if (upstream) {
+    const baseAssets = [...new Set(manifest.dependencies.base.map(entry => 'registry.npmjs.org' + new URL(entry.url).pathname))];
+    for (const asset of baseAssets) assert.equal(downloads.filter(name => name === asset).length, 1, `Upgrade must reuse ${asset}`);
+    assert.ok(!downloads.some(path => path.includes('claude-agent-sdk-linux-')));
+  }
   const installed = join(env.XON_INSTALL_DIR,'current'), node = join(installed,'runtime/bin/node');
   const historyCheck = `
     import assert from 'node:assert/strict';
@@ -110,7 +153,13 @@ try {
   console.log('Actual bundle: Claude SDK lists and reads isolated native history without its bundled executable');
   const componentCheck = `const {ensureVoiceComponent}=await import(${JSON.stringify(join(installed,'scripts/xon/components.mjs'))});await ensureVoiceComponent(${JSON.stringify(installed)});`;
   const voice = await run(node,['--input-type=module','-e',componentCheck]);assert.equal(voice.code,0,voice.stderr);
-  assert.equal((await run(xon,['_check-release','--voice'])).code,0,'Detached ONNX/RTC/Silero imports failed');
+  assert.equal((await run(xon,['_check-release','--voice'])).code,0,'ONNX/RTC/Silero imports failed');
+  if (upstream) {
+    const silero = join(installed, 'node_modules/@livekit/agents-plugin-silero/dist/index.js');
+    const probe = await run(node, ['--input-type=module', '-e',
+      `const { VAD } = await import(${JSON.stringify(silero)}); await VAD.load({ forceCPU: true });`]);
+    assert.equal(probe.code, 0, `Silero CPU model load failed: ${probe.stderr}`);
+  }
   const voiceDownloads=()=>voiceAssets.map(asset=>downloads.filter(name=>name===asset).length);
   assert.deepEqual(voiceDownloads(),voiceAssets.map(()=>1));
   assert.equal((await run(node,['--input-type=module','-e',componentCheck])).code,0);assert.deepEqual(voiceDownloads(),voiceAssets.map(()=>1));

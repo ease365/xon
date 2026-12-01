@@ -22,7 +22,7 @@ async function fixture(t, { rawInstaller = false } = {}) {
   await mkdir(join(candidate, 'bin'));
   await mkdir(join(candidate, 'server/dist/src/storage'), { recursive: true });
   await cp(join(source, 'server/src/storage/schema-version.mjs'), join(candidate, 'server/dist/src/storage/schema-version.mjs'));
-  for (const path of ['scripts/install-release.mjs', 'scripts/xon/components.mjs', 'scripts/xon/component-catalog.mjs', 'scripts/xon/download.mjs', 'scripts/xon/runtime.mjs', 'scripts/xon/environment.mjs', 'scripts/xon/service-state.mjs', 'scripts/xon/service-instance.mjs', 'scripts/xon/shell-path.mjs', 'scripts/xon/release-version.mjs', 'bin/xon']) await cp(join(source,path), join(candidate,path));
+  for (const path of ['scripts/install-release.mjs', 'scripts/xon/components.mjs', 'scripts/xon/upstream-dependencies.mjs', 'scripts/xon/same-tree.mjs', 'scripts/xon/component-catalog.mjs', 'scripts/xon/download.mjs', 'scripts/xon/runtime.mjs', 'scripts/xon/environment.mjs', 'scripts/xon/service-state.mjs', 'scripts/xon/service-instance.mjs', 'scripts/xon/shell-path.mjs', 'scripts/xon/release-version.mjs', 'bin/xon']) await cp(join(source,path), join(candidate,path));
   await writeFile(join(candidate,'runtime/bin/node'), `#!/bin/sh\nexec '${process.execPath.replaceAll("'", "'\\''")}' "$@"\n`, {mode:0o700});
   await writeFile(join(candidate,'scripts/xon.mjs'), `import{readFileSync}from'node:fs';const m=JSON.parse(readFileSync(new URL('../release.json',import.meta.url)));if(process.argv[2]==='_check-release')process.exit(m.fail?1:0);console.log('Xon '+m.version);`);
   let archive, checksum, missing=false, downloadFailed=false, slow=false;
@@ -97,7 +97,7 @@ async function fixture(t, { rawInstaller = false } = {}) {
   }
   async function withoutSystemNode() {
     const tools=join(root,'tools');await mkdir(tools);
-    for(const tool of ['curl','tar','gzip','mktemp','grep','cut','rm','mkdir','readlink','dirname','sha256sum','uname','openssl','sh','awk','wc','sleep','cat','python3']) {
+    for(const tool of ['curl','tar','gzip','mktemp','grep','cut','rm','mkdir','readlink','dirname','sha256sum','uname','openssl','sh','awk','wc','sleep','cat','cp','python3']) {
       const path=spawnSync('sh',['-c','command -v "$1"','sh',tool],{encoding:'utf8'}).stdout.trim();await symlink(path,join(tools,tool));
     }
     env.PATH=tools;

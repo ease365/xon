@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { ensureVoiceComponent, validateComponent } from './xon/components.mjs';
 import { fileHash } from './xon/download.mjs';
-import { pruneClaudeExecutable } from './release-components.mjs';
 
 async function fixture(t, { broken = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'xon component '));
@@ -57,12 +56,4 @@ test('untrusted archives, changed manifests and incompatible bindings leave exis
   await assert.rejects(ensureVoiceComponent(f.app, { ...f.options, request: (_, path) => writeFile(path, 'damaged download') }), /SHA-256/);
   assert.equal(await readlink(link), '/previous/voice');
   await assert.rejects(validateComponent(cache, f.descriptor.manifestSha256), /清单校验/);
-});
-
-test('removing bundled Claude executables preserves SDK JavaScript and licenses', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'xon sdk prune ')); t.after(() => rm(root, { recursive: true, force: true }));
-  const sdk = join(root, 'node_modules/@anthropic-ai/claude-agent-sdk-linux-x64'); await mkdir(sdk, { recursive: true });
-  for (const file of ['claude', 'claude.exe', 'sdk.mjs', 'LICENSE']) await writeFile(join(sdk, file), file);
-  await pruneClaudeExecutable(root);
-  assert.deepEqual((await readdir(sdk)).sort(), ['LICENSE', 'sdk.mjs']);
 });

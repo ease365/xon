@@ -42,7 +42,7 @@
 - 公网连接器留在 src/relay/ 模块，只将 TLS 字节接到当前服务固定入口，不接收手机指定的目标地址。中继身份与现有 TLS 私钥独立，缺失已配置身份时失败，不自动重建。relay enable/disable 只保存配置，不重启服务；公网节点独立部署。设备业务与中继授权仍由本机存储决定，节点不保存聊天或 Agent 凭据。
 
 - npm run check:server；普通回归使用临时数据库和假适配器。真实 CLI 本机假 API 用 npm run verify:claude-local，不调用真实模型。不能运行 paid probe 代替普通测试。
-- 发布核心包保留基础和共享小依赖；Claude SDK 独立为必需组件，保留历史读取 JavaScript、移除附带可执行文件，实际执行仍调用用户配置的 CLI。Node 运行时安装时检测/按需准备；LiveKit、ONNX Linux x64 CPU、OpenTelemetry、Sharp、OpenAI SDK、FFmpeg 封装分别为独立组件，仅在连续语音配置或已配置语音的升级时下载、校验、缓存并复制到版本目录。基础文本、听写和播报不依赖这些语音组件；编译器和测试产物不发布。打包检查和隔离安装需覆盖核心包、必需/可选组件及已配置语音的升级，并保持旧 format 1/2 安装兼容。
+- 发布包只含服务代码、管理与安装脚本和按源码锁文件生成的依赖清单。Node.js 从官网下载或复用，生产依赖按锁定地址和完整性值从 npm 官方仓库获取，Claude SDK 跳过平台可执行包。启用连续语音或升级已有语音配置时才准备 LiveKit 的 npm 依赖树（含 ONNX、OpenTelemetry、Sharp、OpenAI SDK 和 FFmpeg 封装）。LiveKit 服务二进制来自其官方 Release，FFmpeg 命令来自系统。隔离验证覆盖新安装、缓存复用、已配置语音的升级及旧 format 1/2/3 安装兼容。
 - 配置和启动入口见根 README；本机路径等补充说明仅在可选 local/docs/development.md。已授权启用前检查没有活动任务，先构建与验证；仍在运行则不得自行重启。scripts/start.sh 会重启现有服务。
 - trace 导出含私人数据，不提交 Git；普通验证不读取生产聊天正文或凭据。端到端真实模型/语音另行按任务需要验证，不能把假服务测试说成真实服务成功。
 

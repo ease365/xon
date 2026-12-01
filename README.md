@@ -51,7 +51,7 @@ Xon 为此而生：在手机上统一使用 Claude Code、Codex、OpenCode 和 P
 curl -fsSL https://raw.githubusercontent.com/ease365/xon/main/install.sh | XON_REPO=ease365/xon XON_VERSION=0.0.1-alpha.2 sh
 ```
 
-无需下载源码或安装 npm。新版安装器依次执行「检查安装环境 → 依赖下载 → Xon Server 下载 → 校验并安装」；优先复用兼容的 Node.js，没有时自动下载；Claude SDK 单独下载，连续语音相关依赖在启用时分别下载并校验缓存。每项下载在终端同一行更新下载、校验和完成状态，非交互输出只保留最终结果。首次终端安装后自动进入配置向导，选择连接方式和可选语音；旧版安装包、无交互终端或中途退出时，按提示运行 `xon setup`。更多选项见[发布包安装](server/README.md#发布包安装)。
+无需下载源码或安装 npm。新版安装器优先复用兼容的 Node.js，缺少时从 Node.js 官网下载。服务端 npm 依赖（含 Claude SDK）从 npm 官方仓库获取并按锁定校验值缓存。连续语音依赖在启用时准备。首次终端安装后自动进入配置向导，选择连接方式和可选语音；旧版安装包、无交互终端或中途退出时，按提示运行 `xon setup`。更多选项见[发布包安装](server/README.md#发布包安装)。
 
 手机无法直接访问开发主机时，按[中继连接指南](server/README.md#xon-公网中继)准备 Xon 公网中继，并在向导中填写地址；局域网或 VPN 互通时可直连。向导末尾可选择启动并配对，或稍后手动启动：
 

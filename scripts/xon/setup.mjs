@@ -102,6 +102,9 @@ export async function setup(root, args) {
       { value: 'basic', label: '普通听写与手动播报' },
       { value: 'continuous', label: '连续语音（同时准备本地运行库）' },
     ]);
+    if (voice === 'continuous' && spawnSync('ffmpeg', ['-version'], { stdio: 'ignore', timeout: 5000 }).status !== 0) {
+      throw new Error('连续语音需要可用的 FFmpeg。请通过系统软件源安装 ffmpeg 后重新运行 xon setup。');
+    }
     if (voice !== 'none') {
       if (!speechExists) {
         const provider = await ui.select('语音服务商', [

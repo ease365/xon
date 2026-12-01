@@ -23,7 +23,7 @@ printf '%s\n' "$repo" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z
 step '1/4 检查安装环境'
 [ "$(uname -s)" = Linux ] || fail '目前支持 Debian/Ubuntu Linux x64。'
 case "$(uname -m)" in x86_64|amd64) ;; *) fail '目前仅支持 x64。' ;; esac
-for tool in curl tar gzip mktemp grep cut rm mkdir readlink dirname awk wc sleep cat; do command -v "$tool" >/dev/null 2>&1 || fail "缺少 $tool，请先通过系统包管理器安装。"; done
+for tool in curl tar gzip mktemp grep cut rm mkdir readlink dirname awk wc sleep cat cp; do command -v "$tool" >/dev/null 2>&1 || fail "缺少 $tool，请先通过系统包管理器安装。"; done
 if command -v sha256sum >/dev/null 2>&1; then checksum() { sha256sum "$1" | cut -d' ' -f1; }
 elif command -v shasum >/dev/null 2>&1; then checksum() { shasum -a 256 "$1" | cut -d' ' -f1; }
 else fail '缺少 sha256sum 或 shasum。'; fi
@@ -113,9 +113,16 @@ fi
 temp=$(mktemp -d)
 trap 'if [ -n "${download_pid:-}" ]; then kill "$download_pid" 2>/dev/null || :; wait "$download_pid" 2>/dev/null || :; fi; rm -rf "$temp"' 0
 trap 'if [ "${item_active:-0}" = 1 ]; then item_finish "已取消"; fi; exit 1' 1 2 15
+upstream=0
+if download "$base/xon-install.json.sha256" "$temp/install.sha256" 0 1; then
+  download "$base/xon-install.json" "$temp/install.json" || fail '新版安装清单下载失败。'
+  install_expected=$(cut -d' ' -f1 "$temp/install.sha256")
+  [ "$(checksum "$temp/install.json")" = "$install_expected" ] || fail '新版安装清单 SHA-256 不匹配。'
+  upstream=1
+elif [ "$download_http_code" != 404 ]; then fail '新版安装清单校验文件下载失败。'; fi
 step '2/4 依赖下载'
 item_begin 'Node.js'
-chosen='' runtime_downloaded=0
+chosen='' runtime_downloaded=0 official_node=''
 system_node=$(command -v node || true)
 if [ -n "$system_node" ]; then chosen=$(check_node "$system_node") || chosen=''; fi
 if [ -n "$chosen" ]; then
@@ -128,6 +135,26 @@ else
   if [ -x "$cached_node" ]; then chosen=$(check_node "$cached_node") || chosen=''; fi
   if [ -n "$chosen" ]; then
     item_finish "完成（复用缓存 $("$chosen" --version)）"
+  elif [ "$upstream" = 1 ]; then
+    # Node.js publishes this Linux x64 runtime and SHA-256 in its official release.
+    node_directory=node-v22.22.3-linux-x64
+    node_path="/dist/v22.22.3/$node_directory.tar.gz"
+    node_url="https://nodejs.org$node_path"
+    if [ "${XON_INSTALL_TESTING:-}" = 1 ] && [ -n "${XON_TEST_UPSTREAM_BASE:-}" ]; then
+      case "$XON_TEST_UPSTREAM_BASE" in
+        http://127.0.0.1:*)
+          case "${XON_TEST_UPSTREAM_BASE#http://127.0.0.1:}" in ''|*[!0-9]*) fail '上游测试下载地址无效。' ;; esac
+          node_url="$XON_TEST_UPSTREAM_BASE/nodejs.org$node_path" ;;
+        *) fail '上游测试下载仅允许 loopback。' ;;
+      esac
+    fi
+    download "$node_url" "$temp/node.tar.gz" 1 || fail '从 Node.js 官网下载失败。'
+    item_update '校验中'
+    [ "$(checksum "$temp/node.tar.gz")" = c7a10d6816da8eaaa7534dd73c71c6e2b2c391dbbf845e364902d156615dd1b8 ] || fail 'Node.js 官方归档 SHA-256 不匹配。'
+    tar -xzf "$temp/node.tar.gz" --no-same-owner -C "$temp" "$node_directory/bin/node" "$node_directory/LICENSE" || fail 'Node.js 解包失败。'
+    official_node="$temp/$node_directory/bin/node"
+    check_node "$official_node" >/dev/null || fail '下载的 Node.js 与当前系统不兼容。'
+    item_finish '完成'
   else
     runtime_asset=xon-node-linux-x64.tar.gz
     item_update '下载中'
@@ -154,8 +181,18 @@ if [ "$runtime_downloaded" = 1 ]; then
   check_node "$bootstrap_node" >/dev/null || fail '下载的 Node.js 与当前系统不兼容。'
 fi
 mkdir "$temp/components"
-# New releases publish a small bootstrap plan. A 404 keeps older releases usable.
-if download "$base/xon-release.json.sha256" "$temp/release.sha256" 0 1; then
+if [ "$upstream" = 1 ]; then
+  "${chosen:-$official_node}" --input-type=module - "$temp" "$repo" "$version" <<'XON_INSTALL_PLAN' || fail '新版安装清单无效。'
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+const [directory, repository, tag] = process.argv.slice(2);
+const release = JSON.parse(readFileSync(join(directory, 'install.json'), 'utf8'));
+if (release.format !== 4 || release.repository !== repository || 'v' + release.version !== tag || release.platform !== 'linux-x64' ||
+    release.server?.asset !== 'xon-server-linux-x64.tar.gz' || !/^[a-f0-9]{64}$/.test(release.server.sha256)) process.exit(1);
+writeFileSync(join(directory, 'planned-core.sha256'), release.server.sha256);
+XON_INSTALL_PLAN
+# The previous release format still uses detached Xon components.
+elif download "$base/xon-release.json.sha256" "$temp/release.sha256" 0 1; then
   download "$base/xon-release.json" "$temp/release.json" || fail '发布清单下载失败。'
   release_expected=$(cut -d' ' -f1 "$temp/release.sha256")
   printf '%s\n' "$release_expected" | grep -Eq '^[0-9a-fA-F]{64}$' || fail '发布清单校验文件无效。'
@@ -227,6 +264,10 @@ item_finish '完成'
 step '4/4 校验并安装'
 if [ -x "$candidate/runtime/bin/node" ]; then
   "$candidate/runtime/bin/node" --version >/dev/null 2>&1 || fail '包内运行时与当前系统不兼容。'
+elif [ -n "$official_node" ]; then
+  mkdir -p "$candidate/runtime/bin"
+  cp -p "$official_node" "$candidate/runtime/bin/node"
+  cp "$temp/$node_directory/LICENSE" "$candidate/runtime/LICENSE"
 else
   [ -f "$candidate/scripts/xon/runtime.mjs" ] || fail '安装包缺少运行时引导模块。'
   if [ -n "$chosen" ]; then

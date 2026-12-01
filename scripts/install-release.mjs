@@ -2,51 +2,22 @@ import { mkdir, readFile, writeFile, lstat, readlink, readdir, cp, rename, symli
 import { join, dirname, resolve, relative, isAbsolute } from 'node:path';
 import { homedir } from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream, openSync, closeSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { openSync, closeSync } from 'node:fs';
 import { optionalJson, configFile } from './xon/environment.mjs';
 import { runningDataDirectory } from './xon/service-instance.mjs';
 import { requireIdle, requireDatabaseVersion } from './xon/service-state.mjs';
 import { configureShellPath, shellQuote } from './xon/shell-path.mjs';
 import { releaseVersion } from './xon/release-version.mjs';
 import { ensureVoiceComponent, ensureReleaseComponents } from './xon/components.mjs';
-
-async function fileDigest(path) {
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(path)) hash.update(chunk);
-  return hash.digest('hex');
-}
-
-// Compare with the freshly verified bundle before executing cached files.
-async function sameRelease(expected, installed) {
-  try {
-    const [a, b] = await Promise.all([lstat(expected), lstat(installed)]);
-    if ((a.mode & 0o177777) !== (b.mode & 0o177777)) return false;
-    if (a.isSymbolicLink()) return await readlink(expected) === await readlink(installed);
-    if (a.isFile()) {
-      if (a.size !== b.size) return false;
-      const [expectedDigest, installedDigest] = await Promise.all([fileDigest(expected), fileDigest(installed)]);
-      return expectedDigest === installedDigest;
-    }
-    if (!a.isDirectory()) return false;
-    const [left, right] = await Promise.all([readdir(expected), readdir(installed)]);
-    if (left.length !== right.length) return false;
-    const names = new Set(right);
-    for (const name of left) {
-      if (!names.has(name) || !await sameRelease(join(expected, name), join(installed, name))) return false;
-    }
-    return true;
-  } catch (error) {
-    if (['ENOENT', 'ENOTDIR', 'EACCES'].includes(error.code)) return false;
-    throw error;
-  }
-}
+import { sameTree } from './xon/same-tree.mjs';
+import { ensureUpstreamDependencies } from './xon/upstream-dependencies.mjs';
 
 async function main() {
   const [candidate, repository, tag, digest, archiveDirectory] = process.argv.slice(2);
   if (!candidate || !/^[a-f0-9]{64}$/i.test(digest ?? '')) throw new Error('安装参数无效。');
   const manifest = await optionalJson(join(candidate, 'release.json'));
-  if (!manifest || ![1, 2, 3].includes(manifest.format) || !Number.isSafeInteger(manifest.databaseSchema) || manifest.platform !== 'linux-x64' || releaseVersion(manifest.version).tag !== tag || manifest.repository !== repository) throw new Error('安装包版本、仓库或平台不匹配。');
+  if (!manifest || ![1, 2, 3, 4].includes(manifest.format) || !Number.isSafeInteger(manifest.databaseSchema) || manifest.platform !== 'linux-x64' || releaseVersion(manifest.version).tag !== tag || manifest.repository !== repository) throw new Error('安装包版本、仓库或平台不匹配。');
   if (process.platform !== 'linux' || process.arch !== 'x64') throw new Error('安装包仅支持 Linux x64。');
   const checkDatabase = async () => {
     const path = configFile();
@@ -103,6 +74,7 @@ async function main() {
     }
     await check(stage);
     if (manifest.format === 3) await ensureReleaseComponents(stage, manifest.requiredComponents, { archiveDirectory, announce() {} });
+    if (manifest.format === 4) await ensureUpstreamDependencies(stage, manifest.dependencies, 'base');
     const { runtimeEnvironment } = await import('./xon/environment.mjs');
     const runtime = await runtimeEnvironment();
     let savedVoice = false;
@@ -111,9 +83,9 @@ async function main() {
     if (manifest.format >= 2 && withVoice) await ensureVoiceComponent(stage);
     let destination = releasePath;
     if (installed?.digest === digest && previousPath?.startsWith(releasePath + '-') &&
-        dirname(previousPath) === releases && await sameRelease(stage, previousPath)) {
+        dirname(previousPath) === releases && await sameTree(stage, previousPath)) {
       destination = previousPath;
-    } else if (!await sameRelease(stage, releasePath)) {
+    } else if (!await sameTree(stage, releasePath)) {
       // Preserve the old directory even if a running process still uses it.
       if (await exists(releasePath)) destination = releasePath + '-' + randomUUID();
       await rename(stage, destination);

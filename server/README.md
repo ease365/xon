@@ -153,7 +153,7 @@ node scripts/setup-livekit.mjs LAN_IP --enable-ice-lite
 
 从 [GitHub Releases](https://github.com/ease365/xon/releases) 获取已发布版本；一行安装入口已提供。安装发布包无需下载源码；需要参与开发时，按[源码方式](#源码开发与运行)运行。
 
-目标为 Debian 12 / Ubuntu 22.04 及以上的 Linux x64（glibc）。核心包包含编译后的服务和基础/共享小依赖，大依赖分别发布独立组件，安装机器无需 Git 或 npm；需要 curl、tar/gzip、coreutils 和 openssl。新版安装器优先使用支持 `node:sqlite` 的 Node.js >=22.16，其次复用 Xon 已有运行时；缺少时从同一 Release 下载并校验固定 Node.js 22.22.3，不修改全局环境。所用 Agent CLI 仍需自行安装并登录；Claude Agent SDK 只保留历史读取所需的 JavaScript，不附带另一份 Claude 可执行文件。
+目标为 Debian 12 / Ubuntu 22.04 及以上的 Linux x64（glibc）。安装机器需要 curl、tar/gzip、coreutils 和 openssl。安装器优先复用兼容的 Node.js（>=22.16 且支持 `node:sqlite`），缺少时从 Node.js 官网下载并校验固定 Node.js 22.22.3。基础 npm 依赖（含 Claude SDK）直接从 npm 官方仓库下载，无需系统安装 npm。所用 Agent CLI 仍需自行安装并登录。
 
 Alpha/Beta/RC 测试版需明确指定版本，以下以已发布的 `0.0.1-alpha.2` 为例；安装其他测试版时替换 `XON_VERSION`：
 
@@ -167,13 +167,13 @@ curl -fsSL https://raw.githubusercontent.com/ease365/xon/main/install.sh | XON_R
 curl -fsSL https://raw.githubusercontent.com/ease365/xon/main/install.sh | XON_REPO=ease365/xon sh
 ```
 
-安装入口直接使用 `main` 分支的 `install.sh`，通过管道右侧的 `XON_REPO` 指定下载仓库；使用 Fork 时需同时替换 URL 和 `XON_REPO`。脚本从已发布 Release 下载服务端和组件，默认只选正式版；仓库只有测试版时，必须显式设置 `XON_VERSION`。也可从对应 Release 下载已填入仓库地址的 `install.sh`，执行 `XON_VERSION=0.0.1-alpha.2 sh install.sh`。修改 `main` 上的安装器时，需保持对已发布安装包的兼容。
+安装入口直接使用 `main` 分支的 `install.sh`，通过管道右侧的 `XON_REPO` 指定下载仓库；使用 Fork 时需同时替换 URL 和 `XON_REPO`。脚本从已发布 Release 下载服务端，默认只选正式版；仓库只有测试版时，必须显式设置 `XON_VERSION`。也可从对应 Release 下载已填入仓库地址的 `install.sh`，执行 `XON_VERSION=0.0.1-alpha.2 sh install.sh`。修改 `main` 上的安装器时，需保持对已发布安装包的兼容。
 
 安装依次执行「检查安装环境 → 依赖下载 → Xon Server 下载 → 校验并安装」，以 `[1/4]` 等编号紧凑分组。标题为 `XON Server Installer`，副标题为「手机访问云服务器上的Agent」；终端使用冰蓝色文字强调步骤、绿色 `✓` 表示完成、`→` 表示进行中、`!` 表示失败，不修改终端背景。`NO_COLOR` 可关闭颜色，`TERM=dumb` 或非交互日志使用纯文本；安装成功后显示底部横线，再进入首次配置或给出后续命令。
 
-依赖优先复用，缺少时先下载 Node.js 和 Claude SDK，再下载 Xon Server。新版 format 3 发布清单 `xon-release.json` 提供下载计划，核心包内清单再次核验组件与版本；旧 format 1/2 发布包仍可安装。每项在终端同一行更新状态，例如 `→ Xon Server · 下载中 · 42.6 MB · 39%`，随后更新为校验中、解压中和完成；下载源未提供总大小时显示 `--%`，完成后显示 `100%`。校验文件静默下载，非交互日志仅保留每项的最终结果；失败会明确标记并退出。
+新版 format 4 安装先准备 Node.js，再从 Xon Release 下载服务端和安装清单。安装器根据服务端包里的锁定清单下载基础 npm 依赖，校验后解包到版本目录。归档缓存于 `~/.local/share/xon/npm-cache/`，每次复用都重新核对完整性值。终端在同一行更新 Node.js 和 Xon Server 的下载状态。旧 format 1/2/3 发布包仍可按原流程安装。
 
-早于 format 3 的已安装版本内置旧安装器，首次升级至 format 3 请重新执行上面的一行安装命令；完成后可继续使用 `xon upgrade`。
+从旧版升级时可使用上面的一行安装命令取得最新安装器，完成后继续使用 `xon upgrade`。
 
 安装器分步显示系统工具、Node.js 的检测/复用/下载和包校验状态，校验 SHA-256 和实际运行能力后才切换版本；缺少校验文件、校验失败或运行时不兼容均保留原安装。默认命令为 `~/.local/bin/xon`，版本放在 `~/.local/share/xon/releases/`，`current` 指向已安装版本。安装器会为 bash/zsh/fish 保存命令路径；当前终端尚未包含命令目录时，按输出执行 `export PATH=…`，或直接调用命令的绝对路径。配置、证书、配对和聊天数据保存在原用户目录，不因安装或升级而重置。
 
@@ -185,7 +185,7 @@ xon start               # 后台启动；重复执行保持现有进程
 xon pair                # 手机扫码配对，再选择 Agent 和项目
 ```
 
-首次设置保留所有已找到的 CLI，Agent 和项目由手机管理。连接方式可选择局域网 / VPN 直连，或填写已部署的 Xon 中继 HTTPS 地址。语音可选择稍后配置、普通听写与手动播报、连续语音；选择后可继续选择火山云或 MiMo。普通听写/播报无需连续语音组件；连续语音才分别下载同一 Release 中的 LiveKit、ONNX（Linux x64 CPU）、OpenTelemetry、Sharp、OpenAI SDK、FFmpeg 封装六个组件，并准备 LiveKit 服务，逐项显示下载、校验或复用状态。组件缓存位于 `~/.local/share/xon/components/`，复用前核验清单及文件哈希，再将依赖复制到版本目录，确保 Node 模块解析正确。已配置连续语音的升级会在切换版本前准备组件。源码与旧版完整包复用已有 ONNX 依赖。
+首次设置保留所有已找到的 CLI，Agent 和项目由手机管理。连接方式可选择局域网 / VPN 直连，或填写已部署的 Xon 中继 HTTPS 地址。语音可选择稍后配置、普通听写与手动播报、连续语音，服务商可选火山云或 MiMo。启用连续语音时，安装器从 npm 官方仓库按锁定版本准备 LiveKit 及其传递依赖，包括 ONNX 的 CPU 运行时和 FFmpeg 封装，再从 LiveKit 官方 Release 下载并校验 `livekit-server`。FFmpeg 可执行程序来自系统软件源，可通过 `sudo apt install ffmpeg` 安装。已配置连续语音的升级会在切换版本前准备其 npm 依赖。
 
 `--no-voice` 仅用于明确跳过语音的场景，非交互初始化示例为 `xon setup --host 192.168.1.10 --port 8765 --no-voice`。已有配置再次 setup 会保留地址、证书、项目和现有环境文件。后台所需的终端环境首次保存到私有 `runtime.env`，之后可显式运行 `xon env` 更新；不输出变量值。语音配置不启动或重启服务，也不改动 Agent 登录配置。
 
@@ -273,21 +273,9 @@ npm run build:release -- --version 0.0.1-alpha.1 --repository ease365/xon
 node scripts/verify-install-local.mjs artifacts/releases/0.0.1-alpha.1
 ```
 
-构建器下载并校验固定 Node 官方运行时，用锁文件安装生产依赖，移除 TypeScript 编译器、测试与 coverage 文件，执行基础包、必需组件和完整语音组件的运行能力检查。输出以下九个压缩包、各自 SHA-256 文件、下载计划 `xon-release.json` 及其 SHA-256，以及填入仓库地址的 `install.sh`：
+构建器编译服务端，并从源码的 `package-lock.json` 生成 Linux x64 生产依赖清单。输出服务端包 `xon-server-linux-x64.tar.gz`、安装清单 `xon-install.json`、两份 SHA-256 校验文件和 `install.sh`。清单记录固定 npm 下载地址和完整性值，第三方归档由安装器直接从上游获取。
 
-| 包 | 内容与准备时机 |
-| --- | --- |
-| `xon-server-linux-x64.tar.gz` | 核心服务、基础与共享小依赖 |
-| `xon-node-linux-x64.tar.gz` | 固定 Node 运行时，无兼容版本时下载 |
-| `xon-claude-linux-x64.tar.gz` | Claude SDK JavaScript，安装必需 |
-| `xon-livekit-linux-x64.tar.gz` | LiveKit Node 框架及原生音频/RTC 支持，连续语音启用时下载 |
-| `xon-onnx-linux-x64.tar.gz` | ONNX CPU 推理运行时，用于语音活动检测 |
-| `xon-opentelemetry-linux-x64.tar.gz` | LiveKit 的指标、追踪和日志设施；共享 API 小包留在核心 |
-| `xon-sharp-linux-x64.tar.gz` | LiveKit 引入的图像处理及原生库 |
-| `xon-openai-linux-x64.tar.gz` | LiveKit 引入的模型接口 SDK |
-| `xon-ffmpeg-linux-x64.tar.gz` | LiveKit 引入的 FFmpeg 调用封装，不含 FFmpeg 可执行程序 |
-
-后五项随连续语音准备；组件包含其专属传递依赖，共享小依赖留在核心。核心发布声明绑定所有组件的校验值和文件清单。产物只含运行所需文件，不打包 `local/`、配置、数据库、环境文件或手机工程。隔离安装验证使用临时配置/端口、仅支持版本与登录状态的假 CLI 和本机下载镜像，不发模型请求，不修改真实用户服务或自启动。
+实际安装验证先获取并校验官方归档，再通过 loopback 镜像，以临时配置、端口和假 CLI 验证基础安装、连续语音依赖及升级。
 
 ## 统一发布 Android 与服务端
 
@@ -310,11 +298,11 @@ node scripts/verify-install-local.mjs artifacts/releases/0.0.1-alpha.1
 2. 进入 **Actions → Xon release → Run workflow**，分支选择 `main`，填写如 `v0.0.1-alpha.1` 的版本号。
 3. 流程先检查签名配置与版本，再将本次 `main` 提交固定为标签；已有同名标签必须指向同一提交。两端构建使用这个提交，已公开的版本不能重建覆盖。
 4. 等待服务端构建、假 CLI 隔离安装验证，以及 Flutter 检查、Release APK 构建和签名核对全部通过。
-5. 在 Releases 检查生成的草稿和 24 个附件：核心包、八个独立组件及九个校验文件，下载计划及其校验文件，`install.sh`、APK、APK 校验文件和 Android 版本/签名证书声明。Alpha/Beta/RC 会自动标记为 Pre-release。
+5. 在 Releases 检查生成的草稿和 8 个附件，包括 5 个服务端文件、APK、APK 校验文件及 Android 版本和签名声明。Alpha/Beta/RC 会自动标记为 Pre-release。
 6. 检查后点击 Publish release，即可使用安装命令；无需额外同步安装入口。首个测试版安装时使用上面的 `XON_VERSION` 命令。
 
 也支持直接推送已合入 `main` 的 `v*` 标签来构建；流程不会移动同名标签。重试可恢复已有草稿，保留用户填写的标题和说明，匹配校验值的附件会跳过；已公开的版本拒绝修改。
 
-自动化 API 回归使用假 GitHub 响应，不创建真实标签或发布；实际安装验证只使用临时配置、端口和假 CLI，不修改运行中的服务。安装器下载的是已发布资产，仅推送源码或生成草稿不会启用安装下载。
+自动化 API 回归使用假 GitHub 响应，不创建真实标签或发布；实际安装验证只使用临时配置、端口和假 CLI，不修改运行中的服务。安装器从公开 Release 获取 Xon 程序与清单，第三方依赖使用各自的上游源。
 
 Release 草稿中的安装命令使用 `main/install.sh`，仓库地址由发布流程传入 `XON_REPO`；Release 附件中的安装脚本仍由构建时的 `GITHUB_REPOSITORY` 填入仓库地址，可独立下载使用。

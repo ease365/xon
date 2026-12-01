@@ -1,6 +1,10 @@
 import { fileURLToPath } from 'node:url';
 
 export const nodeVersion = '22.22.3';
+export const upstreamNode = {
+  url: `https://nodejs.org/dist/v${nodeVersion}/node-v${nodeVersion}-linux-x64.tar.gz`,
+  sha256: 'c7a10d6816da8eaaa7534dd73c71c6e2b2c391dbbf845e364902d156615dd1b8',
+};
 export function compatibleNode(version) {
   const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(version ?? '');
   return Boolean(match && (Number(match[1]) > 22 || (Number(match[1]) === 22 && Number(match[2]) >= 16)));

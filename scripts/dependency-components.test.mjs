@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { componentPlan } from './xon/component-catalog.mjs';
-import { dependencyAssignments, pruneReleaseTools } from './split-release-dependencies.mjs';
 import { ensureReleaseComponents } from './xon/components.mjs';
 import { fileHash } from './xon/download.mjs';
 
@@ -19,37 +18,6 @@ async function packageAt(root,name,dependencies={},files={}) {
   for(const [file,text] of Object.entries({ 'index.js':'export default 1;',...files })) {await mkdir(dirname(join(path,file)),{recursive:true});await writeFile(join(path,file),text);}
   return path;
 }
-
-test('dependency ownership keeps core and shared APIs small while detaching every large family',async t=>{
-  const root=await temporary(t);
-  for(const workspace of ['server','relay']) {await mkdir(join(root,workspace));await writeFile(join(root,workspace,'package.json'),JSON.stringify({dependencies:workspace==='server'?{fastify:'1',ws:'1','@anthropic-ai/claude-agent-sdk':'1','@livekit/agents':'1'}:{ws:'1'}}));}
-  const entries={
-    fastify:{'shared-core':'1'},ws:{},'shared-core':{},zod:{},'claude-leaf':{},
-    '@anthropic-ai/claude-agent-sdk':{zod:'1','claude-leaf':'1','@opentelemetry/api':'1'},
-    '@livekit/agents':{zod:'1',sharp:'1',openai:'1','fluent-ffmpeg':'1','onnxruntime-node':'1','@opentelemetry/sdk-trace':'1'},
-    '@opentelemetry/api':{},'@opentelemetry/sdk-trace':{'@opentelemetry/api':'1'},
-    sharp:{},openai:{},'fluent-ffmpeg':{},'onnxruntime-node':{},'onnxruntime-common':{},
-  };
-  for(const [name,deps] of Object.entries(entries))await packageAt(root,name,deps);
-  const {assignments,requires}=await dependencyAssignments(root);
-  for(const name of ['fastify','ws','shared-core','zod','@opentelemetry/api'])assert.equal(assignments.has(name),false,name);
-  assert.equal(assignments.get('claude-leaf'),'claude');assert.deepEqual(requires.claude,[]);
-  for(const [name,key] of [['sharp','sharp'],['openai','openai'],['fluent-ffmpeg','ffmpeg'],['onnxruntime-node','onnx'],['@opentelemetry/sdk-trace','opentelemetry']])assert.equal(assignments.get(name),key);
-  assert.deepEqual(requires.livekit,['ffmpeg','onnx','openai','opentelemetry','sharp']);
-});
-
-test('runtime pruning removes compilers and test artifacts while preserving runtime code and model resources',async t=>{
-  const root=await temporary(t);
-  await packageAt(root,'typescript');await packageAt(root,'@typescript/typescript-linux-x64');
-  const onnx=await packageAt(root,'onnxruntime-node',{}, {'bin/napi-v6/linux/x64/ort.node':'cpu','bin/napi-v6/linux/arm64/ort.node':'other','bin/napi-v6/darwin/arm64/ort.node':'other'});
-  const path=await packageAt(root,'runtime',{}, {'coverage/report.json':'test','dist/audio.test.js':'test','dist/main.spec.js.map':'test','dist/model.onnx':'model','LICENSE':'license'});
-  await mkdir(join(path,'node_modules/.bin'),{recursive:true});await symlink('../tool',join(path,'node_modules/.bin/tool'));
-  await pruneReleaseTools(root);
-  for(const p of [join(root,'node_modules/typescript'),join(root,'node_modules/@typescript'),join(path,'coverage'),join(path,'dist/audio.test.js'),join(path,'dist/main.spec.js.map'),join(path,'node_modules/.bin')])await assert.rejects(lstat(p),{code:'ENOENT'});
-  assert.equal(await readFile(join(path,'dist/model.onnx'),'utf8'),'model');assert.equal(await readFile(join(path,'LICENSE'),'utf8'),'license');assert.match(await readFile(join(path,'index.js'),'utf8'),/export default/);
-  assert.equal(await readFile(join(onnx,'bin/napi-v6/linux/x64/ort.node'),'utf8'),'cpu');
-  await assert.rejects(lstat(join(onnx,'bin/napi-v6/linux/arm64')),{code:'ENOENT'});await assert.rejects(lstat(join(onnx,'bin/napi-v6/darwin')),{code:'ENOENT'});
-});
 
 async function componentFixture(t) {
   const root=await temporary(t),cache=join(root,'cache'),app=join(root,'app'),archives=join(root,'archives');

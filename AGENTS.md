@@ -16,7 +16,7 @@
 - mobile/：Flutter、连接/缓存/发送/语音编排及 UI；细则见 mobile/AGENTS.md。
 - test/shared/：手机与服务端共用的匿名测试数据，两端自身测试分别留在 mobile/test、mobile/integration_test 和 server/test。CLI 差异留在适配器，App 只依赖 Xon 协议；未接入校验的事件 schema 仅留在 local。
 - scripts/：统一保存编译、start/stop/status 管理、环境配置、诊断与验证脚本；server-process.mjs 是管理实现。local/ 保存个人 probe、预留部署脚本和示例，均不作为默认入口。
-- install.sh、bin/xon、scripts/xon/ 与 .github/workflows/release.yml：公开的统一发布、安装及 CLI 管理。Android 与服务端使用同一个 `vX.Y.Z[-alpha.N]` 标签和提交，构建通过后上传同一 Release 草稿；Android 发布签名通过私有配置提供，不能自动上传现有密钥。核心包只含运行文件和基础/共享小依赖；Node.js、Claude SDK、LiveKit、ONNX、OpenTelemetry、Sharp、OpenAI SDK、FFmpeg 封装分别发布独立组件。Claude SDK 为安装必需组件，保留历史读取 JavaScript、不带 Claude 可执行文件；Node 优先复用兼容版本，连续语音的六个组件仅在启用或已配置语音的升级时准备。组件经清单及文件哈希校验后缓存并复制到版本目录，编译器和测试产物不发布。首次交互安装自动进入 setup，升级保留配置；安装/配置不重启服务或改已有配对，setup 末尾只有用户显式选择才启动和配对。自启动仅在显式执行 xon autostart enable 时配置；普通开发验证仍不操作真实 systemd/linger。仓库由发布流程传入，不写死个人账号。
+- install.sh、bin/xon、scripts/xon/ 与 .github/workflows/release.yml：公开的统一发布、安装及 CLI 管理。Android 与服务端使用同一个 `vX.Y.Z[-alpha.N]` 标签和提交，构建通过后上传同一 Release 草稿；Android 发布签名通过私有配置提供，不能自动上传现有密钥。服务端发布包只含 Xon 运行文件和依赖锁定清单。Node 优先复用兼容版本，缺少时从 Node.js 官网下载并校验；npm 生产包按源码锁文件从 npm 官方仓库下载、校验并缓存，安装时不运行依赖生命周期脚本。Claude SDK 保留历史读取 JavaScript，跳过附带 Claude 可执行文件的平台包。连续语音依赖仅在启用或已配置语音的升级时准备，LiveKit 服务从上游 Release 获取，FFmpeg 使用系统版本。旧 format 1/2/3 发布包仍可安装。首次交互安装自动进入 setup，升级保留配置；安装/配置不重启服务或改已有配对，setup 末尾只有用户显式选择才启动和配对。自启动仅在显式执行 xon autostart enable 时配置；普通开发验证仍不操作真实 systemd/linger。仓库由发布流程传入，不写死个人账号。
 - local/docs/：本地专项规则、开发指南和历史；local/ 已被 Git 忽略，不依赖 Git 同步。ui-gallery/ 和 artifacts/ 也被忽略，分别保存设计/截图与构建产物。
 
 ## 数据、授权与运行任务

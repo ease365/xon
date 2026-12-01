@@ -62,7 +62,7 @@ jobs:
         run: ONNXRUNTIME_NODE_INSTALL=skip npm ci
       - name: Build and test
         run: npm run build && node --import tsx --test --test-concurrency=1 server/test/*.test.ts && npm run test:scripts
-      - name: Package the server and optional runtime components
+      - name: Package Xon Server and its locked dependency plan
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: node scripts/build-release.mjs --version "$RELEASE_VERSION" --repository "$GITHUB_REPOSITORY" --output artifacts/release

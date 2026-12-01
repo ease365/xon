@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { optionalJson } from './environment.mjs';
 import { fileHash, downloadFile } from './download.mjs';
+import { ensureUpstreamDependencies } from './upstream-dependencies.mjs';
 import { componentCatalog, componentPlan } from './component-catalog.mjs';
 
 export async function validateComponent(directory, expectedManifest, { name = 'xon-voice', packages = ['onnxruntime-node', 'onnxruntime-common'] } = {}) {
@@ -32,8 +33,9 @@ export async function validateComponent(directory, expectedManifest, { name = 'x
 
 export async function ensureVoiceComponent(root, { announce = console.log, request = downloadFile } = {}) {
   const release = await optionalJson(join(root, 'release.json'));
-  if (release?.format === 3) {
-    await ensureReleaseComponents(root, release.voiceComponents, { announce, request });
+  if (release?.format === 3 || release?.format === 4) {
+    if (release.format === 4) await ensureUpstreamDependencies(root, release.dependencies, 'voice', { announce, request });
+    else await ensureReleaseComponents(root, release.voiceComponents, { announce, request });
     const probe = spawnSync(process.execPath, [join(root, 'scripts/xon.mjs'), '_check-release', '--voice'], { stdio: 'ignore', timeout: 60000 });
     if (probe.status !== 0) throw new Error('语音运行库与当前环境不兼容，请检查系统和 Node.js 版本。');
     return;

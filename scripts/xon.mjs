@@ -37,10 +37,10 @@ async function main() {
     const dependencies = ['fastify'];
     if (release?.format !== 3 || args.includes('--required')) dependencies.push('@anthropic-ai/claude-agent-sdk');
     if (!release || release.format === 1 || args.includes('--voice')) dependencies.push('@livekit/rtc-node', '@livekit/agents-plugin-silero', 'onnxruntime-node');
-    if (release?.format === 3 && args.includes('--voice')) dependencies.push('@livekit/agents');
+    if (release?.format >= 3 && args.includes('--voice')) dependencies.push('@livekit/agents');
     for (const dependency of dependencies) await import(dependency);
     await import('../server/dist/src/config.js');
-    if (release?.format === 3) {
+    if (release?.format >= 3) {
       await import('../server/dist/src/api/server.js');
       await import('../server/dist/src/adapters/registry.js');
     }

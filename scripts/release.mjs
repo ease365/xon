@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { githubReleaseApi, findRelease } from './github-release-api.mjs';
 import { releaseVersion, androidBuildNumber, releaseAssets } from './xon/release-version.mjs';
-import { componentKeys, componentAsset, componentPlan, requiredComponents, voiceComponents } from './xon/component-catalog.mjs';
+import { validateDependencyPlan } from './xon/upstream-dependencies.mjs';
 
 export async function prepareRelease(options) {
   const { event, ref, sha, signingReady, pubspec, runNumber } = options;
@@ -50,13 +50,14 @@ export async function validateReleaseAssets(directory, plan, repository) {
   if (server.version !== plan.version || server.sourceCommit !== plan.sha || server.repository !== repository || server.platform !== 'linux-x64') {
     throw new Error('服务端版本、仓库或构建提交不一致。');
   }
-  if (server.format !== 3 || !isDeepStrictEqual(server.requiredComponents, requiredComponents) || !isDeepStrictEqual(server.voiceComponents, voiceComponents)) throw new Error('服务端安装包必须包含完整的逐项组件声明。');
-  componentPlan(server, [...requiredComponents, ...voiceComponents]);
-  for (const [key, asset] of ['node', ...componentKeys].map(key => [key, componentAsset(key)])) {
-    if (server.components?.[key]?.asset !== asset || server.components[key].sha256 !== createHash('sha256').update(contents.get(asset)).digest('hex')) throw new Error('组件与服务端发布声明不一致。');
-  }
-  const { server: sidecarServer, ...sidecar } = JSON.parse(contents.get('xon-release.json'));
-  if (!isDeepStrictEqual(sidecar, server) || sidecarServer?.asset !== 'xon-server-linux-x64.tar.gz' || sidecarServer.sha256 !== createHash('sha256').update(contents.get(sidecarServer.asset)).digest('hex')) throw new Error('发布清单与核心安装包不一致。');
+  if (server.format !== 4) throw new Error('服务端安装包必须声明上游依赖。');
+  validateDependencyPlan(server.dependencies);
+  const sidecar = JSON.parse(contents.get('xon-install.json'));
+  const expectedPlan = {
+    format: server.format, version: server.version, repository, platform: server.platform,
+    server: { asset: 'xon-server-linux-x64.tar.gz', sha256: createHash('sha256').update(contents.get('xon-server-linux-x64.tar.gz')).digest('hex') },
+  };
+  if (!isDeepStrictEqual(sidecar, expectedPlan)) throw new Error('发布清单与核心安装包不一致。');
   const installer = contents.get('install.sh').toString();
   if (installer.includes('__XON_REPOSITORY__') || !installer.split('\n').includes('repo=${XON_REPO:-' + repository + '}')) {
     throw new Error('安装脚本仓库不一致。');
@@ -77,7 +78,7 @@ export async function createReleaseDraft(options) {
       method: 'POST', body: {
         tag_name: version.tag, target_commitish: options.sha, name: `Xon ${version.tag}`, draft: true,
         prerelease: version.prerelease,
-        body: `Android 与 Linux x64 服务端统一发布。\n\n版本：${version.tag}\n提交：${options.sha}\n\n下载 xon-android-arm64.apk 安装手机 App。服务端安装命令（本草稿发布后可用）：\n\n\`\`\`sh\ncurl -fsSL https://raw.githubusercontent.com/${options.repository}/main/install.sh | ${install}\n\`\`\`\n\n首次交互安装后自动进入配置向导；升级保留配置且不重启服务。安装器按需准备 Node.js，连续语音运行库在 setup 中启用时下载。无交互终端时，安装后运行 xon setup。\n\n检查附件和安装验证结果后再发布。`,
+        body: `Android 与 Linux x64 服务端统一发布。\n\n版本：${version.tag}\n提交：${options.sha}\n\n下载 xon-android-arm64.apk 安装手机 App。服务端安装命令（本草稿发布后可用）：\n\n\`\`\`sh\ncurl -fsSL https://raw.githubusercontent.com/${options.repository}/main/install.sh | ${install}\n\`\`\`\n\n首次交互安装后自动进入配置向导；升级保留配置且不重启服务。安装器从各自上游准备 Node.js 和 npm 依赖，连续语音依赖在 setup 中启用时下载。无交互终端时，安装后运行 xon setup。\n\n检查附件和安装验证结果后再发布。`,
       },
     });
   } else {

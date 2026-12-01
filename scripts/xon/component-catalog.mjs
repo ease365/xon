@@ -1,23 +1,16 @@
-// Release components are fixed product boundaries, not arbitrary npm packages.
+// Format 3 uses these names when installing previously published releases.
 export const componentCatalog = {
-  claude: { label: 'Claude SDK', roots: ['@anthropic-ai/claude-agent-sdk'], prefixes: ['@anthropic-ai/'] },
-  livekit: { label: 'LiveKit', roots: ['@livekit/agents', '@livekit/agents-plugin-silero', '@livekit/rtc-node', 'livekit-server-sdk'], prefixes: ['@livekit/'] },
-  onnx: { label: 'ONNX Runtime', roots: ['onnxruntime-node', 'onnxruntime-common'] },
-  opentelemetry: { label: 'OpenTelemetry', roots: [], prefixes: ['@opentelemetry/'] },
-  sharp: { label: 'Sharp', roots: ['sharp'], prefixes: ['@img/'] },
-  openai: { label: 'OpenAI SDK', roots: ['openai'] },
-  ffmpeg: { label: 'FFmpeg wrapper', roots: ['fluent-ffmpeg'] },
+  claude: { label: 'Claude SDK' },
+  livekit: { label: 'LiveKit' },
+  onnx: { label: 'ONNX Runtime' },
+  opentelemetry: { label: 'OpenTelemetry' },
+  sharp: { label: 'Sharp' },
+  openai: { label: 'OpenAI SDK' },
+  ffmpeg: { label: 'FFmpeg wrapper' },
 };
-export const componentKeys = Object.keys(componentCatalog);
-export const requiredComponents = ['claude'];
-export const voiceComponents = componentKeys.filter(key => key !== 'claude');
-// The small telemetry API is also used by Claude's MCP SDK. Keeping it shared
-// avoids downloading the voice telemetry exporters for ordinary Claude history.
-export const sharedPackages = ['@opentelemetry/api'];
+const componentKeys = Object.keys(componentCatalog);
 export const componentAsset = key => `xon-${key}-linux-x64.tar.gz`;
 export const packageNamePattern = /^(?:@[A-Za-z0-9_-]+\/)?[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
-export const componentOwner = name => componentKeys.find(key => componentCatalog[key].roots.includes(name) || componentCatalog[key].prefixes?.some(prefix => name.startsWith(prefix)));
-
 export function componentPlan(release, requested = release.requiredComponents) {
   if (release.format !== 3 || !Array.isArray(requested)) throw new Error('依赖组件清单无效。');
   const owners = new Set();
