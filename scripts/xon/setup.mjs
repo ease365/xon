@@ -8,6 +8,7 @@ import { configFile, optionalJson, encodeEnvironment } from './environment.mjs';
 import { terminalUI } from './terminal-ui.mjs';
 import { ensureVoiceComponent } from './components.mjs';
 
+const defaultRelayUrl = 'https://relay.xon.ease365.me';
 const agents = [
   { id: 'claude', name: 'Claude Code', command: 'claude', option: 'claudeBinary', variable: 'XON_CLAUDE_BIN', fallback: '.local/bin/claude' },
   { id: 'codex', name: 'Codex', command: 'codex', option: 'codexBinary', variable: 'XON_CODEX_BIN', fallback: '.local/bin/codex' },
@@ -47,53 +48,18 @@ export async function setup(root, args) {
   }
   const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
   const ui = terminalUI();
-  const existing = await optionalJson(configFile());
+  const settingsPath = configFile();
+  const directory = dirname(settingsPath);
+  const existing = await optionalJson(settingsPath);
   ui.banner('配置向导', '连接你的开发主机 · 随时可按 Esc / Ctrl+C 退出');
   if (existing) ui.status('发现已有配置，证书、配对、项目和登录状态会保留。');
-  ui.step('1/4', '检测 Agent CLI', '沿用主机上的安装与登录；在手机中选择 Agent 和项目。');
+  ui.step('1/3', '检测 Agent CLI', '沿用主机上的安装与登录；在手机中选择 Agent 和项目。');
   const found = await discoverAgents(existing ?? {});
   for (const agent of found) ui.status(`${agent.name}：${agent.available ? '已找到' : '未找到，可稍后安装'}`, agent.available);
   if (!found.some(agent => agent.available)) throw new Error('未找到可用 Agent CLI。请先安装并登录 Claude Code、Codex、OpenCode 或 Pi，再运行 xon setup。');
   let voiceLabel = '稍后配置', transport = existing?.relay ? 'relay' : 'lan';
   try {
-    ui.step('2/4', '主机连接', '云服务器或开发机均可；内网地址需要局域网或 VPN 互通。');
-    let config = existing;
-    if (!existing) {
-      const addresses = [...new Set(Object.values(networkInterfaces()).flat().filter(item => item && !item.internal && item.family === 'IPv4').map(item => item.address))];
-      let host = options.host;
-      if (!host && interactive) host = (await ui.ask('开发主机 IPv4 地址', addresses[0] ?? '127.0.0.1')).trim();
-      if (!isIPv4(host ?? '') || host === '0.0.0.0') throw new Error('请输入开发主机的具体 IPv4 地址；非交互配置需提供 --host。');
-      const port = Number(options.port ?? (interactive ? await ui.ask('服务端口', '8765') : 8765));
-      if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('端口需在 1–65535 之间。');
-      if (spawnSync('openssl', ['version'], { stdio: 'ignore' }).status !== 0) throw new Error('缺少 OpenSSL，请先通过系统包管理器安装后重试。');
-      ui.line('→ 准备本机证书与服务配置…');
-      run(root, 'server/dist/src/main.js', ['init'], { ...process.env, XON_CONFIG: configFile(), XON_BIND_ADDRESS: host }, true);
-      config = await optionalJson(configFile()); config.port = port;
-      for (const agent of found) if (agent.available || agent.id === 'claude') config[agent.option] = agent.binary;
-      await writePrivate(configFile(), JSON.stringify(config, null, 2) + '\n');
-      ui.status('服务配置和 TLS 证书已就绪。');
-    } else ui.status(`保留主机地址：https://${config.host}:${config.port}`);
-    if (interactive) {
-      transport = await ui.select('手机如何连接开发主机？', [
-        { value: 'lan', label: existing?.relay ? '保留现有连接配置' : '局域网 / VPN 直连' },
-        { value: 'relay', label: '跨网络连接（Xon 中继）' },
-      ]);
-      if (transport === 'relay') {
-        const url = (await ui.ask('中继 HTTPS 地址', config.relay?.url ?? '')).trim();
-        if (!url) throw new Error('尚未填写中继地址。主机基础配置已保存；部署中继后可再次运行 xon setup。');
-        const parsed = new URL(url);
-        if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash || (parsed.pathname !== '/' && parsed.pathname !== '')) throw new Error('请填写可信的中继 HTTPS 根地址。');
-        run(root, 'server/dist/src/main.js', ['relay', 'enable', parsed.origin], { ...process.env, XON_CONFIG: configFile() }, true);
-        ui.status('中继配置已保存，将在服务下次启动后生效。');
-      } else if (config.relay) transport = 'relay';
-    }
-    const directory = dirname(configFile());
-    const envFile = process.env.XON_ENV_FILE ?? join(directory, 'runtime.env');
-    if (!await exists(envFile)) {
-      run(root, 'scripts/export-runtime-env.mjs', [envFile], process.env, true);
-      ui.status('终端环境已保存，变量内容不会显示。');
-    } else ui.status('复用已有终端环境。');
-    ui.step('3/4', '可选语音', '普通听写和播报使用云服务；连续语音另需本地运行库，暂限局域网。');
+    ui.step('2/3', '可选语音', '普通听写和播报使用云服务；连续语音另需本地运行库，暂限局域网。');
     const speechExists = await exists(join(directory, 'speech.env'));
     if (speechExists) voiceLabel = '保留已有语音配置';
     let voice = 'none';
@@ -125,31 +91,73 @@ export async function setup(root, args) {
       if (voice === 'continuous') {
         ui.line('→ 检查连续语音依赖…');
         await ensureVoiceComponent(root, { announce: ui.line });
-        run(root, 'scripts/setup-livekit.mjs', [config.host], { ...process.env, XON_CONFIG: configFile() });
-        ui.status('连续语音组件与 LiveKit 已就绪，服务尚未因配置而重启。');
+        ui.status('连续语音依赖已就绪，确认主机地址后会配置本机 LiveKit。');
       }
     } else if (!speechExists) ui.status('语音已跳过，无需下载连续语音组件。');
-    ui.step('4/4', '配置完成');
+    ui.step('3/3', '连接手机', '选择连接方式，再启动服务并扫码配对。');
+    let config = existing;
+    if (!existing) {
+      const addresses = [...new Set(Object.values(networkInterfaces()).flat().filter(item => item && !item.internal && item.family === 'IPv4').map(item => item.address))];
+      let host = options.host;
+      if (!host && interactive) host = (await ui.ask('开发主机 IPv4 地址', addresses[0] ?? '127.0.0.1')).trim();
+      if (!isIPv4(host ?? '') || host === '0.0.0.0') throw new Error('请输入开发主机的具体 IPv4 地址；非交互配置需提供 --host。');
+      const port = Number(options.port ?? (interactive ? await ui.ask('服务端口', '8765') : 8765));
+      if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('端口需在 1–65535 之间。');
+      if (spawnSync('openssl', ['version'], { stdio: 'ignore' }).status !== 0) throw new Error('缺少 OpenSSL，请先通过系统包管理器安装后重试。');
+      ui.line('→ 准备本机证书与服务配置…');
+      run(root, 'server/dist/src/main.js', ['init'], { ...process.env, XON_CONFIG: settingsPath, XON_BIND_ADDRESS: host }, true);
+      config = await optionalJson(settingsPath); config.port = port;
+      for (const agent of found) if (agent.available || agent.id === 'claude') config[agent.option] = agent.binary;
+      await writePrivate(settingsPath, JSON.stringify(config, null, 2) + '\n');
+      ui.status('服务配置和 TLS 证书已就绪。');
+    } else ui.status(`保留主机地址：https://${config.host}:${config.port}`);
+    if (interactive) {
+      transport = await ui.select('手机如何连接开发主机？', [
+        { value: 'lan', label: existing?.relay ? '保留现有连接配置' : '局域网 / VPN 直连' },
+        { value: 'relay', label: '跨网络连接（Xon 中继）' },
+      ]);
+      if (transport === 'relay') {
+        const url = (await ui.ask('中继 HTTPS 地址', config.relay?.url ?? defaultRelayUrl)).trim();
+        const parsed = URL.canParse(url) ? new URL(url) : null;
+        if (parsed?.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash || parsed.pathname !== '/') throw new Error('请填写可信的中继 HTTPS 根地址。');
+        run(root, 'server/dist/src/main.js', ['relay', 'enable', parsed.origin], { ...process.env, XON_CONFIG: settingsPath }, true);
+        ui.status('中继配置已保存，将在服务下次启动后生效。');
+      } else if (config.relay) transport = 'relay';
+    }
+    const envFile = process.env.XON_ENV_FILE ?? join(directory, 'runtime.env');
+    if (!await exists(envFile)) {
+      run(root, 'scripts/export-runtime-env.mjs', [envFile], process.env, true);
+      ui.status('终端环境已保存，变量内容不会显示。');
+    } else ui.status('复用已有终端环境。');
+    if (voice === 'continuous') {
+      run(root, 'scripts/setup-livekit.mjs', [config.host], { ...process.env, XON_CONFIG: settingsPath });
+      ui.status('本机 LiveKit 已就绪。');
+    }
+    ui.line();
+    ui.status('配置完成');
     ui.status(`Agent：${found.filter(a => a.available).map(a => a.name).join('、')}`);
     ui.status(`地址：https://${config.host}:${config.port}`);
     ui.status(`连接：${transport === 'relay' ? 'Xon 中继' : '局域网 / VPN 直连'}`);
     ui.status(`语音：${voiceLabel}`);
     ui.line('项目和模型在手机中管理；已有服务不会被自动重启。');
     if (existing) ui.line('若更改了连接或语音配置，任务结束后运行 xon restart 生效。');
+    const pairArgs = transport === 'relay' ? ['--transport', 'relay'] : [];
     if (interactive) {
-      const action = await ui.select('接下来做什么？', [
+      const action = await ui.select('手机扫码配对', [
         { value: 'later', label: '稍后启动，保留当前服务状态' },
         { value: 'start', label: '现在启动并显示手机配对码' },
       ]);
       if (action === 'start') {
         run(root, 'scripts/xon.mjs', ['start']);
-        run(root, 'scripts/xon.mjs', ['pair', ...(transport === 'relay' ? ['--transport', 'relay'] : [])]);
+        ui.line(`在手机 Xon 中打开「连接开发主机」或「添加开发主机」，选择「${transport === 'relay' ? 'Xon 中继' : '局域网'}」并扫描下方二维码。`);
+        run(root, 'scripts/xon.mjs', ['pair', ...pairArgs]);
+        return;
       }
     }
     ui.line(); ui.line('随时可用：');
     ui.line('  xon setup    重新打开配置向导');
     ui.line('  xon start    启动服务（重复执行不重启）');
-    ui.line(`  xon pair${transport === 'relay' ? ' --transport relay' : ''}    生成手机配对码`);
+    ui.line(`  xon pair${pairArgs.length ? ' ' + pairArgs.join(' ') : ''}    生成手机配对码`);
     ui.line('  xon doctor   检查 Agent 与环境');
     ui.line('  xon status   查看服务状态');
   } finally { if (interactive) ui.close(); }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -90,7 +90,7 @@ test('shell PATH setup preserves profiles, repeats once and treats executable-lo
   await assert.rejects(readFile(join(root,'SHOULD_NOT_EXIST')),{code:'ENOENT'});
 });
 
-test('interactive voice setup hides the key in a real terminal and does not write incomplete settings',{skip:process.platform!=='linux',timeout:20000},async t=>{
+test('interactive voice setup hides the key in a real terminal and does not write incomplete settings',{skip:process.platform==='win32',timeout:20000},async t=>{
   if(spawnSync('python3',['--version'],{stdio:'ignore'}).status!==0){t.skip('Python3 PTY support unavailable');return;}
   const f=await fixture(t);assert.equal((await f.run('setup','--host','127.0.0.1','--no-voice')).code,0);
   const program=`import os,pty,subprocess,select,time,sys,json,fcntl,termios,struct
@@ -106,7 +106,6 @@ def wait_for(text):
   if time.monotonic()>deadline:raise AssertionError('Terminal prompt timeout')
   if select.select([master],[],[],.1)[0]:output+=os.read(master,4096)
 try:
- wait_for('手机如何连接开发主机');os.write(master,b'\\r')
  wait_for('选择语音能力');os.write(master,b'2\\r')
  wait_for('语音服务商');os.write(master,b'\\r')
  wait_for('API Key');os.write(master,b'private-hidden-fixture\\r')
@@ -121,17 +120,21 @@ finally:
   await assert.rejects(readFile(join(dirname(f.env.XON_CONFIG),'speech.env')),{code:'ENOENT'});
 });
 
-test('setup menus complete in a narrow terminal, preserve identity on cancel and support plain terminals', {skip:process.platform!=='linux',timeout:30000}, async t=>{
+test('setup menus complete in a narrow terminal, preserve identity on cancel and support plain terminals', {skip:process.platform==='win32',timeout:30000}, async t=>{
+  if (spawnSync('python3', ['--version'], { stdio: 'ignore' }).status !== 0) {
+    t.skip('Python3 PTY support unavailable');
+    return;
+  }
   const f=await fixture(t);
   async function terminal(steps,term='xterm-256color') {
     const command=[process.execPath,join(source,'scripts/xon.mjs'),'setup','--host','127.0.0.1','--port','18765'];
     const child=spawn('python3',[join(source,'scripts/test-support/terminal.py'),JSON.stringify({command,columns:32,steps})],{env:{...f.env,TERM:term,NO_COLOR:'1'},stdio:['ignore','pipe','pipe']});
     let stdout='',stderr='';child.stdout.on('data',s=>stdout+=s);child.stderr.on('data',s=>stderr+=s);const [code]=await once(child,'close');assert.equal(code,0,stderr);return JSON.parse(stdout);
   }
-  const steps=[['手机如何连接开发主机','\r'],['选择语音能力','\r'],['接下来做什么','\r']];
+  const steps=[['选择语音能力','\r'],['手机如何连接开发主机','\r'],['手机扫码配对','\r']];
   const first=await terminal(steps);assert.equal(first.code,0);assert.match(first.output,/配置完成/);assert.doesNotMatch(first.output,/\x1b\[[0-9;]*m/);
   const config=await readFile(f.env.XON_CONFIG),certificate=await readFile(JSON.parse(config).tls.cert);
-  const cancelled=await terminal([['手机如何连接开发主机','\x1b']]);assert.equal(cancelled.code,1);assert.match(cancelled.output,/配置已取消/);
+  const cancelled=await terminal([['选择语音能力','\r'],['手机如何连接开发主机','\x1b']]);assert.equal(cancelled.code,1);assert.match(cancelled.output,/配置已取消/);
   assert.deepEqual(await readFile(f.env.XON_CONFIG),config);assert.deepEqual(await readFile(JSON.parse(config).tls.cert),certificate);
   const plain=await terminal(steps,'dumb');assert.equal(plain.code,0);assert.doesNotMatch(plain.output,/\x1b\[/);
 });
@@ -147,7 +150,7 @@ test('setup prompts explain Enter defaults inline and show a cursor while typing
     ['按 Enter 使用默认 ', '\r'],
     ['8765', '18765\r'],
     ['手机如何连接开发主机', '\r'],
-    ['接下来做什么', '\r'],
+    ['手机扫码配对', '\r'],
   ];
   const env = { ...f.env, TERM: 'xterm-256color' };
   delete env.NO_COLOR;
@@ -168,4 +171,55 @@ test('setup prompts explain Enter defaults inline and show a cursor while typing
   const config = JSON.parse(await readFile(f.env.XON_CONFIG, 'utf8'));
   assert.equal(config.host, address[1]);
   assert.equal(config.port, 18765);
+});
+
+test('setup defaults the relay, keeps a custom address and pairs only on confirmation', { timeout: 20000 }, async t => {
+  if (process.platform === 'win32' || spawnSync('python3', ['--version'], { stdio: 'ignore' }).status !== 0) {
+    t.skip('Python3 PTY support unavailable');
+    return;
+  }
+  const f = await fixture(t);
+  const wizard = join(f.root, 'wizard');
+  await mkdir(join(wizard, 'scripts'), { recursive: true });
+  await symlink(join(source, 'server'), join(wizard, 'server'));
+  await symlink(join(source, 'scripts/export-runtime-env.mjs'), join(wizard, 'scripts/export-runtime-env.mjs'));
+  const actions = join(wizard, 'actions.jsonl');
+  await writeFile(join(wizard, 'scripts/xon.mjs'), `
+    import { appendFileSync } from 'node:fs';
+    const args = process.argv.slice(2);
+    appendFileSync(${JSON.stringify(actions)}, JSON.stringify(args) + '\\n');
+    if (args[0] === 'pair') console.log('QR-FIXTURE');
+  `);
+  const module = new URL('./xon/setup.mjs', import.meta.url).href;
+  const command = [process.execPath, '--input-type=module', '-e',
+    `import { setup } from ${JSON.stringify(module)}; await setup(${JSON.stringify(wizard)}, ['--host', '127.0.0.1', '--port', '18765']);`];
+  async function terminal(address, action) {
+    const steps = [
+      ['选择语音能力', '\r'], ['手机如何连接开发主机', '2\r'],
+      [address, '\r'], ['手机扫码配对', action],
+    ];
+    const child = spawn('python3', [join(source, 'scripts/test-support/terminal.py'), JSON.stringify({ command, steps, columns: 100 })],
+      { env: { ...f.env, TERM: 'xterm', NO_COLOR: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '', stderr = '';
+    child.stdout.on('data', data => stdout += data);
+    child.stderr.on('data', data => stderr += data);
+    assert.equal((await once(child, 'close'))[0], 0, stderr);
+    const result = JSON.parse(stdout);
+    assert.equal(result.code, 0, result.output);
+    assert.equal(result.steps, steps.length);
+    return result.output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
+  }
+  const config = async () => JSON.parse(await readFile(f.env.XON_CONFIG, 'utf8'));
+  const defaultAddress = 'https://relay.xon.ease365.me';
+  const first = await terminal(defaultAddress, '\r');
+  assert.match(first, /2\/3  可选语音[\s\S]*3\/3  连接手机[\s\S]*中继 HTTPS 地址[\s\S]*手机扫码配对/);
+  assert.equal((await config()).relay.url, defaultAddress);
+  await assert.rejects(readFile(actions), { code: 'ENOENT' });
+  const custom = 'https://relay.example.test';
+  assert.equal((await f.run('relay', 'enable', custom)).code, 0);
+  const reopened = await terminal(custom, '2\r');
+  assert.equal((await config()).relay.url, custom);
+  assert.match(reopened, /选择「Xon 中继」并扫描下方二维码。\r?\nQR-FIXTURE/);
+  assert.deepEqual((await readFile(actions, 'utf8')).trim().split('\n').map(line => JSON.parse(line)),
+    [['start'], ['pair', '--transport', 'relay']]);
 });
