@@ -135,3 +135,37 @@ test('setup menus complete in a narrow terminal, preserve identity on cancel and
   assert.deepEqual(await readFile(f.env.XON_CONFIG),config);assert.deepEqual(await readFile(JSON.parse(config).tls.cert),certificate);
   const plain=await terminal(steps,'dumb');assert.equal(plain.code,0);assert.doesNotMatch(plain.output,/\x1b\[/);
 });
+
+test('setup prompts explain Enter defaults inline and show a cursor while typing', { timeout: 20000 }, async t => {
+  if (process.platform === 'win32' || spawnSync('python3', ['--version'], { stdio: 'ignore' }).status !== 0) {
+    t.skip('Python3 PTY support unavailable');
+    return;
+  }
+  const f = await fixture(t);
+  const command = [process.execPath, join(source, 'scripts/xon.mjs'), 'setup', '--no-voice'];
+  const steps = [
+    ['按 Enter 使用默认 ', '\r'],
+    ['8765', '18765\r'],
+    ['手机如何连接开发主机', '\r'],
+    ['接下来做什么', '\r'],
+  ];
+  const env = { ...f.env, TERM: 'xterm-256color' };
+  delete env.NO_COLOR;
+  const child = spawn('python3', [join(source, 'scripts/test-support/terminal.py'), JSON.stringify({ command, columns: 80, steps })],
+    { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let stdout = '', stderr = '';
+  child.stdout.on('data', data => stdout += data);
+  child.stderr.on('data', data => stderr += data);
+  assert.equal((await once(child, 'close'))[0], 0, stderr);
+  const result = JSON.parse(stdout);
+  assert.equal(result.code, 0);
+  assert.equal(result.steps, steps.length);
+  assert.match(result.output, /\x1b\[\?25h\x1b\[1m开发主机 IPv4 地址\x1b\[0m\x1b\[2m  按 Enter 使用默认 \x1b\[0m\x1b\[1;36m/);
+  const output = result.output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
+  const address = /开发主机 IPv4 地址  按 Enter 使用默认 ([\d.]+) · 输入可修改  › /.exec(output);
+  assert.ok(address);
+  assert.match(output, /服务端口  按 Enter 使用默认 8765 · 输入可修改  › 18765/);
+  const config = JSON.parse(await readFile(f.env.XON_CONFIG, 'utf8'));
+  assert.equal(config.host, address[1]);
+  assert.equal(config.port, 18765);
+});

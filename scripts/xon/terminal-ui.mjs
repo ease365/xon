@@ -8,16 +8,26 @@ export function terminalUI({ input = process.stdin, output = process.stdout, env
   const paint = (code, text) => color ? `\x1b[${code}m${text}\x1b[0m` : text;
   const line = (text = '') => output.write(text + '\n');
   const width = () => Math.max(10, Math.min((output.columns ?? 80) - 1, 76));
-  const wrap = text => {
-    const rows = ['']; let used = 0;
-    for (const character of text) {
-      const code = character.codePointAt(0);
-      const size = /\p{Mark}/u.test(character) ? 0 : code >= 0x1100 && (code <= 0x115f || code >= 0x2e80 && code <= 0xa4cf || code >= 0xac00 && code <= 0xd7af || code >= 0xf900 && code <= 0xfaff || code >= 0xfe10 && code <= 0xfe6f || code >= 0xff00 && code <= 0xff60 || code >= 0x1f300) ? 2 : 1;
-      if (used + size > width()) { rows.push(''); used = 0; }
-      rows[rows.length - 1] += character; used += size;
+  const wrapStyled = parts => {
+    const rows = [''], limit = width();
+    let used = 0;
+    for (const [text, style] of parts) {
+      let segment = '';
+      const flush = () => {
+        if (segment) rows[rows.length - 1] += style ? paint(style, segment) : segment;
+        segment = '';
+      };
+      for (const character of text) {
+        const code = character.codePointAt(0);
+        const size = /\p{Mark}/u.test(character) ? 0 : code >= 0x1100 && (code <= 0x115f || code >= 0x2e80 && code <= 0xa4cf || code >= 0xac00 && code <= 0xd7af || code >= 0xf900 && code <= 0xfaff || code >= 0xfe10 && code <= 0xfe6f || code >= 0xff00 && code <= 0xff60 || code >= 0x1f300) ? 2 : 1;
+        if (used + size > limit) { flush(); rows.push(''); used = 0; }
+        segment += character; used += size;
+      }
+      flush();
     }
     return rows;
   };
+  const wrap = text => wrapStyled([[text]]);
   const banner = (title, subtitle) => {
     line(); line(paint('36', '─'.repeat(width())));
     line(paint('1;36', `  Xon  ·  ${title}`));
@@ -28,16 +38,27 @@ export function terminalUI({ input = process.stdin, output = process.stdout, env
   const status = (text, ok = true) => line(`${paint(ok ? '32' : '33', ok ? '✓' : '○')} ${text}`);
   async function read({ label, choices, defaultValue = '', secret = false, selected = 0 }) {
     if (!input.isTTY) throw new Error('配置向导需要终端；自动化请提供 --host/--port/--no-voice。');
-    let text = '', index = selected, rendered = 0;
+    let text = '', index = selected, rendered = 0, drawn = false;
     const plain = env.TERM === 'dumb';
     const compact = width() < 42;
     const draw = () => {
-      if (plain && rendered) {
+      if (plain && drawn) {
         if (choices) line(`  已选 ${index + 1}. ${choices[index].label}`);
         return;
       }
-      if (rendered) output.write(`\x1b[${rendered}A\r\x1b[J`);
-      const labels = wrap(label + (plain && defaultValue ? `（默认 ${defaultValue}）` : '')); labels.forEach(row => line(paint('1', row)));
+      if (drawn) output.write((rendered ? `\x1b[${rendered}A` : '') + '\r\x1b[J');
+      drawn = true;
+      if (!choices && !secret && defaultValue) {
+        const rows = wrapStyled([
+          [label, '1'], ['  按 Enter 使用默认 ', '2'], [defaultValue, '1;36'],
+          [' · 输入可修改', '2'], ['  › ', '36'], [text],
+        ]);
+        rows.slice(0, -1).forEach(line);
+        output.write(rows.at(-1));
+        rendered = rows.length - 1;
+        return;
+      }
+      const labels = wrap(label); labels.forEach(row => line(paint('1', row)));
       if (choices) {
         const hints = wrap(compact ? '  编号 / ↑↓，Enter 确认；Esc 取消' : '  ↑↓ 选择 · Enter 确认 · Esc / Ctrl+C 退出');
         hints.forEach(row => line(paint('2', row)));
@@ -48,7 +69,7 @@ export function terminalUI({ input = process.stdin, output = process.stdout, env
         });
       } else {
         const value = secret ? '*'.repeat(Math.min([...text].length, 60)) : text;
-        const rows = wrap(`  ${value || (!plain && defaultValue ? `[${defaultValue}]` : '')}`);
+        const rows = wrap(`  ${value}`);
         rows.slice(0, -1).forEach(row => line(row)); output.write(rows.at(-1));
         rendered = labels.length + rows.length - 1;
       }
@@ -56,7 +77,8 @@ export function terminalUI({ input = process.stdin, output = process.stdout, env
     emitKeypressEvents(input);
     const previousRaw = input.isRaw;
     input.setRawMode(true); input.resume();
-    if (!plain) output.write('\x1b[?25l'); draw();
+    if (!plain) output.write(choices || secret ? '\x1b[?25l' : '\x1b[?25h');
+    draw();
     return new Promise((resolve, reject) => {
       const done = (error, value) => {
         input.removeListener('keypress', keypress);
