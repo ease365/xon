@@ -349,7 +349,7 @@ test('setup asks for a LAN interface and shows an editable default when the port
   assert.equal(config.port, port);
 });
 
-test('setup defaults the relay, keeps a custom address and pairs only on confirmation', { timeout: 20000 }, async t => {
+test('setup pairs using the selected connection mode and preserves an existing relay', { timeout: 20000 }, async t => {
   if (process.platform === 'win32' || spawnSync('python3', ['--version'], { stdio: 'ignore' }).status !== 0) {
     t.skip('Python3 PTY support unavailable');
     return;
@@ -369,9 +369,9 @@ test('setup defaults the relay, keeps a custom address and pairs only on confirm
     if (args[0] === 'pair') console.log('QR-FIXTURE');
   `);
   const command = setupCommand(wizard, { lan0: interfaceAddress('127.0.0.1'), vpn0: interfaceAddress('192.0.2.10') });
-  async function terminal(address, action) {
+  async function terminal(address, action, mode = '2\r') {
     const steps = [
-      ['选择语音能力', '\r'], ['手机如何连接开发主机', '2\r'],
+      ['选择语音能力', '\r'], ['手机如何连接开发主机', mode],
       [address, '\r'], ['手机扫码配对', action],
     ];
     const output = await setupTerminal(f, command, steps);
@@ -392,13 +392,22 @@ test('setup defaults the relay, keeps a custom address and pairs only on confirm
   await assert.rejects(readFile(actions), { code: 'ENOENT' });
   const custom = 'https://relay.example.test';
   assert.equal((await f.run('relay', 'enable', custom)).code, 0);
-  const reopened = await terminal(custom, '2\r');
+  const reopened = await terminal(custom, '2\r', '\r');
   const updated = await config();
   assert.equal(updated.relay.url, custom);
   assert.equal(updated.host, initial.host);
   assert.equal(updated.port, initial.port);
-  assert.doesNotMatch(reopened, /本机地址|配对地址/);
+  assert.match(reopened, /1\. 局域网 \/ VPN 直连[\s\S]*2\. 跨网络连接（Xon 中继）/);
+  assert.doesNotMatch(reopened, /本机地址|配对地址|中继配置已保存/);
   assert.match(reopened, /选择「Xon 中继」并扫描下方二维码。\r?\nQR-FIXTURE/);
+
+  const direct = await setupTerminal(f, command, [
+    ['选择语音能力', '\r'], ['手机如何连接开发主机', '1\r'], ['手机扫码配对', '2\r'],
+  ]);
+  assert.doesNotMatch(direct, /保留现有连接配置|中继 HTTPS 地址/);
+  assert.match(direct, /连接：局域网 \/ VPN 直连/);
+  assert.match(direct, /选择「局域网」并扫描下方二维码。\r?\nQR-FIXTURE/);
+  assert.deepEqual(await config(), updated);
   assert.deepEqual((await readFile(actions, 'utf8')).trim().split('\n').map(line => JSON.parse(line)),
-    [['start'], ['pair', '--transport', 'relay']]);
+    [['start'], ['pair', '--transport', 'relay'], ['start'], ['pair']]);
 });
