@@ -64,7 +64,7 @@ async function main() {
   }
   if (command === 'workspace') {
     const [operation, id, directory, agent] = process.argv.slice(3);
-    if (operation !== 'add' || !id || !/^[a-zA-Z0-9_-]{1,80}$/.test(id) || !directory) throw new Error('Usage: workspace add <id> <trusted-directory> [claude|codex|opencode|pi]');
+    if (operation !== 'add' || !id || !/^[a-zA-Z0-9_-]{1,80}$/.test(id) || !directory) throw new Error(`Usage: workspace add <id> <trusted-directory> [${providers.join('|')}]`);
     if (agent !== undefined && !providers.includes(agent as Provider)) throw new Error('Invalid agent');
     const provider = (agent ?? 'claude') as Provider;
     const canonicalPath = await realpath(directory);

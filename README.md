@@ -10,7 +10,7 @@
 
 本地电脑关机或睡眠，Agent 就难以持续工作。把 Claude Code 等 CLI 放到云服务器或公司里持续运行的电脑上，又缺少统一的手机入口，无法方便地查看进度和继续对话。
 
-Xon 为此而生：在手机上统一使用 Claude Code、Codex、OpenCode 和 Pi，交代任务、查看结果和处理审批。
+Xon 为此而生：在手机上统一使用 Claude Code、Codex、OpenCode、Pi 和 TRAE，交代任务、查看结果和处理审批。
 
 下文将运行 Agent 的云服务器或公司开发机统称为**开发主机**。Xon 服务端与 Agent 安装在同一台主机上，沿用该主机上的 CLI 登录与模型配置；也支持连接局域网内的常开电脑。
 
@@ -87,7 +87,7 @@ flowchart LR
     Phone[Android 手机] <-->|局域网 HTTPS/WSS| Host[开发主机上的 Xon 服务端]
     Phone <-->|公网 WSS| Relay[Xon 中继]
     Host <-->|由开发主机主动建立 WSS| Relay
-    Host -->|在同一主机上调用| Agent[Claude Code / Codex / OpenCode / Pi]
+    Host -->|在同一主机上调用| Agent[Claude Code / Codex / OpenCode / Pi / TRAE]
 ```
 
 通过公网连接时，手机与开发主机之间仍使用原有 TLS；中继转发其中的密文。Agent 在开发主机上运行，项目与会话也保存在该主机上；中继节点负责路由与密文转发。已有局域网配对可以手动切换到中继，共用设备身份、缓存和草稿，同一主机会记住你选择的连接方式。
@@ -102,11 +102,11 @@ flowchart LR
 | --- | --- |
 | 手机 App | Android 优先，最低 API 24；iOS 仅预留工程，尚未验证构建和真机 |
 | 开发主机 / 服务端 | Linux x64（glibc）云服务器或开发机，以 Debian 12 / Ubuntu 22.04 及以上为目标；源码需要 Node.js >=22.16 |
-| Agent CLI | Claude Code、Codex、OpenCode、Pi；在开发主机上分别安装并登录 |
+| Agent CLI | Claude Code、Codex、OpenCode、Pi、TRAE CLI 2.0；在开发主机上分别安装并登录 |
 | 语音服务 | 火山云或小米 MiMo ASR/TTS；连续语音还需要开发主机上的 Debian 本地 LiveKit，暂仅局域网可用 |
 | 公网中继 | 独立 Node 服务，可信 HTTPS/WSS，首期单节点、单进程 |
 
-各 Agent 独立管理项目、会话、模型与草稿，对话创建后固定归属。Pi 当前逐次人工确认工具，不提供三档审批切换、规则记忆或 AI 标题；更多差异见[Pi 说明](server/README.md#pi-的能力与权限)。
+各 Agent 独立管理项目、会话、模型与草稿，对话创建后固定归属。Pi 当前逐次人工确认工具，不提供三档审批切换、规则记忆或 AI 标题；更多差异见[Pi 说明](server/README.md#pi-的能力与权限)。TRAE 沿用电脑端模型与登录，支持精确续聊、流式回复、手机审批及停止。参见 [TRAE 说明](server/README.md#trae-cli-20)。
 
 ## 数据与认证
 

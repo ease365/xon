@@ -16,15 +16,20 @@ async function fixture(t){
   const root=await mkdtemp(join(tmpdir(),'xon commands '));t.after(()=>rm(root,{recursive:true,force:true}));
   const bin=join(root,'bin');await mkdir(bin);
   const fake=join(bin,'fake-agent');await writeFile(fake,'#!/bin/sh\n[ "$1" = --version ] || exit 5\nprintf "2.1.302\\n"\n',{mode:0o700});
-  const env={...process.env,XDG_CONFIG_HOME:join(root,'config'),XDG_STATE_HOME:join(root,'state'),XON_CONFIG:join(root,'config/xon/config.json'),XON_CLAUDE_BIN:fake,XON_CODEX_BIN:join(root,'missing'),XON_OPENCODE_BIN:join(root,'missing'),XON_PI_BIN:join(root,'missing'),ANTHROPIC_API_KEY:'private-fixture-only',XON_INSTALL_DIR:join(root,'installed'),XON_BIN_DIR:bin,PATH:`${bin}:${process.env.PATH}`};
+  const env={...process.env,XDG_CONFIG_HOME:join(root,'config'),XDG_STATE_HOME:join(root,'state'),XON_CONFIG:join(root,'config/xon/config.json'),XON_CLAUDE_BIN:fake,XON_CODEX_BIN:join(root,'missing'),XON_OPENCODE_BIN:join(root,'missing'),XON_PI_BIN:join(root,'missing'),XON_TRAE_BIN:join(root,'missing'),ANTHROPIC_API_KEY:'private-fixture-only',XON_INSTALL_DIR:join(root,'installed'),XON_BIN_DIR:bin,PATH:`${bin}:${process.env.PATH}`};
   async function run(...args){
     const child=spawn(process.execPath,[join(source,'scripts/xon.mjs'),...args],{env,stdio:['ignore','pipe','pipe']});let stdout='',stderr='';child.stdout.on('data',s=>stdout+=s);child.stderr.on('data',s=>stderr+=s);const[code]=await once(child,'close');return{code,stdout,stderr};
   }
   return{root,bin,env,run};
 }
 test('setup initializes with detected CLI and preserves certificates, project config and private environment on repeat',async t=>{
-  const f=await fixture(t);const first=await f.run('setup','--host','127.0.0.1','--port','18765','--no-voice');assert.equal(first.code,0,first.stderr);assert.ok(!first.stdout.includes('private-fixture-only'));
-  const config=JSON.parse(await readFile(f.env.XON_CONFIG,'utf8'));assert.equal(config.port,18765);assert.equal(config.claudeBinary,join(f.bin,'fake-agent'));
+  const f=await fixture(t);
+  delete f.env.XON_TRAE_BIN;
+  await writeFile(join(f.bin, 'traecli'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+  const traex = join(f.bin, 'traex');
+  await writeFile(traex, '#!/bin/sh\n[ "$*" = "acp serve --help" ]\n', { mode: 0o700 });
+  const first=await f.run('setup','--host','127.0.0.1','--port','18765','--no-voice');assert.equal(first.code,0,first.stderr);assert.ok(!first.stdout.includes('private-fixture-only'));
+  const config=JSON.parse(await readFile(f.env.XON_CONFIG,'utf8'));assert.equal(config.port,18765);assert.equal(config.claudeBinary,join(f.bin,'fake-agent'));assert.equal(config.traeBinary,traex);
   const cert=await readFile(config.tls.cert),environment=await readFile(join(dirname(f.env.XON_CONFIG),'runtime.env'));
   assert.equal((await f.run('setup','--host','192.0.2.5','--no-voice')).code,0);
   assert.deepEqual(await readFile(config.tls.cert),cert);assert.deepEqual(await readFile(join(dirname(f.env.XON_CONFIG),'runtime.env')),environment);assert.equal(JSON.parse(await readFile(f.env.XON_CONFIG,'utf8')).host,'127.0.0.1');

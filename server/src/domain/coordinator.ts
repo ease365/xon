@@ -99,6 +99,11 @@ export class Coordinator {
   requireAgent(provider: Provider) {
     if (!this.agents().some(agent => agent.id === provider && agent.available)) throw new DomainError('agent_unavailable', 503);
   }
+  requireSelectableModel(provider: Provider, model?: string) {
+    if (model && model !== 'default' && this.agents().find(agent => agent.id === provider)?.capabilities.modelSelection === false) {
+      throw new DomainError('models_unavailable', 409);
+    }
+  }
   async models(provider: Provider = 'claude') {
     this.requireAgent(provider);
     if (!this.adapter.listModels) throw new DomainError('models_unavailable', 503);
@@ -117,7 +122,10 @@ export class Coordinator {
       if (inputSource !== 'voice_conversation') throw new DomainError('invalid_request');
       this.narration.requireSession(voiceSessionId,conversationId,deviceId);
     }
-    if (!replay) this.requireAgent(conversation.provider);
+    if (!replay) {
+      this.requireAgent(conversation.provider);
+      this.requireSelectableModel(conversation.provider, model);
+    }
     if (!replay && this.modeUpdates.has(`${conversationId}:${deviceId}`)) throw new DomainError('approval_mode_updating', 409);
     if (!replay && approvalMode && this.store.approval(conversationId, deviceId).mode !== approvalMode) throw new DomainError('approval_mode_changed', 409);
     const attachments = replay ? this.store.run(replay.id).attachments ?? [] : this.store.attachments.resolve(conversationId, attachmentIds);

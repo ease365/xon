@@ -7,7 +7,7 @@
 - 电脑配对列表和当前选择一起写入安全存储，兼容旧版单条配对。仅当前电脑建立前台连接，按原证书指纹和 Agent 隔离缓存、草稿和视图。切电脑前保存草稿和选择，发送待确认时先对账。切换停止手机语音和接听待命，电脑任务继续；移除需要确认，只清该电脑的配对和本机缓存。
 - 同一电脑手动选择局域网或 Xon 中继并记住偏好，不自动换通道；切换沿用原设备身份、证书指纹、缓存和草稿，未知发送结果保护与切电脑相同。中继桥仅在当前 API 生命周期内监听 loopback，不设置系统代理；公网连续语音和接听待命暂不可用，普通听写与手动播报保留。
 
-- 新版电脑端服务首连先选择 Claude Code/Codex/OpenCode/Pi；对话和项目归属不可切换，项目/模型/草稿/快照按 Agent 隔离，Claude 旧缓存键保留。切换不取消电脑任务，发送结果未知时禁止切换；能力差异以 README.md 及可选 local/docs/multi-agent.md 为准。Pi 使用本地排版的 π 字标，逐次人工确认工具，不显示三档模式或 AI 标题。历史安装记录不作为后续安装授权。
+- 新版电脑端服务首连先选择 Claude Code/Codex/OpenCode/Pi/TRAE；对话和项目归属不可切换，项目/模型/草稿/快照按 Agent 隔离，Claude 旧缓存键保留。切换不取消电脑任务，发送结果未知时禁止切换；能力差异以 README.md 及可选 local/docs/multi-agent.md 为准。Pi 使用本地排版的 π 字标，逐次人工确认工具，不显示三档模式或 AI 标题。历史安装记录不作为后续安装授权。
 
 - ChatController 保留装配门面；ConnectionController 拥有连接代次/重试预算，ConversationSync 拥有选择代次/订阅/seq；ComposerController、ProjectConversationCatalog、VoiceConversationController 各自拥有发送草稿、项目列表、语音编排。模块不反向导入门面，草稿键计算独立于发送条件/恢复读取，防止递归。UI 按 header/sidebar/timeline/composer 等局部通知，输入/转写不能重建长回答。
 - API、缓存和身份错误来源分开；缓存失败不等于断网。未读取/核对成功的草稿/附件/pending 不能自动覆盖或发送；请求先落盘后发送，未知回应按原 ID/输入来源/模型/模式重试。身份读取失败不清配对。

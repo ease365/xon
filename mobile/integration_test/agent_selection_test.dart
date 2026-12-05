@@ -9,7 +9,7 @@ import '../test/support/agents.dart';
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   testWidgets(
-    'native Agent gate, Codex create, OpenCode switch and isolated drafts',
+    'native Agent gate, Codex create, TRAE selection and isolated drafts',
     (tester) async {
       // Memory-only pairing/cache and fake Server. No production Server, model or speech traffic.
       final backend = AgentsBackend();
@@ -32,6 +32,7 @@ void main() {
         expect(find.text('Codex'), findsOneWidget);
         expect(find.text('OpenCode'), findsOneWidget);
         expect(find.text('Pi'), findsOneWidget);
+        expect(find.text('TRAE'), findsOneWidget);
         expect(find.byKey(const ValueKey('pi-agent-logo')), findsOneWidget);
         expect(
           tester
@@ -88,7 +89,7 @@ void main() {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(seconds: 8)),
         );
-        await tester.tap(find.byTooltip('关闭电脑连接'));
+        await tester.tap(find.byTooltip('关闭主机连接'));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('header-connection')));
         await tester.pumpAndSettle();
@@ -98,11 +99,22 @@ void main() {
         await tester.tap(find.text('Pi'));
         await tester.pumpAndSettle();
         expect(controller.selectedAgent, 'pi');
-        expect(controller.agentName, 'Pi');
         expect(controller.workspaces.map((w) => w['id']), ['pi-project']);
         expect(controller.approvalModesAvailable, isFalse);
-        await controller.newConversation('pi-project');
-        controller.setDraft('独立的 Pi 草稿');
+        await tester.tap(find.byKey(const ValueKey('header-connection')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Agent：Pi'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('TRAE'));
+        await tester.tap(find.text('TRAE'));
+        await tester.pumpAndSettle();
+        expect(controller.selectedAgent, 'trae');
+        expect(controller.agentName, 'TRAE');
+        expect(controller.workspaces.map((w) => w['id']), ['trae-project']);
+        expect(controller.approvalModesAvailable, isFalse);
+        expect(controller.modelSelectionAvailable, isFalse);
+        await controller.newConversation('trae-project');
+        controller.setDraft('独立的 TRAE 草稿');
         await tester.pumpAndSettle();
         await controller.selectAgent('codex');
         await controller.newConversation('codex-project');

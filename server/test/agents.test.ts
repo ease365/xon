@@ -8,6 +8,7 @@ import { buildServer } from '../src/api/server.js';
 import { AgentRegistry } from '../src/adapters/registry.js';
 import { CodexAdapter } from '../src/adapters/codex/adapter.js';
 import { OpenCodeAdapter } from '../src/adapters/opencode/adapter.js';
+import { TraeAdapter } from '../src/adapters/trae/adapter.js';
 import type { AgentEvent } from '../src/domain/types.js';
 import { FakeAdapter, testWorkspace, until } from './helpers.js';
 
@@ -55,6 +56,82 @@ const prelude = `import {createInterface} from 'node:readline';
 const send = m => process.stdout.write(JSON.stringify(m)+'\\n');
 createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line);const p=m.params??{};
 const reply=result=>send({id:m.id,result});`;
+
+test('TRAE routes project conversations, streams new output, handles phone approvals and cancels the exact session', async t => {
+  const binary = await fakeBinary(t, prelude + `
+const sessionId='trae-session';
+const update=(text, session=sessionId)=>send({method:'session/update',params:{sessionId:session,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text}}}});
+if(process.argv.slice(2).join(' ')!=='--permission-mode default acp serve') process.exit(2);
+if(m.method==='initialize'){if(m.jsonrpc!=='2.0'||p.protocolVersion!==1)process.exit(2);reply({protocolVersion:1,agentCapabilities:{loadSession:true}});}
+if(m.method==='session/new'){if(p.cwd!==process.cwd())process.exit(2);reply({sessionId,modes:{currentModeId:'default'}});}
+if(m.method==='session/load'){if(p.sessionId!==sessionId||p.cwd!==process.cwd())process.exit(2);globalThis.resumed=true;update('History replay');reply({});}
+if(m.method==='session/prompt'){
+  const text=p.prompt[0].text;
+  if(p.sessionId!==sessionId||(text==='first')===!!globalThis.resumed)process.exit(2);
+  globalThis.active=m.id;globalThis.expected=text;
+  update('Unrelated reply','foreign-session');update('Fresh '+text);
+  send({id:'permission-1',method:'session/request_permission',params:{sessionId,toolCall:{toolCallId:'test-tool',title:'Edit',rawInput:{path:'test.txt'}},options:[{kind:'allow_always',optionId:'permanent'},{kind:'allow_once',optionId:'once'},{kind:'reject_once',optionId:'deny'}]}});
+}
+if(m.id==='permission-1'){
+  if(globalThis.expected==='stop'){if(m.result.outcome.outcome!=='cancelled'||!globalThis.gotCancel)process.exit(2);send({id:globalThis.active,result:{stopReason:'cancelled'}});}
+  else {if(m.result.outcome.optionId!==(globalThis.expected==='first'?'once':'deny'))process.exit(2);send({id:globalThis.active,result:{stopReason:'end_turn'}});}
+}
+if(m.method==='session/cancel'){if(p.sessionId!==sessionId)process.exit(2);globalThis.gotCancel=true;}
+});`);
+  const cwd = await testWorkspace(t), store = new Store(join(cwd, 'test.sqlite'));
+  const registry = new AgentRegistry([{ id: 'trae', adapter: new TraeAdapter(binary), available: true }]);
+  const coordinator = new Coordinator(store, [{ id: 'trae-project', name: 'TRAE Project', path: cwd, provider: 'trae' }], registry);
+  const app = await buildServer(coordinator);
+  t.after(async () => { await app.close(); store.close(); });
+  const paired = store.pair(store.newPairing().secret, 'Phone');
+  const headers = { authorization: `Bearer ${paired.token}` };
+  const host = (await app.inject({ url: '/v1/host', headers })).json();
+  assert.equal(host.agents[0].name, 'TRAE');
+  assert.equal(host.agents[0].capabilities.approvalModes, false);
+  assert.equal(host.agents[0].capabilities.modelSelection, false);
+  assert.equal(host.agents[0].capabilities.historySync, false);
+  assert.equal((await app.inject({ url: '/v1/workspaces?provider=trae', headers })).json().workspaces[0].id, 'trae-project');
+  assert.deepEqual((await app.inject({ url: '/v1/workspaces', headers })).json().workspaces, []);
+  const create = { method: 'POST' as const, url: '/v1/conversations', headers };
+  const draft = { workspaceId: 'trae-project', title: 'Test', provider: 'trae' };
+  assert.equal((await app.inject({ ...create, payload: { ...draft, model: 'unavailable' } })).statusCode, 409);
+  assert.equal((await app.inject({ ...create, payload: { ...draft, approvalMode: 'full' } })).statusCode, 409);
+  const { id } = (await app.inject({ ...create, payload: draft })).json();
+  for (const [text, allow] of [['first', true], ['second', false], ['stop', null]] as const) {
+    const response = await app.inject({ method: 'POST', url: `/v1/conversations/${id}/runs`, headers, payload: { clientRequestId: text, text } });
+    assert.equal(response.statusCode, 202);
+    const { run } = response.json();
+    await until(() => store.run(run.id).status === 'waiting_approval');
+    await until(() => store.snapshot(id).messages.some(message => message.role === 'assistant' && message.runId === run.id));
+    const snapshot = store.snapshot(id);
+    const pending = snapshot.interactions.find(interaction => interaction.runId === run.id)!;
+    assert.equal(pending.toolName, 'Edit');
+    assert.equal(pending.permissionOptions, undefined);
+    assert.equal(snapshot.messages.find(message => message.role === 'assistant' && message.runId === run.id)?.text, `Fresh ${text}`);
+    if (allow === null) {
+      assert.equal((await app.inject({ method: 'POST', url: `/v1/runs/${run.id}/cancel`, headers })).statusCode, 200);
+    } else {
+      assert.equal((await app.inject({ method: 'POST', url: `/v1/interactions/${pending.id}/response`, headers, payload: { digest: pending.digest, allow } })).statusCode, 200);
+    }
+    await until(() => store.run(run.id).status === (allow === null ? 'cancelled' : 'completed'));
+  }
+  assert.equal(store.conversation(id).providerSessionId, 'trae-session');
+  assert.equal(store.snapshot(id).messages.filter(message => message.role === 'assistant').length, 3);
+});
+
+test('TRAE refuses a mismatched resume or elevated native permission mode before prompting', async t => {
+  for (const result of [{ sessionId: 'wrong' }, { modes: { currentModeId: 'bypass_permissions' } }]) {
+    const binary = await fakeBinary(t, prelude + `
+if(m.method==='initialize')reply({protocolVersion:1,agentCapabilities:{loadSession:true}});
+if(m.method==='session/load')reply(${JSON.stringify(result)});
+if(m.method==='session/new'||m.method==='session/prompt')process.exit(2);
+});`);
+    await assert.rejects(
+      new TraeAdapter(binary).start({ cwd: '/tmp', prompt: 'test', sessionId: 'trae-session' }, () => {}, async () => ({ allow: true })),
+      result.sessionId ? /session_mismatch/ : /agent_permission_mismatch/,
+    );
+  }
+});
 
 test('Codex protocol waits for turn terminal, bridges approvals/questions and resumes exact thread', async t => {
   const binary = await fakeBinary(t, prelude + `

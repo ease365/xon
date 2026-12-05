@@ -6,17 +6,19 @@ class AgentLogo extends StatelessWidget {
   const AgentLogo({super.key, required this.provider, this.size = 36});
 
   @override
-  Widget build(BuildContext context) => provider == 'pi'
+  Widget build(BuildContext context) => provider == 'pi' || provider == 'trae'
       ? ExcludeSemantics(
           child: SizedBox(
-            key: const ValueKey('pi-agent-logo'),
+            key: ValueKey('$provider-agent-logo'),
             width: size,
             height: size,
             child: FittedBox(
               child: Text(
-                'π',
+                provider == 'pi' ? 'π' : 'T',
                 style: TextStyle(
-                  color: Colors.black,
+                  color: provider == 'pi'
+                      ? Colors.black
+                      : const Color(0xff176b49),
                   fontSize: size,
                   fontWeight: FontWeight.w700,
                 ),

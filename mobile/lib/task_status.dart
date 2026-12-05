@@ -29,6 +29,9 @@ String taskFailure(Json run) => switch (run['failureReason'] ?? run['error']) {
   'claude_turn_limit_exceeded' => 'Claude Code 已达到执行轮次上限，任务已停止。已有文件改动会保留。',
   'claude_run_failed' => 'Claude Code 执行失败，电脑端未提供可识别的具体原因。已有内容可能不完整。',
   'pi_run_failed' => 'Pi 未正常完成本轮任务，已有内容可能不完整。请检查电脑上的模型和登录状态。',
+  'trae_run_failed' => 'TRAE 未正常完成本轮任务。请检查电脑上的 TRAE CLI 和模型状态。',
+  'agent_login_required' => '请在电脑端登录当前 Agent CLI，再继续发送。',
+  'agent_permission_mismatch' => '电脑端 Agent 的权限模式与本轮请求不一致，任务已停止。',
   'pi_permission_bridge_unavailable' =>
     'Pi 的工具确认连接未就绪，本轮未提交模型。请检查电脑端的 Pi 版本与扩展加载。',
   _ => '电脑端任务未正常完成，已有内容可能不完整。可以检查结果后继续提问。',

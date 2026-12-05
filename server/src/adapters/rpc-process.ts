@@ -46,7 +46,14 @@ export class RpcProcess {
             const waiter = this.pending.get(id);
             if (waiter) {
               this.pending.delete(id); clearTimeout(waiter.timer);
-              if (piResponse ? message.success !== true : message.error) waiter.reject(new Error('agent_request_failed')); else waiter.resolve(piResponse ? message.data : message.result);
+              if (piResponse ? message.success !== true : message.error) {
+                const loginRequired = this.jsonrpc === true &&
+                  typeof message.error === 'object' && message.error !== null &&
+                  (message.error as Record<string, unknown>).code === -32000;
+                waiter.reject(new Error(loginRequired ? 'agent_login_required' : 'agent_request_failed'));
+              } else {
+                waiter.resolve(piResponse ? message.data : message.result);
+              }
             }
           } else this.onMessage(message);
         } catch { this.fail(); return; }

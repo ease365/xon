@@ -13,8 +13,10 @@
 
 ## Agent 适配器
 
-- AgentRegistry 按对话固定 provider 路由 Claude/Codex/OpenCode/Pi；不在业务层解析原生输出，不跨 Agent 续聊。目录和能力按 Agent 隔离，默认/支持范围见 README.md 及可选 local/docs/multi-agent.md。新适配器未知交互拒绝；片段结束和子进程退出均不能冒充成功。
+- AgentRegistry 按对话固定 provider 路由 Claude/Codex/OpenCode/Pi/TRAE；不在业务层解析原生输出，不跨 Agent 续聊。目录和能力按 Agent 隔离，默认/支持范围见 README.md 及可选 local/docs/multi-agent.md。新适配器未知交互拒绝；片段结束和子进程退出均不能冒充成功。
 - Pi 以 1.4.0 RPC 为基准，必须验证权限扩展握手、精确 sessionId 和实际模型后才 prompt；逐次人工确认工具，不把 assist/full 映射为放行。只在 agent_settled 且最后助手消息 stopReason=stop 时成功，不以 message_end/turn_end/agent_end 代替最终结果，不保存 native thinking。模型目录及讲解用无持久化、无工具的独立子进程；真实 CLI 普通验证用 npm run verify:pi-local -- /absolute/path/to/pi，不调用真实模型。
+
+- TRAE CLI 2.0 与 OpenCode 复用 ACP 执行。TRAE 显式使用默认权限模式，沿用 CLI 模型，仅向手机映射本次批准/拒绝。精确 session/load 时忽略回放，prompt 只有 end_turn 才算成功。ACP 取消先通知 CLI 并结束等待中的审批，然后按进程退出确认。TRAE 首版不声明历史导入、模型切换、AI 标题或讲解能力。
 
 ### Claude 适配器
 

@@ -34,6 +34,7 @@ export function acpSession(value: unknown) {
     : acpOptions(config.options);
   return {
     sessionId: optionalWireText(session.sessionId),
+    currentMode: optionalWireText(modeConfig?.currentValue ?? modes.currentModeId),
     modelConfigId: config ? wireText(config.id) : undefined,
     currentModel: optionalWireText(config?.currentValue ?? models.currentModelId),
     models: options.filter(option => typeof option.value === 'string').map(option => {

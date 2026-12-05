@@ -2,9 +2,9 @@ export const modelPattern = '^[a-zA-Z0-9][a-zA-Z0-9#._:/\\[\\]-]{0,199}$';
 export const validModel = (value: unknown): value is string => typeof value === 'string' && new RegExp(modelPattern).test(value);
 export type RunStatus = 'queued' | 'starting' | 'running' | 'waiting_approval' | 'waiting_input' | 'cancelling' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
 export const activeStatuses: RunStatus[] = ['queued', 'starting', 'running', 'waiting_approval', 'waiting_input', 'cancelling'];
-export const providers = ['claude', 'codex', 'opencode', 'pi'] as const;
+export const providers = ['claude', 'codex', 'opencode', 'pi', 'trae'] as const;
 export type Provider = typeof providers[number];
-export interface AgentInfo { id: Provider; name: string; available: boolean; capabilities: { titleSuggestions: boolean; conversationTitles: boolean; permissionRules: boolean; approvalModes?: boolean; historySync?: boolean } }
+export interface AgentInfo { id: Provider; name: string; available: boolean; capabilities: { titleSuggestions: boolean; conversationTitles: boolean; permissionRules: boolean; approvalModes?: boolean; historySync?: boolean; modelSelection?: boolean } }
 export interface Workspace { id: string; name: string; path: string; provider?: Provider; fileDiff?: boolean }
 export interface WorkspaceAgentMove { fromId: string; toId: string; provider: Provider }
 export const workspaceProvider = (workspace: Workspace): Provider => workspace.provider ?? 'claude';

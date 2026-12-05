@@ -14,17 +14,23 @@ const agents = [
   { id: 'codex', name: 'Codex', command: 'codex', option: 'codexBinary', variable: 'XON_CODEX_BIN', fallback: '.local/bin/codex' },
   { id: 'opencode', name: 'OpenCode', command: 'opencode', option: 'opencodeBinary', variable: 'XON_OPENCODE_BIN', fallback: '.opencode/bin/opencode' },
   { id: 'pi', name: 'Pi', command: 'pi', option: 'piBinary', variable: 'XON_PI_BIN', fallback: '.local/bin/pi' },
+  { id: 'trae', name: 'TRAE', command: 'traecli', alternate: 'traex', option: 'traeBinary', variable: 'XON_TRAE_BIN', fallback: '.local/bin/traecli', probe: ['acp', 'serve', '--help'] },
 ];
 export async function discoverAgents(config = {}, env = process.env) {
   const result = [];
   for (const agent of agents) {
     const fixed = env[agent.variable] ?? config[agent.option];
-    const candidates = fixed ? [fixed] : [...(env.PATH ?? '').split(':').filter(Boolean).map(path => join(path, agent.command)), join(homedir(), agent.fallback)];
+    const paths = (env.PATH ?? '').split(':').filter(Boolean);
+    const candidates = fixed !== undefined ? [fixed] : [
+      ...paths.map(path => join(path, agent.command)),
+      join(homedir(), agent.fallback),
+      ...(agent.alternate ? [...paths, join(homedir(), '.local/bin')].map(path => join(path, agent.alternate)) : []),
+    ];
     let binary = fixed ?? join(homedir(), agent.fallback), available = false;
     for (const path of [...new Set(candidates)]) {
       if (!isAbsolute(path)) continue;
       try { await access(path); } catch { continue; }
-      if (spawnSync(path, ['--version'], { env, stdio: 'ignore', timeout: 10000 }).status === 0) { binary = path; available = true; break; }
+      if (spawnSync(path, agent.probe ?? ['--version'], { env, stdio: 'ignore', timeout: 10000 }).status === 0) { binary = path; available = true; break; }
     }
     result.push({ ...agent, binary, available });
   }
@@ -56,7 +62,7 @@ export async function setup(root, args) {
   ui.step('1/3', '检测 Agent CLI', '沿用主机上的安装与登录；在手机中选择 Agent 和项目。');
   const found = await discoverAgents(existing ?? {});
   for (const agent of found) ui.status(`${agent.name}：${agent.available ? '已找到' : '未找到，可稍后安装'}`, agent.available);
-  if (!found.some(agent => agent.available)) throw new Error('未找到可用 Agent CLI。请先安装并登录 Claude Code、Codex、OpenCode 或 Pi，再运行 xon setup。');
+  if (!found.some(agent => agent.available)) throw new Error('未找到可用 Agent CLI。请先安装并登录 Claude Code、Codex、OpenCode、Pi 或 TRAE，再运行 xon setup。');
   let voiceLabel = '稍后配置', transport = existing?.relay ? 'relay' : 'lan';
   try {
     ui.step('2/3', '可选语音', '普通听写和播报使用云服务；连续语音另需本地运行库，暂限局域网。');

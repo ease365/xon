@@ -11,6 +11,7 @@ export interface Config {
   codexBinary?: string;
   opencodeBinary?: string;
   piBinary?: string;
+  traeBinary?: string;
   dataDir: string;
   tls: { key: string; cert: string };
   relay?: { url: string };
@@ -23,7 +24,7 @@ export const configPath = () => process.env.XON_CONFIG ?? join(process.env.XDG_C
 export async function loadConfig(path = configPath(), validateDirectories = true): Promise<Config> {
   const value = JSON.parse(await readFile(path, 'utf8')) as Config;
   if (!value || typeof value.host !== 'string' || !Number.isInteger(value.port) || value.port < 1 || value.port > 65535 || typeof value.claudeBinary !== 'string' || !isAbsolute(value.claudeBinary) || typeof value.dataDir !== 'string' || !isAbsolute(value.dataDir) || !value.tls || !isAbsolute(value.tls.key) || !isAbsolute(value.tls.cert) || !Array.isArray(value.workspaces)) throw new Error('Invalid Xon configuration');
-  for (const binary of [value.codexBinary, value.opencodeBinary, value.piBinary]) if (binary !== undefined && (typeof binary !== 'string' || !isAbsolute(binary))) throw new Error('Invalid agent binary');
+  for (const binary of [value.codexBinary, value.opencodeBinary, value.piBinary, value.traeBinary]) if (binary !== undefined && (typeof binary !== 'string' || !isAbsolute(binary))) throw new Error('Invalid agent binary');
   if (value.relay !== undefined) {
     if (!value.relay || typeof value.relay.url !== 'string') throw new Error('Invalid relay configuration');
     relayOrigin(value.relay.url);

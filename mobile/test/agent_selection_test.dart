@@ -10,34 +10,46 @@ import 'support/memory.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  test('Pi selection persists and keeps drafts, projects and manual approvals separate', () async {
-    final backend = AgentsBackend(), cache = MemoryCache();
-    final c = agentController(backend, cache: cache);
-    await c.restore();
-    await c.selectAgent('codex');
-    await c.newConversation('codex-project');
-    c.setDraft('Codex draft');
-    await c.selectAgent('pi');
-    expect(c.agentName, 'Pi');
-    expect(c.workspaces.map((w) => w['id']), ['pi-project']);
-    expect(c.approvalModesAvailable, isFalse);
-    expect(c.titleSuggestions, isFalse);
-    await c.newConversation('pi-project');
-    expect(c.draft, isEmpty);
-    c.setDraft('Pi draft');
-    await c.foreground(false);
-    c.dispose();
-    final restored = agentController(backend, cache: cache);
-    addTearDown(restored.dispose);
-    await restored.restore();
-    expect(restored.selectedAgent, 'pi');
-    await restored.newConversation('pi-project');
-    expect(restored.draft, 'Pi draft');
-    expect(await restored.send(), isTrue);
-    expect(backend.created.single['provider'], 'pi');
-    expect(restored.approvalMode, 'ask');
-    expect(backend.created.single.containsKey('approvalMode'), isFalse);
-  });
+  for (final (provider, name) in [('pi', 'Pi'), ('trae', 'TRAE')]) {
+    test(
+      '$name selection persists and keeps drafts, projects and manual approvals separate',
+      () async {
+        final backend = AgentsBackend(), cache = MemoryCache();
+        final c = agentController(backend, cache: cache);
+        await c.restore();
+        await c.selectAgent('codex');
+        await c.newConversation('codex-project');
+        c.setDraft('Codex draft');
+        await c.selectAgent(provider);
+        expect(c.agentName, name);
+        expect(c.workspaces.map((w) => w['id']), ['$provider-project']);
+        expect(c.approvalModesAvailable, isFalse);
+        expect(c.modelSelectionAvailable, provider != 'trae');
+        expect(c.titleSuggestions, isFalse);
+        await c.newConversation('$provider-project');
+        expect(c.draft, isEmpty);
+        c.setDraft('$name draft');
+        await c.foreground(false);
+        c.dispose();
+        final restored = agentController(backend, cache: cache);
+        addTearDown(restored.dispose);
+        await restored.restore();
+        expect(restored.selectedAgent, provider);
+        await restored.newConversation('$provider-project');
+        expect(restored.draft, '$name draft');
+        expect(await restored.send(), isTrue);
+        expect(backend.created.single['provider'], provider);
+        if (provider == 'trae') {
+          expect(
+            backend.calls,
+            isNot(contains('GET /v1/models?provider=trae')),
+          );
+        }
+        expect(restored.approvalMode, 'ask');
+        expect(backend.created.single.containsKey('approvalMode'), isFalse);
+      },
+    );
+  }
   test('new host requires Agent before loading projects; choice filters history and freezes provider on create', () async {
     final backend = AgentsBackend();
     final controller = agentController(backend);
@@ -155,6 +167,7 @@ void main() {
       expect(find.text('Codex'), findsOneWidget);
       expect(find.text('OpenCode'), findsOneWidget);
       expect(find.text('Pi'), findsOneWidget);
+      expect(find.text('TRAE'), findsOneWidget);
       expect(find.byKey(const ValueKey('pi-agent-logo')), findsOneWidget);
       expect(
         tester
@@ -215,10 +228,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(claude).dx, tester.getTopLeft(codex).dx);
     expect(tester.getTopLeft(claude).dy, lessThan(tester.getTopLeft(codex).dy));
-    await tester.ensureVisible(find.text('Pi'));
-    await tester.tap(find.text('Pi'));
+    await tester.ensureVisible(find.text('TRAE'));
+    await tester.tap(find.text('TRAE'));
     await tester.pumpAndSettle();
-    expect(c.selectedAgent, 'pi');
+    expect(c.selectedAgent, 'trae');
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     c.dispose();

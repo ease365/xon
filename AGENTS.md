@@ -4,7 +4,7 @@
 
 ## 产品与协作
 
-- Xon 是 Flutter 手机 App，通过局域网 HTTPS/WSS 或 Xon 公网中继调用电脑当前用户的 coding agent CLI。中继无账号/开通邀请码，仅验证设备、路由和转发手机到电脑的 TLS 密文；业务与 Agent 认证留在电脑。支持 Claude Code、Codex、OpenCode、Pi，连接电脑后先选择 Agent；会话和项目固定 provider，各 Agent 独立登记项目。语音可选火山云或小米 MiMo ASR/TTS（电脑端配置，默认保留火山），连续语音统一使用 Debian 本地 LiveKit，暂仅局域网可用；普通听写与手动播报也支持中继。Android 优先；iOS 只预留工程。
+- Xon 是 Flutter 手机 App，通过局域网 HTTPS/WSS 或 Xon 公网中继调用电脑当前用户的 coding agent CLI。中继无账号/开通邀请码，仅验证设备、路由和转发手机到电脑的 TLS 密文；业务与 Agent 认证留在电脑。支持 Claude Code、Codex、OpenCode、Pi、TRAE CLI 2.0，连接电脑后先选择 Agent；会话和项目固定 provider，各 Agent 独立登记项目。语音可选火山云或小米 MiMo ASR/TTS（电脑端配置，默认保留火山），连续语音统一使用 Debian 本地 LiveKit，暂仅局域网可用；普通听写与手动播报也支持中继。Android 优先；iOS 只预留工程。
 - 用中文交流，完成已授权工作；用户要求先讨论时不实施。重要决策更新相应文档，和已有约定冲突时先说明。
 - 仅实施用户确认的范围，按组验证、提交并在本地合入 `main`，说明结果；仅在用户明确要求推送后同步远端。补充记录保存在本地 local/docs，缺少该目录时按源码、测试和这些协作规则执行。涉及手机行为才安装；纯服务端/仓库整理不操作手机。
 - 默认用 Android 模拟器验证普通 UI/交互/SQLite；厂商权限、安全键盘、真实音频/网络切换和设备性能才用真机。模拟器不是这些场景的替代证据。

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { wireList, wireObject, wireText } from './native-wire.js';
 import { codexThread } from './codex/wire.js';
-import { acpCapabilities, acpSession, acpStopReason } from './opencode/wire.js';
+import { acpCapabilities, acpSession, acpStopReason } from './acp/wire.js';
 import { RpcProcess } from './rpc-process.js';
 import type { NarratorSession, Provider } from '../domain/types.js';
 

@@ -1,6 +1,6 @@
 # Xon Server
 
-Xon Server 运行在云服务器或开发机上，在当前用户下调用 Claude Code、Codex、OpenCode 或 Pi，管理项目、任务、配对和语音。模型登录与认证保留在开发主机上。
+Xon Server 运行在云服务器或开发机上，在当前用户下调用 Claude Code、Codex、OpenCode、Pi 或 TRAE，管理项目、任务、配对和语音。模型登录与认证保留在开发主机上。
 
 [返回项目首页](../README.md) · [首次使用](../README.md#快速开始) · [公网中继部署](../relay/README.md) · [手机构建](../mobile/README.md)
 
@@ -45,6 +45,12 @@ npm run build
 ### 文件变化
 
 要在 Android 的「本轮文件变化」中查看行级差异，可在 Debian 配置中为对应 Agent 的项目条目添加 `"fileDiff": true`，在电脑端服务下次启动后对新任务生效。清单按本轮前后核对，可能包含同时运行的其他程序的改动。符合条件的文本补丁在电脑上保留 30 天，由发起任务的配对设备联网按需读取。Git 项目的正文采集使用本机 Git 的忽略规则，非 Git 项目也支持。旧任务和未开启的项目显示文件清单。
+
+### TRAE CLI 2.0
+
+在电脑上安装并登录 TRAE CLI 2.0，Xon 自动查找 `traecli` 或 `traex`。也可在 `config.json` 设置 `traeBinary` 的绝对路径，`XON_TRAE_BIN` 优先。电脑端服务启动时检查 ACP 命令是否可用，手机 Agent 列表显示为「TRAE」。项目和对话按 TRAE 独立登记。
+
+Xon 通过本机 `acp serve` 使用 TRAE 的默认权限模式和模型配置，支持流式回答、按原会话 ID 续聊、手机确认原生审批请求，以及停止任务。手机批准仅适用于本次请求。首版的模型选择在电脑端配置，支持手动改对话名。AI 标题、历史导入和连续语音讲解尚未接入。详见 [TRAE ACP 文档](https://docs.trae.cn/cli_agent-client-protocol)。
 
 ### Pi 的能力与权限
 

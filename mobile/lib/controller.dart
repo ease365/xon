@@ -219,6 +219,7 @@ class ChatController extends ChangeNotifier {
     'codex' => 'Codex',
     'opencode' => 'OpenCode',
     'pi' => 'Pi',
+    'trae' => 'TRAE',
     _ => 'Claude Code',
   };
   Json? get selectedAgentInfo =>
@@ -842,7 +843,13 @@ class ChatController extends ChangeNotifier {
       () async => await cache.read(agentKey) as String?,
       null,
     );
-    if (!const ['claude', 'codex', 'opencode', 'pi'].contains(selectedAgent)) {
+    if (!const [
+      'claude',
+      'codex',
+      'opencode',
+      'pi',
+      'trae',
+    ].contains(selectedAgent)) {
       selectedAgent = null;
     }
     computerAccountName = await _readLocal(
@@ -1193,7 +1200,9 @@ class ChatController extends ChangeNotifier {
           agentCapability('permissionRules');
       approvalModesAvailable =
           server.capabilities.approvalModes && agentCapability('approvalModes');
-      modelSelectionAvailable = server.capabilities.modelSelection;
+      modelSelectionAvailable =
+          server.capabilities.modelSelection &&
+          agentCapability('modelSelection');
       attachmentsAvailable = server.capabilities.attachments;
       if (!approvalModesAvailable) approvalMode = 'ask';
       workspaceManagement =

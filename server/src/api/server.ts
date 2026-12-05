@@ -132,6 +132,7 @@ export async function buildServer(coordinator: Coordinator, tls?: { key: Buffer;
   }, async (request, reply) => {
     coordinator.requireAgent(request.body.provider ?? 'claude');
     coordinator.workspace(request.body.workspaceId, request.body.provider ?? 'claude');
+    coordinator.requireSelectableModel(request.body.provider ?? 'claude', request.body.model);
     if (request.body.approvalMode && request.body.approvalMode !== 'ask' && coordinator.agents().find(a => a.id === (request.body.provider ?? 'claude'))?.capabilities.approvalModes === false) throw new DomainError('approval_mode_unavailable', 409);
     const value = coordinator.store.transaction(() => {
       const conversation = coordinator.store.createConversation(request.body.workspaceId, request.body.title, request.body.model, request.body.autoTitle && coordinator.agents().find(a => a.id === (request.body.provider ?? 'claude'))?.capabilities.titleSuggestions, request.body.provider);
@@ -161,7 +162,10 @@ export async function buildServer(coordinator: Coordinator, tls?: { key: Buffer;
   });
   app.put<{ Params: { id: string }; Body: { model: string } }>('/v1/conversations/:id/model', {
     schema: { params: uuidParams, body: object({ model: modelId }) },
-  }, async request => coordinator.store.setModel(request.params.id, request.body.model));
+  }, async request => {
+    coordinator.requireSelectableModel(coordinator.store.conversation(request.params.id).provider, request.body.model);
+    return coordinator.store.setModel(request.params.id, request.body.model);
+  });
   app.get<{ Params: { id: string } }>('/v1/conversations/:id/approval-mode', { schema: { params: uuidParams } }, async request => coordinator.store.approval(request.params.id, request.deviceId));
   app.put<{ Params: { id: string }; Body: { mode: ApprovalMode; revision: number } }>('/v1/conversations/:id/approval-mode', {
     schema: { params: uuidParams, body: object({ mode: { enum: approvalModes }, revision: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER - 1 } }) },

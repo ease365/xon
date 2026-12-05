@@ -8,12 +8,29 @@ import { ClaudeAdapter } from './claude/adapter.js';
 import { CodexAdapter } from './codex/adapter.js';
 import { OpenCodeAdapter } from './opencode/adapter.js';
 import { PiAdapter } from './pi/adapter.js';
+import { TraeAdapter } from './trae/adapter.js';
+
+const agentNames: Record<Provider, string> = {
+  claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi', trae: 'TRAE',
+};
 
 export class AgentRegistry implements AgentAdapter {
   private catalog = new Map<Provider, { adapter: AgentAdapter; info: AgentInfo }>();
   private models = new Map<Provider, { expires: number; promise: ReturnType<NonNullable<AgentAdapter['listModels']>> }>();
   constructor(entries: { id: Provider; adapter: AgentAdapter; available: boolean }[]) {
-    for (const entry of entries) this.catalog.set(entry.id, { adapter: entry.adapter, info: { id: entry.id, name: { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi' }[entry.id], available: entry.available, capabilities: { titleSuggestions: !!entry.adapter.generateTitle, conversationTitles: true, approvalModes: entry.id === 'claude' || entry.id === 'codex', permissionRules: entry.id === 'claude', historySync: !!entry.adapter.historyReader } } });
+    for (const { id, adapter, available } of entries) {
+      this.catalog.set(id, {
+        adapter,
+        info: { id, name: agentNames[id], available, capabilities: {
+          titleSuggestions: !!adapter.generateTitle,
+          conversationTitles: true,
+          approvalModes: id === 'claude' || id === 'codex',
+          permissionRules: id === 'claude',
+          historySync: !!adapter.historyReader,
+          modelSelection: !!adapter.listModels,
+        } },
+      });
+    }
   }
   agents() { return providers.map(id => this.catalog.get(id)?.info).filter((a): a is AgentInfo => !!a); }
   canSyncHistory(provider: Provider) { const entry = this.catalog.get(provider); return !!entry?.info.available && !!entry.adapter.historyReader; }
@@ -64,10 +81,17 @@ export function configuredAgents(config: Config, claudeAvailable: boolean) {
   const opencode = process.env.XON_OPENCODE_BIN ?? config.opencodeBinary ?? join(homedir(), '.opencode/bin/opencode');
   const pi = process.env.XON_PI_BIN ?? config.piBinary ?? join(homedir(), '.local/bin/pi');
   const available = (binary: string) => spawnSync(binary, ['--version'], { stdio: 'ignore', timeout: 10000 }).status === 0;
+  const configuredTrae = process.env.XON_TRAE_BIN ?? config.traeBinary;
+  const traeCandidates = configuredTrae !== undefined ? [configuredTrae] : [
+    'traecli', join(homedir(), '.local/bin/traecli'), 'traex', join(homedir(), '.local/bin/traex'),
+  ];
+  const trae = [...new Set(traeCandidates)].find(binary =>
+    spawnSync(binary, ['acp', 'serve', '--help'], { stdio: 'ignore', timeout: 10000 }).status === 0);
   return new AgentRegistry([
     { id: 'claude', adapter: new ClaudeAdapter({ binary: config.claudeBinary }), available: claudeAvailable },
     { id: 'codex', adapter: new CodexAdapter(codex), available: available(codex) },
     { id: 'opencode', adapter: new OpenCodeAdapter(opencode), available: available(opencode) },
     { id: 'pi', adapter: new PiAdapter(pi), available: available(pi) },
+    { id: 'trae', adapter: new TraeAdapter(trae ?? traeCandidates[0]!), available: !!trae },
   ]);
 }
