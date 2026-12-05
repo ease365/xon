@@ -29,7 +29,7 @@ fvm flutter build apk --debug --target-platform android-arm64 --target lib/main.
 
 ## Release APK 与统一发布
 
-GitHub 的 **Xon release** 工作流会将 Android APK 与服务端安装包上传到同一个 Release 草稿，版本使用 `v0.0.1-alpha.1` 等统一标签，操作步骤和签名 Secrets 见[统一发布指南](../server/README.md#统一发布-android-与服务端)。
+GitHub 的 **Release** 工作流会将 Android APK 与服务端安装包上传到同一个 Release 草稿，版本使用 `v0.0.1-alpha.1` 等统一标签，操作步骤和签名 Secrets 见[统一发布指南](../server/README.md#统一发布-android-与服务端)。
 
 本地验证 Release APK 时，通过私有环境配置提供 `XON_RELEASE_KEYSTORE`、`XON_RELEASE_STORE_PASSWORD`、`XON_RELEASE_KEY_ALIAS` 和 `XON_RELEASE_KEY_PASSWORD`，准备 Android SDK、JDK 17，并先按上面的锁文件命令安装 Flutter 依赖。从仓库根目录运行：
 

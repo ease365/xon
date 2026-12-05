@@ -303,7 +303,7 @@ node scripts/verify-install-local.mjs artifacts/releases/0.0.1-alpha.1
 在 GitHub 上发布：
 
 1. 先将需要发布的改动合入并推送至 GitHub `main`。
-2. 进入 **Actions → Xon release → Run workflow**，分支选择 `main`，填写如 `v0.0.1-alpha.1` 的版本号。
+2. 进入 **Actions → Release → Run workflow**，分支选择 `main`，填写如 `v0.0.1-alpha.1` 的版本号。
 3. 流程先检查签名配置与版本，再将本次 `main` 提交固定为标签；已有同名标签必须指向同一提交。两端构建使用这个提交，已公开的版本不能重建覆盖。
 4. 等待服务端构建、假 CLI 隔离安装验证，以及 Flutter 检查、Release APK 构建和签名核对全部通过。
 5. 在 Releases 检查生成的草稿和 7 个附件，包括 4 个服务端文件、APK、APK 校验文件及 Android 版本和签名声明。Alpha/Beta/RC 会自动标记为 Pre-release。
