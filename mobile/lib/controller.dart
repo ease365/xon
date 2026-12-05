@@ -358,9 +358,11 @@ class ChatController extends ChangeNotifier {
     }
   }
 
+  String get connectionFailureSummary => '自动重试 $_maxRetries 次仍无法连接开发主机。';
+
   String? get connectionNotice {
     final base = connectionFailed
-        ? '连接失败：自动重试 3 次仍无法连接开发主机。'
+        ? '连接失败：$connectionFailureSummary'
         : error ?? cacheNotice;
     if (_mobileNetworkFailure && (connectionFailed || _recovering)) {
       return '${base ?? '与开发主机的连接已中断。'}'

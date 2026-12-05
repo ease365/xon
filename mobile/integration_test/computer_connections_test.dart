@@ -69,7 +69,7 @@ void main() {
       expect((await store.read()).active?.transport, 'relay');
       expect(c.draft, '工作草稿');
       expect(c.savedComputers, hasLength(1));
-      await tester.tap(find.text('局域网'));
+      await tester.tap(find.text('局域网 / VPN 直连'));
       await waitFor(tester, () => c.identity?.usingRelay == false && c.online);
       await tester.tap(find.text('添加开发主机'));
       await tester.pumpAndSettle();

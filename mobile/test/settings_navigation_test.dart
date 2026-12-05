@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:xon/connection_diagnostics.dart';
@@ -10,6 +11,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/chat_presentation.dart' show setup;
+import 'support/computers.dart';
+import 'support/memory.dart';
 
 void main() {
   testWidgets(
@@ -151,7 +154,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byType(ComputerConnectionSheet),
-          matching: find.text('连接失败'),
+          matching: find.text('直连失败'),
         ),
         findsOneWidget,
       );
@@ -159,9 +162,63 @@ void main() {
       await tester.tap(find.text('连接诊断'));
       await tester.pumpAndSettle();
       expect(find.byType(ConnectionDiagnosticsScreen), findsOneWidget);
-      expect(find.byType(ComputerConnectionSheet), findsNothing);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(find.byType(ComputerConnectionSheet), findsOneWidget);
       expect(c.online, isFalse);
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('relay retry shows progress and result in the same sheet', (
+    tester,
+  ) async {
+    final host = ComputerBackend(
+      'work.test',
+      'A' * 64,
+      '开发机',
+      relay: RelayIdentity(Uri.https('relay.example.test'), 'a' * 64, 'r' * 43),
+    );
+    final cache = MemoryCache();
+    await cache.write('${host.prefix}:agent', 'claude');
+    final store = MemoryIdentity()
+      ..value = host.identity.withTransport('relay');
+    final c = computerController(cache, store, [host]);
+    addTearDown(c.dispose);
+    host.offline = true;
+    await c.restore();
+    c.connection.stop();
+    c.voiceConfigured = true;
+    host.offline = false;
+    host.hostGate = Completer<void>();
+
+    await tester.pumpWidget(XonApp(controller: c));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('header-connection')));
+    await tester.pumpAndSettle();
+    final sheet = find.byType(ComputerConnectionSheet);
+    expect(find.text('Xon 中继连接失败'), findsOneWidget);
+    expect(find.textContaining('普通听写和播报可用'), findsNothing);
+    final retry = find.widgetWithText(FilledButton, '重试中继');
+    expect(
+      tester.getTopLeft(retry).dy,
+      lessThan(tester.getTopLeft(find.text('连接方式')).dy),
+    );
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(sheet, findsOneWidget);
+    expect(find.text('正在连接'), findsOneWidget);
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, '连接中…'))
+          .onPressed,
+      isNull,
+    );
+
+    host.hostGate!.complete();
+    await tester.pumpAndSettle();
+    expect(sheet, findsOneWidget);
+    expect(find.text('Xon 中继已连接'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

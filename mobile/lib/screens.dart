@@ -8,7 +8,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'controller.dart';
-import 'connection_diagnostics_screen.dart';
 import 'data.dart';
 import 'settings_screens.dart';
 import 'workspace_screen.dart';
@@ -291,17 +290,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         await showXonBottomSheet<void>(
           context,
           builder: (_) => AgentPicker(controller: c, closeOnSelect: true),
-        );
-      case ConnectionAction.reconnect:
-        unawaited(c.reconnect());
-      case ConnectionAction.diagnostics:
-        unawaited(
-          Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) =>
-                  ConnectionDiagnosticsScreen(diagnostics: c.diagnostics),
-            ),
-          ),
         );
       case ConnectionAction.pair:
         unawaited(pair());

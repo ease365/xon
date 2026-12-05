@@ -1,16 +1,18 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import 'connection_diagnostics_screen.dart';
 import 'controller.dart';
 import 'data.dart';
 import 'features/assistant/assistant_standby_settings.dart';
 import 'features/chat/presentation/agent_logo.dart';
-import 'features/chat/presentation/chat_palette.dart' show dangerText, muted;
+import 'features/chat/presentation/chat_palette.dart'
+    show accent, dangerText, muted;
 import 'xon_bottom_sheet.dart';
 
 const _soft = Color(0xfff3f3f5);
 
-enum ConnectionAction { reconnect, diagnostics, pair, agent }
+enum ConnectionAction { pair, agent }
 
 class ComputerConnectionSheet extends StatelessWidget {
   final ChatController controller;
@@ -39,98 +41,11 @@ class ComputerConnectionSheet extends StatelessWidget {
               children: [
                 const XonSheetHeader(title: '主机连接', closeTooltip: '关闭主机连接'),
                 const SizedBox(height: 14),
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: _soft,
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Padding(
-                        padding: EdgeInsets.only(top: 3),
-                        child: Icon(Icons.computer_rounded, size: 27),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              c.computerLabel,
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              c.online ? '已连接' : c.connectionStatus,
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: c.online
-                                    ? const Color(0xff147d64)
-                                    : muted,
-                              ),
-                            ),
-                            if (c.identity != null) ...[
-                              const SizedBox(height: 6),
-                              Text(
-                                c.identity!.usingRelay
-                                    ? c.identity!.relay!.url.origin
-                                    : c.identity!.url.origin,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  height: 1.5,
-                                  color: muted,
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                      if (active != null) _computerMenu(context, active),
-                    ],
-                  ),
-                ),
-                if (active != null) ...[
-                  const SizedBox(height: 12),
-                  SegmentedButton<String>(
-                    segments: const [
-                      ButtonSegment(
-                        value: 'lan',
-                        label: Text('局域网'),
-                        icon: Icon(Icons.wifi_rounded),
-                      ),
-                      ButtonSegment(
-                        value: 'relay',
-                        label: Text('Xon 中继'),
-                        icon: Icon(Icons.cloud_outlined),
-                      ),
-                    ],
-                    selected: {active.transport},
-                    onSelectionChanged:
-                        c.changingComputer || c.sending || c.pending != null
-                        ? null
-                        : (selection) => _runComputerAction(
-                            context,
-                            () => c.selectTransport(selection.single),
-                          ),
-                  ),
-                  if (active.usingRelay)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 8),
-                      child: Text(
-                        '普通听写和播报可用；连续语音与接听待命暂仅支持局域网。',
-                        style: TextStyle(fontSize: 12, color: muted),
-                      ),
-                    ),
-                ],
+                _currentHostCard(context, active),
                 if (saved.isNotEmpty) ...[
                   const SizedBox(height: 16),
                   const Text(
-                    '已保存的主机',
+                    '切换主机',
                     style: TextStyle(color: muted, fontSize: 13),
                   ),
                   const SizedBox(height: 6),
@@ -149,14 +64,16 @@ class ComputerConnectionSheet extends StatelessWidget {
                                 ),
                                 leading: const Icon(Icons.computer_rounded),
                                 title: Text(c.savedComputerLabel(computer)),
-                                subtitle:
-                                    c.savedComputerLabel(computer) ==
-                                        computer.url.host
-                                    ? null
-                                    : Text(
-                                        computer.url.authority,
-                                        style: const TextStyle(color: muted),
-                                      ),
+                                subtitle: Text(
+                                  [
+                                    _transportLabel(computer.usingRelay),
+                                    if (computer.usingRelay ||
+                                        c.savedComputerLabel(computer) !=
+                                            computer.url.host)
+                                      _connectionAddress(computer).authority,
+                                  ].join(' · '),
+                                  style: const TextStyle(color: muted),
+                                ),
                                 trailing: const Icon(
                                   Icons.chevron_right_rounded,
                                 ),
@@ -177,44 +94,15 @@ class ComputerConnectionSheet extends StatelessWidget {
                     ),
                 ],
                 const SizedBox(height: 16),
-                if (c.agentSelectionAvailable)
-                  _action(
-                    context,
-                    'Agent：${c.selectedAgent == null ? '请选择' : c.agentName}',
-                    Icons.smart_toy_outlined,
-                    ConnectionAction.agent,
-                    leadingWidget: c.selectedAgent == null
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton.icon(
+                    onPressed: c.changingComputer
                         ? null
-                        : AgentLogo(provider: c.selectedAgent!, size: 26),
-                    enabled:
-                        c.online &&
-                        !c.changingComputer &&
-                        !c.sending &&
-                        c.pending == null,
+                        : () => Navigator.pop(context, ConnectionAction.pair),
+                    icon: const Icon(Icons.add),
+                    label: const Text('添加开发主机'),
                   ),
-                _action(
-                  context,
-                  '重新连接',
-                  Icons.refresh_rounded,
-                  ConnectionAction.reconnect,
-                  enabled:
-                      c.identity != null &&
-                      !c.connecting &&
-                      !c.changingComputer,
-                ),
-                _action(
-                  context,
-                  '连接诊断',
-                  Icons.troubleshoot_rounded,
-                  ConnectionAction.diagnostics,
-                ),
-                const Divider(height: 24),
-                _action(
-                  context,
-                  '添加开发主机',
-                  Icons.add_to_queue_rounded,
-                  ConnectionAction.pair,
-                  enabled: !c.changingComputer,
                 ),
               ],
             ),
@@ -223,6 +111,197 @@ class ComputerConnectionSheet extends StatelessWidget {
       );
     },
   );
+
+  static String _transportLabel(bool usingRelay) =>
+      usingRelay ? 'Xon 中继' : '局域网 / VPN 直连';
+
+  static Uri _connectionAddress(ServerIdentity computer) =>
+      computer.usingRelay ? computer.relay!.url : computer.url;
+
+  Widget _currentHostCard(BuildContext context, ServerIdentity? active) {
+    final c = controller;
+    final usingRelay = active?.usingRelay == true;
+    final transitioning = c.connecting || c.changingComputer;
+    final connected = active != null && c.online && !transitioning;
+    final failed = active != null && c.connectionFailed && !transitioning;
+    final status = c.changingComputer
+        ? '正在切换连接'
+        : connected
+        ? (usingRelay ? 'Xon 中继已连接' : '已直连')
+        : failed
+        ? (usingRelay ? 'Xon 中继连接失败' : '直连失败')
+        : c.connectionStatus;
+    final statusColor = connected ? accent : (failed ? dangerText : muted);
+
+    return Material(
+      color: _soft,
+      borderRadius: BorderRadius.circular(16),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(Icons.computer_rounded, size: 22),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (active != null)
+                        const Text(
+                          '当前主机',
+                          style: TextStyle(fontSize: 12, color: muted),
+                        ),
+                      Text(
+                        c.computerLabel,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (active != null) _computerMenu(context, active),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (active != null) ...[
+              Semantics(
+                liveRegion: true,
+                child: Row(
+                  children: [
+                    Icon(Icons.circle, size: 7, color: statusColor),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        status,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: statusColor,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (failed)
+                Text(
+                  c.connectionFailureSummary,
+                  style: const TextStyle(fontSize: 13, color: muted),
+                ),
+              const SizedBox(height: 4),
+              Text(
+                _connectionAddress(active).origin,
+                style: const TextStyle(fontSize: 12, color: muted),
+              ),
+              const SizedBox(height: 8),
+            ],
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                if (active != null)
+                  FilledButton.icon(
+                    onPressed: transitioning ? null : c.reconnect,
+                    icon: const Icon(Icons.refresh_rounded, size: 18),
+                    label: Text(
+                      transitioning
+                          ? '连接中…'
+                          : (connected
+                                ? '重新连接'
+                                : '重试${usingRelay ? '中继' : '直连'}'),
+                    ),
+                  ),
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute<void>(
+                      builder: (_) => ConnectionDiagnosticsScreen(
+                        diagnostics: c.diagnostics,
+                      ),
+                    ),
+                  ),
+                  icon: const Icon(Icons.monitor_heart_outlined, size: 18),
+                  label: const Text('连接诊断'),
+                ),
+              ],
+            ),
+            if (active != null) ...[
+              const Divider(height: 24),
+              const Text('连接方式', style: TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 4),
+              SegmentedButton<String>(
+                segments: [
+                  ButtonSegment(
+                    value: 'lan',
+                    label: Text(
+                      _transportLabel(false),
+                      textAlign: TextAlign.center,
+                    ),
+                    icon: const Icon(Icons.wifi_rounded, size: 16),
+                  ),
+                  ButtonSegment(
+                    value: 'relay',
+                    label: Text(
+                      _transportLabel(true),
+                      textAlign: TextAlign.center,
+                    ),
+                    icon: const Icon(Icons.cloud_outlined, size: 16),
+                  ),
+                ],
+                selected: {active.transport},
+                showSelectedIcon: false,
+                style: const ButtonStyle(
+                  padding: WidgetStatePropertyAll(
+                    EdgeInsets.symmetric(horizontal: 6),
+                  ),
+                ),
+                onSelectionChanged:
+                    c.changingComputer || c.sending || c.pending != null
+                    ? null
+                    : (selection) => _runComputerAction(
+                        context,
+                        () => c.selectTransport(selection.single),
+                      ),
+              ),
+              if (usingRelay && connected && c.voiceConfigured)
+                const Padding(
+                  padding: EdgeInsets.only(top: 6),
+                  child: Text(
+                    '普通听写和播报可用。连续语音与接听待命暂仅支持局域网。',
+                    style: TextStyle(fontSize: 12, color: muted),
+                  ),
+                ),
+              if (c.agentSelectionAvailable)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  enabled: connected && !c.sending && c.pending == null,
+                  leading: c.selectedAgent == null
+                      ? const Icon(Icons.smart_toy_outlined, size: 22)
+                      : AgentLogo(provider: c.selectedAgent!, size: 26),
+                  title: Text(
+                    'Agent：${c.selectedAgent == null ? '请选择' : c.agentName}',
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded, size: 18),
+                  onTap: () => Navigator.pop(context, ConnectionAction.agent),
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 
   Widget _computerMenu(BuildContext context, ServerIdentity computer) =>
       PopupMenuButton<String>(
@@ -293,23 +372,6 @@ class ComputerConnectionSheet extends StatelessWidget {
       );
     }
   }
-
-  Widget _action(
-    BuildContext context,
-    String label,
-    IconData icon,
-    ConnectionAction action, {
-    bool enabled = true,
-    Widget? leadingWidget,
-  }) => ListTile(
-    contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-    enabled: enabled,
-    leading: leadingWidget ?? Icon(icon, size: 22),
-    title: Text(label, style: const TextStyle(fontSize: 14)),
-    trailing: const Icon(Icons.chevron_right_rounded, size: 18, color: muted),
-    onTap: enabled ? () => Navigator.pop(context, action) : null,
-  );
 }
 
 class AppSettingsScreen extends StatelessWidget {
