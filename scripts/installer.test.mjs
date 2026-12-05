@@ -100,7 +100,7 @@ async function fixture(t, { rawInstaller = false, repository = 'example/xon' } =
   }
   async function withoutSystemNode() {
     const tools=join(root,'tools');await mkdir(tools);
-    for(const tool of ['curl','tar','gzip','mktemp','grep','cut','rm','mkdir','readlink','dirname','sha256sum','uname','openssl','sh','awk','wc','sleep','cat','cp','python3']) {
+    for(const tool of ['curl','tar','gzip','mktemp','grep','cut','rm','mkdir','readlink','dirname','sha256sum','uname','openssl','sh','awk','wc','sleep','cat','cp','python3','stty']) {
       const path=spawnSync('sh',['-c','command -v "$1"','sh',tool],{encoding:'utf8'}).stdout.trim();await symlink(path,join(tools,tool));
     }
     env.PATH=tools;
