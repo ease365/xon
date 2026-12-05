@@ -11,6 +11,7 @@ import 'package:xon/features/assistant/assistant_standby.dart';
 
 import 'support/memory.dart';
 import 'support/pairing.dart';
+import 'support/pairing_scanner.dart';
 
 Future<void> flush(WidgetTester tester, [Duration? duration]) async {
   await tester.pump(duration ?? Duration.zero);
@@ -26,7 +27,7 @@ void main() {
         .setMockMethodCallHandler(AssistantStandby.platform, (_) async => null);
   });
   testWidgets(
-    'paste and scan share persistent pairing feedback and show a durable network error',
+    'scanning shows persistent pairing feedback and a durable network error',
     (tester) async {
       final backend = PairingBackend()..pairGate = Completer<void>();
       final store = MemoryIdentity();
@@ -37,10 +38,7 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, '连接开发主机'));
       await tester.pumpAndSettle();
       expect(find.textContaining('开发主机可以是云服务器或开发机'), findsOneWidget);
-      await tester.tap(find.text('粘贴配对信息'));
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).last, backend.pairing);
-      await tester.tap(find.text('连接'));
+      await scanPairingCode(tester, backend.pairing);
       await flush(tester, const Duration(milliseconds: 400));
       expect(find.byType(PairingConnectionDialog), findsOneWidget);
       await flush(tester, const Duration(seconds: 10));

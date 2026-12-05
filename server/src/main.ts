@@ -80,7 +80,7 @@ async function main() {
   const relay = config.relay && command !== 'revoke' ? new RelayAccess(config.relay.url, await loadRelayKey(relayKeyPath), store) : undefined;
   if (command === 'pair') {
     try {
-      const args = process.argv.slice(3).filter(value => value !== '--json');
+      const args = process.argv.slice(3);
       const transportIndex = args.indexOf('--transport');
       const transport = transportIndex < 0 ? 'lan' : args.splice(transportIndex, 2)[1];
       if (!['lan', 'relay'].includes(transport ?? '') || args.length > 1 || args[0]?.startsWith('--')) throw new Error('Usage: pair [HTTPS_ORIGIN] [--transport lan|relay]');
@@ -91,7 +91,7 @@ async function main() {
       const pairing = store.newPairing();
       // Interactive command only: never run this command in the systemd service.
       const payload = { type: 'xon-pair', protocolVersion: 1, url: endpoint.origin, fingerprint, ...pairing, ...(transport === 'relay' ? { transport, relay: relay!.pairing(pairing.secret) } : {}) };
-      await showPairing(payload, () => store.pairingStatus(pairing.secret, pairing.expiresAt), process.argv.includes('--json'));
+      await showPairing(payload, () => store.pairingStatus(pairing.secret, pairing.expiresAt));
     } finally { store.close(); }
     return;
   }

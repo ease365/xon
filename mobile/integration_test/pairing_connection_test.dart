@@ -6,15 +6,12 @@ import 'package:integration_test/integration_test.dart';
 import 'package:xon/main.dart';
 
 import '../test/support/pairing.dart';
+import '../test/support/pairing_scanner.dart';
 
 Future<void> startPairing(WidgetTester tester, String payload) async {
   await tester.tap(find.widgetWithText(FilledButton, '连接开发主机'));
   await tester.pumpAndSettle();
-  await tester.tap(find.text('粘贴配对信息'));
-  await tester.pumpAndSettle();
-  await tester.enterText(find.byType(TextField).last, payload);
-  await tester.tap(find.text('连接'));
-  await tester.pump();
+  await scanPairingCode(tester, payload);
   await tester.runAsync(
     () => Future<void>.delayed(const Duration(milliseconds: 500)),
   );

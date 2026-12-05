@@ -147,8 +147,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> pair() async {
-    var transport = 'lan';
-    final action = await showModalBottomSheet<String>(
+    var selectedTransport = 'lan';
+    final transport = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
@@ -181,13 +181,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                       icon: Icon(Icons.cloud_outlined),
                     ),
                   ],
-                  selected: {transport},
+                  selected: {selectedTransport},
                   onSelectionChanged: (selection) =>
-                      update(() => transport = selection.single),
+                      update(() => selectedTransport = selection.single),
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  transport == 'lan'
+                  selectedTransport == 'lan'
                       ? '开发主机可以是云服务器或开发机。使用内网地址时，手机需接入同一内网。'
                       : '在开发主机启用 Xon 中继后生成配对二维码，可跨网络连接。无需账号或开通邀请码。',
                   style: const TextStyle(color: muted),
@@ -196,12 +196,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 ListTile(
                   leading: const Icon(Icons.qr_code_scanner_rounded),
                   title: const Text('扫描配对二维码'),
-                  onTap: () => Navigator.pop(context, 'scan'),
-                ),
-                ListTile(
-                  leading: const Icon(Icons.content_paste_rounded),
-                  title: const Text('粘贴配对信息'),
-                  onTap: () => Navigator.pop(context, 'paste'),
+                  onTap: () => Navigator.pop(context, selectedTransport),
                 ),
               ],
             ),
@@ -209,26 +204,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         ),
       ),
     );
-    if (!mounted || action == null) return;
-    String? payload;
-    if (action == 'scan') {
-      payload = await Navigator.push<String>(
-        context,
-        MaterialPageRoute(builder: (_) => const ScanScreen()),
-      );
-    } else {
-      payload = await showDialog<String>(
-        context: context,
-        builder: (_) => const PairDialog(),
-      );
-    }
+    if (!mounted || transport == null) return;
+    final payload = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(builder: (_) => const ScanScreen()),
+    );
     if (!mounted || payload == null) return;
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (_) => PairingConnectionDialog(
         controller: c,
-        payload: payload!,
+        payload: payload,
         transport: transport,
       ),
     );

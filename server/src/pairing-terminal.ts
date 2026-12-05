@@ -5,36 +5,34 @@ import type { Store } from './storage/store.js';
 
 type PairingStatus = ReturnType<Store['pairingStatus']>;
 
-export async function showPairing(payload: object, statusOf: () => PairingStatus, jsonOnly: boolean) {
+export async function showPairing(payload: object, statusOf: () => PairingStatus) {
   const { stdin, stdout } = process;
-  const text = JSON.stringify(payload, null, 2);
-  if (jsonOnly || !stdin.isTTY || !stdout.isTTY || process.env.TERM === 'dumb') {
-    console.log(text);
-    if (!jsonOnly) qrcode.generate(JSON.stringify(payload), { small: true });
+  const encoded = JSON.stringify(payload);
+  if (!stdin.isTTY || !stdout.isTTY || process.env.TERM === 'dumb') {
+    qrcode.generate(encoded, { small: true });
     return;
   }
 
   let code = '';
-  qrcode.generate(JSON.stringify(payload), { small: true }, rendered => { code = rendered.trimEnd(); });
+  qrcode.generate(encoded, { small: true }, rendered => { code = rendered.trimEnd(); });
   const rows = code.split('\n');
   const codeWidth = Math.max(...rows.map(row => row.length));
+  const requiredRows = rows.length + 2;
   const transport = 'transport' in payload && payload.transport === 'relay' ? 'Xon 中继' : '局域网';
   const stop = new AbortController();
   const cancel = () => stop.abort();
-  let copyMode = false;
   const draw = () => {
-    const fits = stdout.rows >= rows.length + 2 && stdout.columns >= codeWidth;
-    let hint = 'P 查看配对文本 · Esc 退出等待';
-    if (copyMode) hint = 'P 返回二维码 · Esc 退出等待';
-    else if (!fits) hint = '放大终端可扫码，或复制下方配对文本 · Esc 退出等待';
-    stdout.write(`\x1b[H\x1b[2J等待手机扫码配对（${transport} · 5 分钟内有效）\n${hint}\n${copyMode || !fits ? text : code}`);
+    const fits = stdout.rows >= requiredRows && stdout.columns >= codeWidth;
+    const hint = fits
+      ? '用手机 Xon 扫描下方二维码'
+      : `请放大终端以显示二维码（至少 ${codeWidth} 列 × ${requiredRows} 行）`;
+    stdout.write(`\x1b[H\x1b[2J等待手机扫码配对（${transport} · 5 分钟内有效）\n${hint} · Esc 退出等待${fits ? `\n${code}` : ''}`);
   };
   const keypress = (_text: string, key: Key = {}) => {
     if (key.name === 'escape' || (key.ctrl && (key.name === 'c' || key.name === 'd'))) cancel();
-    else if (key.name === 'p' && !key.ctrl && !key.meta) { copyMode = !copyMode; draw(); }
   };
 
-  // The alternate screen keeps the code and copyable payload together and clears both on exit.
+  // The alternate screen clears the pairing code when the command exits.
   const raw = stdin.isRaw;
   emitKeypressEvents(stdin);
   stdin.setRawMode(true);

@@ -2,47 +2,6 @@ import 'package:flutter/material.dart';
 
 import 'package:mobile_scanner/mobile_scanner.dart';
 
-class PairDialog extends StatefulWidget {
-  const PairDialog({super.key});
-  @override
-  State<PairDialog> createState() => _PairDialogState();
-}
-
-class _PairDialogState extends State<PairDialog> {
-  final text = TextEditingController();
-  @override
-  void dispose() {
-    text.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('粘贴配对信息'),
-    content: SizedBox(
-      width: 400,
-      child: TextField(
-        controller: text,
-        maxLines: 7,
-        decoration: const InputDecoration(
-          hintText: '粘贴开发主机生成的配对 JSON',
-          border: OutlineInputBorder(),
-        ),
-      ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('取消'),
-      ),
-      FilledButton(
-        onPressed: () => Navigator.pop(context, text.text),
-        child: const Text('连接'),
-      ),
-    ],
-  );
-}
-
 class ScanScreen extends StatefulWidget {
   const ScanScreen({super.key});
   @override

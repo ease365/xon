@@ -4,7 +4,7 @@ import errno, fcntl, json, os, pty, select, signal, struct, sys, termios, time
 
 options = json.loads(sys.argv[1])
 master, slave = pty.openpty()
-fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 40, options.get('columns', 100), 0, 0))
+fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', options.get('rows', 40), options.get('columns', 100), 0, 0))
 pid = os.fork()
 if pid == 0:
     os.close(master)

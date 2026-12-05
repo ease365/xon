@@ -9,6 +9,7 @@ import 'package:xon/data.dart';
 import 'package:xon/main.dart';
 
 import '../test/support/computers.dart';
+import '../test/support/pairing_scanner.dart';
 
 Future<void> waitFor(WidgetTester tester, bool Function() ready) async {
   for (var attempt = 0; attempt < 100; attempt++) {
@@ -70,16 +71,14 @@ void main() {
       expect(c.savedComputers, hasLength(1));
       await tester.tap(find.text('局域网'));
       await waitFor(tester, () => c.identity?.usingRelay == false && c.online);
-      await tester.tap(find.text('添加电脑'));
+      await tester.tap(find.text('添加开发主机'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('粘贴配对信息'));
+      await scanPairingCode(tester, home.pairing);
+      await waitFor(tester, () => find.text('开始使用').evaluate().isNotEmpty);
+      expect(c.identity?.fingerprint, home.prefix);
+      expect(c.online, isTrue);
+      await tester.tap(find.text('开始使用'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).last, home.pairing);
-      await tester.tap(find.text('连接'));
-      await waitFor(
-        tester,
-        () => c.identity?.fingerprint == home.prefix && c.online,
-      );
       expect(
         (await store.read()).computers.map((computer) => computer.fingerprint),
         [work.prefix, home.prefix],
@@ -122,15 +121,15 @@ void main() {
       );
       await tester.tap(find.byTooltip('管理家里电脑'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('移除此电脑'));
+      await tester.tap(find.text('移除此主机'));
       await tester.pumpAndSettle();
-      expect(find.text('移除这台电脑？'), findsOneWidget);
+      expect(find.text('移除这台主机？'), findsOneWidget);
       await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
       expect(c.savedComputers, hasLength(2));
       await tester.tap(find.byTooltip('管理家里电脑'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('移除此电脑'));
+      await tester.tap(find.text('移除此主机'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('移除'));
       await waitFor(

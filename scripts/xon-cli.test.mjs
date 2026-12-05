@@ -207,10 +207,10 @@ test('installer and setup agree on color fallbacks and divider width in a PTY', 
   }
 });
 
-async function setupTerminal(f, command, steps, color = false, transcript) {
+async function setupTerminal(f, command, steps, color = false, transcript, rows = 40) {
   const env = { ...f.env, TERM: 'xterm-256color', COLORTERM: '', NO_COLOR: '1' };
   if (color) delete env.NO_COLOR;
-  const child = spawn('python3', [join(source, 'scripts/test-support/terminal.py'), JSON.stringify({ command, columns: 80, steps, transcript })],
+  const child = spawn('python3', [join(source, 'scripts/test-support/terminal.py'), JSON.stringify({ command, columns: 80, rows, steps, transcript })],
     { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '', stderr = '';
   child.stdout.on('data', data => stdout += data);
@@ -236,7 +236,7 @@ async function waitForPairingOutput(path, pattern) {
   throw new Error('Pairing terminal did not reach the expected state');
 }
 
-test('interactive pairing clears the QR and copy text only after confirmation or expiry', { timeout: 20000 }, async t => {
+test('pairing only displays a QR and clears it on confirmation, expiry or cancellation', { timeout: 20000 }, async t => {
   if (process.platform === 'win32' || spawnSync('python3', ['--version'], { stdio: 'ignore' }).status !== 0) {
     t.skip('Python3 PTY support unavailable');
     return;
@@ -245,23 +245,20 @@ test('interactive pairing clears the QR and copy text only after confirmation or
   assert.equal((await f.run('setup', '--host', '127.0.0.1', '--no-voice')).code, 0);
   const config = JSON.parse(await readFile(f.env.XON_CONFIG, 'utf8'));
   const { Store } = await import('../server/dist/src/storage/store.js');
-  const { buildServer } = await import('../server/dist/src/api/server.js');
-  const { Coordinator } = await import('../server/dist/src/domain/coordinator.js');
-  const { AgentRegistry } = await import('../server/dist/src/adapters/registry.js');
   const store = new Store(join(config.dataDir, 'xon.sqlite'));
-  const app = await buildServer(new Coordinator(store, [], new AgentRegistry([])));
-  t.after(async () => { await app.close(); store.close(); });
+  t.after(() => store.close());
 
   const command = [process.execPath, join(source, 'scripts/xon.mjs'), 'pair'];
   const transcript = join(f.root, 'pairing-terminal');
   const output = setupTerminal(f, command, [['等待手机扫码配对', 'p']], false, transcript);
-  const text = await waitForPairingOutput(transcript, /\{\r?\n\s*"type": "xon-pair",[\s\S]*?\r?\n\}/);
-  const pairing = JSON.parse(text);
-  assert.equal(store.pairingStatus(pairing.secret, pairing.expiresAt), 'waiting');
-  assert.equal((await app.inject({ method: 'POST', url: '/v1/pair', payload: { secret: pairing.secret, name: 'Fixture phone' } })).statusCode, 200);
+  await waitForPairingOutput(transcript, /[█▀▄]/);
+  const pairing = store.relaySubjects().find(subject => subject.kind === 'pairing');
+  assert.ok(pairing);
+  store.confirmRelayPairing(pairing.subject);
   const completed = await output;
   assert.ok(/\x1b\[\?1049h[\s\S]*[█▀▄][\s\S]*\x1b\[\?1049l✓ 手机已配对。/.test(completed));
   assert.ok(!completed.includes('SQLite is an experimental feature'));
+  assert.doesNotMatch(completed, /配对文本|"secret"\s*:/);
 
   const expiring = join(f.root, 'expiring-terminal');
   const expired = setupTerminal(f, command, [], false, expiring);
@@ -272,10 +269,22 @@ test('interactive pairing clears the QR and copy text only after confirmation or
   const cancelled = await setupTerminal(f, command, [['等待手机扫码配对', '\x1b']], false, join(f.root, 'cancelled-terminal'));
   assert.ok(cancelled.includes('\x1b[?1049l已退出配对等待'));
 
+  const cramped = await setupTerminal(f, command, [['请放大终端以显示二维码', '\x1b']], false, join(f.root, 'cramped-terminal'), 24);
+  assert.match(cramped, /至少 \d+ 列 × \d+ 行/);
+  assert.doesNotMatch(cramped, /[█▀▄]|配对文本|"secret"\s*:/);
+
   const plain = await f.run('pair');
   assert.equal(plain.code, 0);
-  assert.ok(plain.stdout.includes('"type": "xon-pair"'));
+  assert.match(plain.stdout, /[█▀▄]/);
+  assert.doesNotMatch(plain.stdout, /"type"\s*:|"secret"\s*:/);
   assert.ok(!plain.stdout.includes('\x1b[?1049h'));
+
+  const json = spawnSync(process.execPath, [join(source, 'server/dist/src/main.js'), 'pair', '--json'], {
+    env: f.env, encoding: 'utf8',
+  });
+  assert.notEqual(json.status, 0);
+  assert.match(json.stderr, /Usage: pair/);
+  assert.equal(json.stdout, '');
 });
 
 test('SQLite warning filter forwards all other warnings', () => {
