@@ -5,10 +5,41 @@ set -eu
 umask 077
 color='' success='' error='' reset=''
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
-  color=$(printf '\033[94m'); success=$(printf '\033[92m'); error=$(printf '\033[91m'); reset=$(printf '\033[0m')
+  # Match the version of this palette used after Node.js is available.
+  case "${COLORTERM:-}:${TERM:-}" in
+    truecolor:*|24bit:*|*:*direct|*:*truecolor|*:*24bit)
+      color=$(printf '\033[38;2;121;169;255m')
+      success=$(printf '\033[38;2;126;231;135m')
+      error=$(printf '\033[38;2;255;123;114m')
+      ;;
+    *:*256color*)
+      color=$(printf '\033[38;5;75m'); success=$(printf '\033[38;5;114m'); error=$(printf '\033[38;5;209m')
+      ;;
+    *) color=$(printf '\033[34m'); success=$(printf '\033[32m'); error=$(printf '\033[31m') ;;
+  esac
+  reset=$(printf '\033[0m')
 fi
+columns=80
+if [ -t 1 ]; then
+  columns=${COLUMNS:-80}
+  # Preserve the output terminal while command substitution captures stty's stdout.
+  { terminal_size=$(stty size 2>/dev/null <&3 || stty size 2>/dev/null </dev/tty || :); } 3<&1
+  case "${terminal_size##* }" in
+    ''|0|*[!0-9]*) ;;
+    *) columns=${terminal_size##* } ;;
+  esac
+fi
+case "$columns" in [1-9]|[1-9][0-9]|[1-9][0-9][0-9]) ;; *) columns=80 ;; esac
+divider_width=$((columns - 2))
+if [ "$divider_width" -gt 72 ]; then divider_width=72; fi
+if [ "$divider_width" -lt 1 ]; then divider_width=1; fi
+divider=''
+while [ "$divider_width" -gt 0 ]; do
+  divider=${divider}─
+  divider_width=$((divider_width - 1))
+done
 say() { printf '%s\n' "$*"; }
-rule() { printf '%s────────────────────────────────────%s\n' "$color" "$reset"; }
+rule() { printf '%s%s%s\n' "$color" "$divider" "$reset"; }
 step() { printf '\n%s[%s]%s %s\n' "$color" "${1%% *}" "$reset" "${1#* }"; }
 ok() { printf '  %s✓%s %s\n' "$success" "$reset" "$*"; }
 fail() { if [ "${item_active:-0}" = 1 ]; then item_finish '失败'; fi; printf '%s\n' "Xon 安装失败：$*" >&2; exit 1; }

@@ -1,6 +1,8 @@
-import { DatabaseSync } from 'node:sqlite';
+import './quiet-sqlite.mjs';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+
+const { DatabaseSync } = await import('node:sqlite');
 
 /** Read-only administrative check. Never construct Store here: it migrates. */
 export function taskState(config) {

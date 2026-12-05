@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { readSchemaVersion, supportsSchemaVersion } from './schema-version.mjs';
 
-export const schemaVersion = 12;
+export const schemaVersion = 13;
 
 function requireSupportedSchema(db: DatabaseSync) {
   if (!supportsSchemaVersion(readSchemaVersion(db), schemaVersion, true)) {
@@ -25,6 +25,7 @@ export function migrate(db: DatabaseSync) {
       CREATE TABLE IF NOT EXISTS interactions (id TEXT PRIMARY KEY, runId TEXT NOT NULL, conversationId TEXT NOT NULL, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, tokenHash TEXT UNIQUE NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS pairing (hash TEXT PRIMARY KEY, expiresAt TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS pairing_completions (hash TEXT PRIMARY KEY, expiresAt TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS conversation_permissions (conversationId TEXT NOT NULL REFERENCES conversations(id), deviceId TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(conversationId,deviceId,id));
       CREATE TABLE IF NOT EXISTS conversation_approval (conversationId TEXT NOT NULL REFERENCES conversations(id), deviceId TEXT NOT NULL, mode TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(conversationId,deviceId));
       CREATE INDEX IF NOT EXISTS events_by_run ON events(json_extract(data,'$.runId'),seq);

@@ -6,9 +6,12 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
+import { createServer } from 'node:net';
+import { setTimeout as wait } from 'node:timers/promises';
 import { parseEnvironment, encodeEnvironment } from './xon/environment.mjs';
 import { systemdQuote } from './xon/autostart.mjs';
 import { configureShellPath } from './xon/shell-path.mjs';
+import { probeServicePort } from './xon/service-instance.mjs';
 import { DatabaseSync } from 'node:sqlite';
 
 const source=fileURLToPath(new URL('../',import.meta.url));
@@ -144,38 +147,206 @@ test('setup menus complete in a narrow terminal, preserve identity on cancel and
   const plain=await terminal(steps,'dumb');assert.equal(plain.code,0);assert.doesNotMatch(plain.output,/\x1b\[/);
 });
 
-test('setup prompts explain Enter defaults inline and show a cursor while typing', { timeout: 20000 }, async t => {
+const interfaceAddress = address => [{ address, family: 'IPv4', internal: false }];
+function setupCommand(root, interfaces, args = []) {
+  const module = new URL('./xon/setup.mjs', import.meta.url).href;
+  return [process.execPath, '--input-type=module', '-e', `
+    import os from 'node:os';
+    import { syncBuiltinESMExports } from 'node:module';
+    os.networkInterfaces = () => (${JSON.stringify(interfaces)});
+    syncBuiltinESMExports();
+    const { setup } = await import(${JSON.stringify(module)});
+    await setup(${JSON.stringify(root)}, ${JSON.stringify(args)});
+  `];
+}
+
+test('installer and setup agree on color fallbacks and divider width in a PTY', t => {
   if (process.platform === 'win32' || spawnSync('python3', ['--version'], { stdio: 'ignore' }).status !== 0) {
     t.skip('Python3 PTY support unavailable');
     return;
   }
-  const f = await fixture(t);
-  const command = [process.execPath, join(source, 'scripts/xon.mjs'), 'setup', '--no-voice'];
-  const steps = [
-    ['按 Enter 使用默认 ', '\r'],
-    ['8765', '18765\r'],
-    ['手机如何连接开发主机', '\r'],
-    ['手机扫码配对', '\r'],
+  const installer = ['sh', '-c', 'exec sh "$1" </dev/null', 'sh', join(source, 'install.sh')];
+  const installOutput = new URL('./xon/install-output.mjs', import.meta.url).href;
+  const setupOutput = new URL('./xon/terminal-ui.mjs', import.meta.url).href;
+  const wizard = [process.execPath, '--input-type=module', '-e', `
+    import { installMessage, installRule } from ${JSON.stringify(installOutput)};
+    import { terminalUI } from ${JSON.stringify(setupOutput)};
+    installMessage('✓ 安装完成');
+    installRule();
+    terminalUI().banner('配置向导', '连接你的开发主机');
+  `];
+  const cases = [
+    { columns: 100, env: { TERM: 'xterm-256color', COLORTERM: 'truecolor' }, width: 72, blue: '38;2;121;169;255', green: '38;2;126;231;135' },
+    { columns: 80, env: { TERM: 'xterm-direct' }, width: 72, blue: '38;2;121;169;255', green: '38;2;126;231;135' },
+    { columns: 40, env: { TERM: 'xterm-256color' }, width: 38, blue: '38;5;75', green: '38;5;114' },
+    { columns: 0, env: { TERM: 'xterm', COLUMNS: '50' }, width: 48, blue: '34', green: '32' },
+    { columns: 60, env: { TERM: 'xterm-256color', NO_COLOR: '1' }, width: 58 },
   ];
-  const env = { ...f.env, TERM: 'xterm-256color' };
-  delete env.NO_COLOR;
-  const child = spawn('python3', [join(source, 'scripts/test-support/terminal.py'), JSON.stringify({ command, columns: 80, steps })],
+  for (const { columns, env, width, blue, green } of cases) {
+    const terminal = command => {
+      const parameters = JSON.stringify({ command, columns });
+      const result = spawnSync('python3', [join(source, 'scripts/test-support/terminal.py'), parameters], {
+        env: { ...process.env, COLORTERM: '', NO_COLOR: '', COLUMNS: '', ...env, XON_REPO: 'invalid' },
+        encoding: 'utf8', timeout: 10000,
+      });
+      assert.equal(result.status, 0, result.stderr);
+      return JSON.parse(result.stdout);
+    };
+    const start = terminal(installer);
+    assert.equal(start.code, 1);
+    assert.match(start.output, /XON_REPO 格式无效/);
+    const setup = terminal(wizard);
+    assert.equal(setup.code, 0, setup.output);
+
+    const paint = (color, text) => color ? `\x1b[${color}m${text}\x1b[0m` : text;
+    const divider = paint(blue, '─'.repeat(width));
+    const rules = output => output.split(/\r?\n/).filter(line => line.includes('─'));
+    assert.deepEqual(rules(start.output), [divider, divider]);
+    assert.deepEqual(rules(setup.output), [divider, divider, divider]);
+    assert.ok(setup.output.includes(`  ${paint(green, '✓ 安装完成')}`));
+  }
+});
+
+async function setupTerminal(f, command, steps, color = false, transcript) {
+  const env = { ...f.env, TERM: 'xterm-256color', COLORTERM: '', NO_COLOR: '1' };
+  if (color) delete env.NO_COLOR;
+  const child = spawn('python3', [join(source, 'scripts/test-support/terminal.py'), JSON.stringify({ command, columns: 80, steps, transcript })],
     { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '', stderr = '';
   child.stdout.on('data', data => stdout += data);
   child.stderr.on('data', data => stderr += data);
   assert.equal((await once(child, 'close'))[0], 0, stderr);
   const result = JSON.parse(stdout);
-  assert.equal(result.code, 0);
+  assert.equal(result.code, 0, transcript ? 'Pairing command failed' : result.output);
   assert.equal(result.steps, steps.length);
-  assert.match(result.output, /\x1b\[\?25h\x1b\[1m开发主机 IPv4 地址\x1b\[0m\x1b\[2m  按 Enter 使用默认 \x1b\[0m\x1b\[1;36m/);
-  const output = result.output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
-  const address = /开发主机 IPv4 地址  按 Enter 使用默认 ([\d.]+) · 输入可修改  › /.exec(output);
-  assert.ok(address);
-  assert.match(output, /服务端口  按 Enter 使用默认 8765 · 输入可修改  › 18765/);
+  return result.output;
+}
+
+async function waitForPairingOutput(path, pattern) {
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) {
+    const text = await readFile(path, 'utf8').catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+      return '';
+    });
+    const result = pattern.exec(text);
+    if (result) return result[0];
+    await wait(25);
+  }
+  throw new Error('Pairing terminal did not reach the expected state');
+}
+
+test('interactive pairing clears the QR and copy text only after confirmation or expiry', { timeout: 20000 }, async t => {
+  if (process.platform === 'win32' || spawnSync('python3', ['--version'], { stdio: 'ignore' }).status !== 0) {
+    t.skip('Python3 PTY support unavailable');
+    return;
+  }
+  const f = await fixture(t);
+  assert.equal((await f.run('setup', '--host', '127.0.0.1', '--no-voice')).code, 0);
   const config = JSON.parse(await readFile(f.env.XON_CONFIG, 'utf8'));
-  assert.equal(config.host, address[1]);
-  assert.equal(config.port, 18765);
+  const { Store } = await import('../server/dist/src/storage/store.js');
+  const { buildServer } = await import('../server/dist/src/api/server.js');
+  const { Coordinator } = await import('../server/dist/src/domain/coordinator.js');
+  const { AgentRegistry } = await import('../server/dist/src/adapters/registry.js');
+  const store = new Store(join(config.dataDir, 'xon.sqlite'));
+  const app = await buildServer(new Coordinator(store, [], new AgentRegistry([])));
+  t.after(async () => { await app.close(); store.close(); });
+
+  const command = [process.execPath, join(source, 'scripts/xon.mjs'), 'pair'];
+  const transcript = join(f.root, 'pairing-terminal');
+  const output = setupTerminal(f, command, [['等待手机扫码配对', 'p']], false, transcript);
+  const text = await waitForPairingOutput(transcript, /\{\r?\n\s*"type": "xon-pair",[\s\S]*?\r?\n\}/);
+  const pairing = JSON.parse(text);
+  assert.equal(store.pairingStatus(pairing.secret, pairing.expiresAt), 'waiting');
+  assert.equal((await app.inject({ method: 'POST', url: '/v1/pair', payload: { secret: pairing.secret, name: 'Fixture phone' } })).statusCode, 200);
+  const completed = await output;
+  assert.ok(/\x1b\[\?1049h[\s\S]*[█▀▄][\s\S]*\x1b\[\?1049l✓ 手机已配对。/.test(completed));
+  assert.ok(!completed.includes('SQLite is an experimental feature'));
+
+  const expiring = join(f.root, 'expiring-terminal');
+  const expired = setupTerminal(f, command, [], false, expiring);
+  await waitForPairingOutput(expiring, /等待手机扫码配对/);
+  store.db.prepare('UPDATE pairing SET expiresAt=?').run('2000-01-01T00:00:00.000Z');
+  assert.ok((await expired).includes('\x1b[?1049l配对码已过期'));
+
+  const cancelled = await setupTerminal(f, command, [['等待手机扫码配对', '\x1b']], false, join(f.root, 'cancelled-terminal'));
+  assert.ok(cancelled.includes('\x1b[?1049l已退出配对等待'));
+
+  const plain = await f.run('pair');
+  assert.equal(plain.code, 0);
+  assert.ok(plain.stdout.includes('"type": "xon-pair"'));
+  assert.ok(!plain.stdout.includes('\x1b[?1049h'));
+});
+
+test('SQLite warning filter forwards all other warnings', () => {
+  const filter = join(source, 'scripts/xon/quiet-sqlite.mjs');
+  const result = spawnSync(process.execPath, ['--import', filter, '-e', `
+    process.emitWarning('SQLite is an experimental feature and might change at any time', 'ExperimentalWarning');
+    process.emitWarning('Other experimental warning', 'ExperimentalWarning');
+  `], { encoding: 'utf8' });
+  assert.equal(result.status, 0);
+  assert.doesNotMatch(result.stderr, /SQLite is an experimental feature/);
+  assert.match(result.stderr, /ExperimentalWarning: Other experimental warning/);
+});
+
+async function occupyDefaultSetupPort(t) {
+  const server = createServer();
+  server.listen(8765, '127.0.0.1');
+  try { await once(server, 'listening'); }
+  catch (error) { if (error.code === 'EADDRINUSE') return; throw error; }
+  t.after(() => new Promise(resolve => server.close(resolve)));
+}
+
+test('setup goes straight to LAN pairing with one address and the default port', { timeout: 20000 }, async t => {
+  if (process.platform === 'win32' || spawnSync('python3', ['--version'], { stdio: 'ignore' }).status !== 0) {
+    t.skip('Python3 PTY support unavailable');
+    return;
+  }
+  try { await probeServicePort('127.0.0.1', 8765); }
+  catch (error) {
+    if (error.code !== 'EADDRINUSE') throw error;
+    t.skip('Default Xon port is already in use');
+    return;
+  }
+  const f = await fixture(t);
+  const command = setupCommand(source, { lan0: interfaceAddress('127.0.0.1') }, ['--no-voice']);
+  const output = await setupTerminal(f, command, [['手机如何连接开发主机', '\r'], ['手机扫码配对', '\r']]);
+  assert.doesNotMatch(output, /多个 IPv4 地址|服务端口|按 Enter 使用默认/);
+  assert.match(output, /配对地址：https:\/\/127\.0\.0\.1:8765/);
+  const config = JSON.parse(await readFile(f.env.XON_CONFIG, 'utf8'));
+  assert.equal(config.host, '127.0.0.1');
+  assert.equal(config.port, 8765);
+});
+
+test('setup asks for a LAN interface and shows an editable default when the port is occupied', { timeout: 20000 }, async t => {
+  if (process.platform === 'win32' || spawnSync('python3', ['--version'], { stdio: 'ignore' }).status !== 0) {
+    t.skip('Python3 PTY support unavailable');
+    return;
+  }
+  const f = await fixture(t);
+  await occupyDefaultSetupPort(t);
+  const port = await probeServicePort('127.0.0.1', 0);
+  const command = setupCommand(source, { lan0: interfaceAddress('192.0.2.10'), vpn0: interfaceAddress('127.0.0.1') }, ['--no-voice']);
+  const output = await setupTerminal(f, command, [
+    ['手机如何连接开发主机', '\r'],
+    ['127.0.0.1（vpn0）', '2\r'],
+    ['按 Enter 使用默认 ', `${port}\r`],
+    ['手机扫码配对', '\r'],
+  ], true);
+  const rule = `\x1b[38;5;75m${'─'.repeat(72)}\x1b[0m`;
+  const banner = [
+    '', rule, '', '  \x1b[38;5;75mXON\x1b[0m  配置向导',
+    '  连接你的开发主机 · 随时可按 Esc / Ctrl+C 退出', '', rule, '',
+    '\x1b[38;5;75m[1/3]\x1b[0m 检测 Agent CLI',
+  ].join('\r\n');
+  assert.ok(output.startsWith(banner));
+  assert.ok(output.includes('  \x1b[38;5;114m✓\x1b[0m Claude Code：已找到'));
+  assert.ok(output.includes('\x1b[38;5;75m  › 1. 局域网 / VPN 直连'));
+  assert.match(output, /手机如何连接开发主机[\s\S]*开发主机有多个 IPv4 地址[\s\S]*服务端口 8765 已被占用/);
+  assert.match(output, /\x1b\[\?25h  \x1b\[1m服务端口\x1b\[0m\x1b\[2m  按 Enter 使用默认 \x1b\[0m\x1b\[1;38;5;75m/);
+  const config = JSON.parse(await readFile(f.env.XON_CONFIG, 'utf8'));
+  assert.equal(config.host, '127.0.0.1');
+  assert.equal(config.port, port);
 });
 
 test('setup defaults the relay, keeps a custom address and pairs only on confirmation', { timeout: 20000 }, async t => {
@@ -184,6 +355,7 @@ test('setup defaults the relay, keeps a custom address and pairs only on confirm
     return;
   }
   const f = await fixture(t);
+  await occupyDefaultSetupPort(t);
   const wizard = join(f.root, 'wizard');
   await mkdir(join(wizard, 'scripts'), { recursive: true });
   await symlink(join(source, 'server'), join(wizard, 'server'));
@@ -193,37 +365,39 @@ test('setup defaults the relay, keeps a custom address and pairs only on confirm
     import { appendFileSync } from 'node:fs';
     const args = process.argv.slice(2);
     appendFileSync(${JSON.stringify(actions)}, JSON.stringify(args) + '\\n');
+    if (args[0] === 'start') console.log('本机地址：https://127.0.0.1:8765');
     if (args[0] === 'pair') console.log('QR-FIXTURE');
   `);
-  const module = new URL('./xon/setup.mjs', import.meta.url).href;
-  const command = [process.execPath, '--input-type=module', '-e',
-    `import { setup } from ${JSON.stringify(module)}; await setup(${JSON.stringify(wizard)}, ['--host', '127.0.0.1', '--port', '18765']);`];
+  const command = setupCommand(wizard, { lan0: interfaceAddress('127.0.0.1'), vpn0: interfaceAddress('192.0.2.10') });
   async function terminal(address, action) {
     const steps = [
       ['选择语音能力', '\r'], ['手机如何连接开发主机', '2\r'],
       [address, '\r'], ['手机扫码配对', action],
     ];
-    const child = spawn('python3', [join(source, 'scripts/test-support/terminal.py'), JSON.stringify({ command, steps, columns: 100 })],
-      { env: { ...f.env, TERM: 'xterm', NO_COLOR: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
-    let stdout = '', stderr = '';
-    child.stdout.on('data', data => stdout += data);
-    child.stderr.on('data', data => stderr += data);
-    assert.equal((await once(child, 'close'))[0], 0, stderr);
-    const result = JSON.parse(stdout);
-    assert.equal(result.code, 0, result.output);
-    assert.equal(result.steps, steps.length);
-    return result.output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
+    const output = await setupTerminal(f, command, steps);
+    return output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
   }
   const config = async () => JSON.parse(await readFile(f.env.XON_CONFIG, 'utf8'));
   const defaultAddress = 'https://relay.xon.ease365.me';
   const first = await terminal(defaultAddress, '\r');
-  assert.match(first, /2\/3  可选语音[\s\S]*3\/3  连接手机[\s\S]*中继 HTTPS 地址[\s\S]*手机扫码配对/);
-  assert.equal((await config()).relay.url, defaultAddress);
+  assert.match(first, /\[2\/3\] 语音配置[\s\S]*\[3\/3\] 连接手机[\s\S]*中继 HTTPS 地址[\s\S]*手机扫码配对/);
+  assert.ok(first.includes('1. 暂不配置（后续可执行xon setup重新配置）'));
+  assert.ok(first.includes('2. 听写&播报（语音转文字+文字转语音，需要配置火山/小米 TTS&ASR apikey）'));
+  assert.ok(first.includes('3. 听写&播报&实时通话（完整语音能力，需要配置火山/小米 TTS&ASR apikey）'));
+  assert.doesNotMatch(first, /IPv4 地址|服务端口|配对地址/);
+  const initial = await config();
+  assert.equal(initial.relay.url, defaultAddress);
+  assert.equal(initial.host, '127.0.0.1');
+  assert.notEqual(initial.port, 8765);
   await assert.rejects(readFile(actions), { code: 'ENOENT' });
   const custom = 'https://relay.example.test';
   assert.equal((await f.run('relay', 'enable', custom)).code, 0);
   const reopened = await terminal(custom, '2\r');
-  assert.equal((await config()).relay.url, custom);
+  const updated = await config();
+  assert.equal(updated.relay.url, custom);
+  assert.equal(updated.host, initial.host);
+  assert.equal(updated.port, initial.port);
+  assert.doesNotMatch(reopened, /本机地址|配对地址/);
   assert.match(reopened, /选择「Xon 中继」并扫描下方二维码。\r?\nQR-FIXTURE/);
   assert.deepEqual((await readFile(actions, 'utf8')).trim().split('\n').map(line => JSON.parse(line)),
     [['start'], ['pair', '--transport', 'relay']]);

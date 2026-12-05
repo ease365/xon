@@ -3,7 +3,19 @@ import { createHash } from 'node:crypto';
 import { readFile, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { createServer } from 'node:net';
 import { optionalJson } from './environment.mjs';
+
+export function probeServicePort(host, port) {
+  return new Promise((resolve, reject) => {
+    const server = createServer(socket => socket.destroy());
+    server.once('error', reject);
+    server.listen({ host, port, exclusive: true }, () => {
+      const boundPort = server.address().port;
+      server.close(error => error ? reject(error) : resolve(boundPort));
+    });
+  });
+}
 
 export function serviceRuntime(configPath) {
   const hash = createHash('sha256').update(configPath).digest('hex').slice(0, 16);

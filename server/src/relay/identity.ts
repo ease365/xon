@@ -1,6 +1,7 @@
 import { createHash, createHmac, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import type { Socket } from 'node:net';
 import type { Store } from '../storage/store.js';
 
 export function relayOrigin(value: string) {
@@ -30,6 +31,7 @@ export class RelayAccess {
   readonly hostId: string;
   private readonly privateKey;
   private readonly accessKey: Buffer;
+  private readonly pairingTunnels = new Map<string, { subject: string }>();
   constructor(url: string, pem: string, private readonly store: Store) {
     this.url = relayOrigin(url);
     this.privateKey = createPrivateKey(pem);
@@ -46,9 +48,24 @@ export class RelayAccess {
     const subject = createHash('sha256').update(secret).digest('hex');
     return { url: this.url, hostId: this.hostId, credential: this.credential('pairing', subject) };
   }
-  authorized(credentialHash: string) {
-    if (!/^[a-f0-9]{64}$/.test(credentialHash)) return false;
-    return this.store.relaySubjects().some(({ kind, subject }) => createHash('sha256').update(this.credential(kind, subject)).digest('hex') === credentialHash);
+  credentialSubject(credentialHash: string) {
+    if (!/^[a-f0-9]{64}$/.test(credentialHash)) return undefined;
+    return this.store.relaySubjects().find(({ kind, subject }) => createHash('sha256').update(this.credential(kind, subject)).digest('hex') === credentialHash);
+  }
+  authorized(credentialHash: string) { return !!this.credentialSubject(credentialHash); }
+  trackPairingTunnel(socket: Socket, subject: string) {
+    if (!socket.localAddress || !socket.localPort) return;
+    const key = `${socket.localAddress.replace(/^::ffff:/, '')}:${socket.localPort}`;
+    // Use the connector's own TCP endpoint to match the authenticated HTTPS request.
+    const tunnel = { subject };
+    this.pairingTunnels.set(key, tunnel);
+    socket.once('close', () => { if (this.pairingTunnels.get(key) === tunnel) this.pairingTunnels.delete(key); });
+  }
+  confirmPairingTunnel(socket: Socket) {
+    if (!socket.remoteAddress || !socket.remotePort) return;
+    const key = `${socket.remoteAddress.replace(/^::ffff:/, '')}:${socket.remotePort}`;
+    const tunnel = this.pairingTunnels.get(key);
+    if (tunnel) this.store.confirmRelayPairing(tunnel.subject);
   }
   proof(nonce: string, expiresAt: number) {
     if (!/^[A-Za-z0-9_-]{43}$/.test(nonce) || !Number.isSafeInteger(expiresAt) || expiresAt < Date.now() - 30000 || expiresAt > Date.now() + 35000) throw new Error('invalid_relay_challenge');

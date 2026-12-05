@@ -19,6 +19,7 @@ os.close(slave)
 output = b''
 step = 0
 deadline = time.monotonic() + options.get('timeout', 15)
+transcript = open(options['transcript'], 'wb', buffering=0) if options.get('transcript') else None
 try:
     while time.monotonic() < deadline:
         if select.select([master], [], [], .1)[0]:
@@ -31,6 +32,8 @@ try:
             if not chunk:
                 break
             output += chunk
+            if transcript:
+                transcript.write(chunk)
             steps = options.get('steps', [])
             if step < len(steps) and steps[step][0].encode() in output:
                 os.write(master, steps[step][1].encode())
@@ -41,6 +44,8 @@ try:
     pid = None
     print(json.dumps({'code': os.waitstatus_to_exitcode(status), 'output': output.decode(errors='replace'), 'steps': step}))
 finally:
+    if transcript:
+        transcript.close()
     if pid is not None:
         os.killpg(pid, signal.SIGTERM)
         os.waitpid(pid, 0)

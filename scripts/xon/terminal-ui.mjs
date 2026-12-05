@@ -1,10 +1,12 @@
 import { emitKeypressEvents } from 'node:readline';
+import { installColors, installDivider } from './install-output.mjs';
 
 export class SetupCancelled extends Error {
   constructor() { super('配置已取消；已保存的配置会保留，稍后可运行 xon setup。'); }
 }
 export function terminalUI({ input = process.stdin, output = process.stdout, env = process.env } = {}) {
-  const color = output.isTTY && env.TERM !== 'dumb' && !('NO_COLOR' in env);
+  const { blue, green, yellow } = installColors(env);
+  const color = output.isTTY && env.TERM !== 'dumb' && !env.NO_COLOR;
   const paint = (code, text) => color ? `\x1b[${code}m${text}\x1b[0m` : text;
   const line = (text = '') => output.write(text + '\n');
   const width = () => Math.max(10, Math.min((output.columns ?? 80) - 1, 76));
@@ -29,13 +31,22 @@ export function terminalUI({ input = process.stdin, output = process.stdout, env
   };
   const wrap = text => wrapStyled([[text]]);
   const banner = (title, subtitle) => {
-    line(); line(paint('36', '─'.repeat(width())));
-    line(paint('1;36', `  Xon  ·  ${title}`));
+    const divider = paint(blue, installDivider(output, env));
+    line();
+    line(divider);
+    line();
+    line(`  ${paint(blue, 'XON')}  ${title}`);
     line(`  ${subtitle}`);
-    line(paint('36', '─'.repeat(width()))); line();
+    line();
+    line(divider);
   };
-  const step = (number, title, hint) => { line(); line(paint('1;36', `◆ ${number}  ${title}`)); if (hint) line(paint('2', `  ${hint}`)); };
-  const status = (text, ok = true) => line(`${paint(ok ? '32' : '33', ok ? '✓' : '○')} ${text}`);
+  const step = (number, title, hint) => {
+    line();
+    line(`${paint(blue, `[${number}]`)} ${title}`);
+    if (hint) line(`  ${paint('2', hint)}`);
+  };
+  const status = (text, ok = true) => line(`  ${paint(ok ? green : yellow, ok ? '✓' : '○')} ${text}`);
+  const detail = (text = '') => line(text ? `  ${text.startsWith('→ ') ? paint(blue, '→') + text.slice(1) : text}` : '');
   async function read({ label, choices, defaultValue = '', secret = false, selected = 0 }) {
     if (!input.isTTY) throw new Error('配置向导需要终端；自动化请提供 --host/--port/--no-voice。');
     let text = '', index = selected, rendered = 0, drawn = false;
@@ -50,22 +61,22 @@ export function terminalUI({ input = process.stdin, output = process.stdout, env
       drawn = true;
       if (!choices && !secret && defaultValue) {
         const rows = wrapStyled([
-          [label, '1'], ['  按 Enter 使用默认 ', '2'], [defaultValue, '1;36'],
-          [' · 输入可修改', '2'], ['  › ', '36'], [text],
+          ['  '], [label, '1'], ['  按 Enter 使用默认 ', '2'], [defaultValue, `1;${blue}`],
+          [' · 输入可修改', '2'], ['  › ', blue], [text],
         ]);
         rows.slice(0, -1).forEach(line);
         output.write(rows.at(-1));
         rendered = rows.length - 1;
         return;
       }
-      const labels = wrap(label); labels.forEach(row => line(paint('1', row)));
+      const labels = wrap(`  ${label}`); labels.forEach(row => line(paint('1', row)));
       if (choices) {
         const hints = wrap(compact ? '  编号 / ↑↓，Enter 确认；Esc 取消' : '  ↑↓ 选择 · Enter 确认 · Esc / Ctrl+C 退出');
         hints.forEach(row => line(paint('2', row)));
         rendered = labels.length + hints.length;
         choices.forEach((choice, i) => {
           const rows = wrap(`${i === index ? '  ›' : '   '} ${i + 1}. ${choice.label}`);
-          rows.forEach(row => line(i === index ? paint('36', row) : row)); rendered += rows.length;
+          rows.forEach(row => line(i === index ? paint(blue, row) : row)); rendered += rows.length;
         });
       } else {
         const value = secret ? '*'.repeat(Math.min([...text].length, 60)) : text;
@@ -85,7 +96,7 @@ export function terminalUI({ input = process.stdin, output = process.stdout, env
         input.setRawMode(previousRaw ?? false); input.pause();
         if (!plain) output.write('\x1b[?25h');
         if (!choices) line();
-        if (error) { line(paint('33', '配置已取消。')); reject(error); }
+        if (error) { line(`  ${paint(yellow, '配置已取消。')}`); reject(error); }
         else { if (choices) status(`${label} ${choices[index].label}`); resolve(value); }
       };
       const keypress = (chunk, key = {}) => {
@@ -105,5 +116,5 @@ export function terminalUI({ input = process.stdin, output = process.stdout, env
       input.on('keypress', keypress);
     });
   }
-  return { banner, step, status, line, ask: (label, defaultValue = '') => read({ label, defaultValue }), secret: label => read({ label, secret: true }), select: (label, choices, selected = 0) => read({ label, choices, selected }), close() { if (env.TERM !== 'dumb') output.write('\x1b[?25h'); } };
+  return { banner, step, status, line: detail, ask: (label, defaultValue = '') => read({ label, defaultValue }), secret: label => read({ label, secret: true }), select: (label, choices, selected = 0) => read({ label, choices, selected }), close() { if (env.TERM !== 'dumb') output.write('\x1b[?25h'); } };
 }

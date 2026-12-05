@@ -24,7 +24,7 @@ async function fixture(t, { rawInstaller = false, repository = 'example/xon' } =
   await mkdir(join(candidate, 'bin'));
   await mkdir(join(candidate, 'server/dist/src/storage'), { recursive: true });
   await cp(join(source, 'server/src/storage/schema-version.mjs'), join(candidate, 'server/dist/src/storage/schema-version.mjs'));
-  for (const path of ['scripts/install-release.mjs', 'scripts/xon/components.mjs', 'scripts/xon/install-output.mjs', 'scripts/xon/upstream-dependencies.mjs', 'scripts/xon/same-tree.mjs', 'scripts/xon/component-catalog.mjs', 'scripts/xon/download.mjs', 'scripts/xon/runtime.mjs', 'scripts/xon/environment.mjs', 'scripts/xon/service-state.mjs', 'scripts/xon/service-instance.mjs', 'scripts/xon/shell-path.mjs', 'scripts/xon/release-version.mjs', 'bin/xon']) await cp(join(source,path), join(candidate,path));
+  for (const path of ['scripts/install-release.mjs', 'scripts/xon/components.mjs', 'scripts/xon/install-output.mjs', 'scripts/xon/upstream-dependencies.mjs', 'scripts/xon/same-tree.mjs', 'scripts/xon/component-catalog.mjs', 'scripts/xon/download.mjs', 'scripts/xon/runtime.mjs', 'scripts/xon/environment.mjs', 'scripts/xon/service-state.mjs', 'scripts/xon/quiet-sqlite.mjs', 'scripts/xon/service-instance.mjs', 'scripts/xon/shell-path.mjs', 'scripts/xon/release-version.mjs', 'bin/xon']) await cp(join(source,path), join(candidate,path));
   await writeFile(join(candidate,'runtime/bin/node'), `#!/bin/sh\nexec '${process.execPath.replaceAll("'", "'\\''")}' "$@"\n`, {mode:0o700});
   await writeFile(join(candidate,'scripts/xon.mjs'), `import{readFileSync}from'node:fs';const m=JSON.parse(readFileSync(new URL('../release.json',import.meta.url)));if(process.argv[2]==='_check-release')process.exit(m.fail?1:0);console.log('Xon '+m.version);`);
   let archive, checksum, missing=false, downloadFailed=false, slow=false;
@@ -207,14 +207,14 @@ test('interactive dumb terminals keep installer colors and consistent indents, w
   const command = ['sh', '-c', 'curl -fsSL "$1/install.sh" | sh', 'sh', f.env.XON_TEST_RELEASE_BASE];
   for (const noColor of ['', '1']) {
     const child = spawn('python3', [join(source, 'scripts/test-support/terminal.py'), JSON.stringify({ command, steps: [], columns: 80 })],
-      { env: { ...f.env, TERM: 'dumb', NO_COLOR: noColor, XON_NO_SETUP: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+      { env: { ...f.env, TERM: 'dumb', COLORTERM: '', NO_COLOR: noColor, XON_NO_SETUP: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '', stderr = ''; child.stdout.on('data', s => stdout += s); child.stderr.on('data', s => stderr += s);
     assert.equal((await once(child, 'close'))[0], 0, stderr);
     const result = JSON.parse(stdout); assert.equal(result.code, 0, result.output);
     if (noColor) assert.doesNotMatch(result.output, /\x1b/);
     else {
-      assert.match(result.output, /\x1b\[94m/);
-      assert.match(result.output, /  \x1b\[92m✓ 服务端生产依赖/);
+      assert.match(result.output, /\x1b\[34m/);
+      assert.match(result.output, /  \x1b\[32m✓ 服务端生产依赖/);
     }
     const plain = result.output.replace(/\x1b\[[0-9;]*m/g, '');
     assert.match(plain, /\[4\/4\] 校验并安装\r?\n  → 正在检查运行环境并安装 Xon…\r?\n  · 安装位置：/);
@@ -256,11 +256,11 @@ test('bootstrap rejects unknown component names before fetching any archive', {s
 test('installer downloads dependencies before the server and refreshes all states on each single terminal line', {skip:process.platform!=='linux',timeout:20000}, async t=>{
   const f=await fixture(t);await f.separateRuntime();await f.withoutSystemNode();f.slow();
   const command=['sh',join(source,'install.sh')];
-  const env={...f.env,TERM:'xterm',XON_NO_SETUP:'1'};delete env.NO_COLOR;
+  const env={...f.env,TERM:'xterm',COLORTERM:'',XON_NO_SETUP:'1'};delete env.NO_COLOR;
   const child=spawn('python3',[join(source,'scripts/test-support/terminal.py'),JSON.stringify({command,steps:[],columns:40})],{env,stdio:['ignore','pipe','pipe']});
   let stdout='',stderr='';child.stdout.on('data',s=>stdout+=s);child.stderr.on('data',s=>stderr+=s);const [code]=await once(child,'close');assert.equal(code,0,stderr);
   const result=JSON.parse(stdout);assert.equal(result.code,0,result.output);
-  assert.match(result.output,/\x1b\[94m/);assert.match(result.output,/\x1b\[92m/);
+  assert.match(result.output,/\x1b\[34m/);assert.match(result.output,/\x1b\[32m/);
   assert.doesNotMatch(result.output,/\x1b\[(?:4[0-9]|10[0-7]|48)[;m]/);
   const plain=result.output.replace(/\x1b\[[0-9;]*m/g,'');
   for(const label of ['Node.js','Xon Server']) {
@@ -274,7 +274,7 @@ test('installer downloads dependencies before the server and refreshes all state
   assert.match(plain,/XON  Server Installer\r?\n  手机访问云服务器上的Agent/);
   assert.match(plain,/\[1\/4\] 检查安装环境\r?\n  ✓ Linux x64 · 安装工具已就绪\r?\n\r?\n\[2\/4\]/);
   assert.match(plain,/  ✓ Node.js · 完成/);assert.match(plain,/  ✓ Xon Server · 完成/);
-  assert.equal((plain.match(/─{36}/g)??[]).length,3);
+  assert.equal((plain.match(/^─{38}\r?$/gm)??[]).length,3);
   assert.ok(f.requests.indexOf('/xon-node-linux-x64.tar.gz')<f.requests.indexOf('/xon-server-linux-x64.tar.gz'));
   assert.doesNotMatch(result.output,/% Total|Average Speed|下载统计/);
 });
@@ -317,8 +317,8 @@ test('piped first install hands setup to the controlling terminal, while upgrade
     let stdout='',stderr='';child.stdout.on('data',s=>stdout+=s);child.stderr.on('data',s=>stderr+=s);const [code]=await once(child,'close');assert.equal(code,0,stderr);return JSON.parse(stdout);
   }
   const first=await terminal([['TTY-HANDOFF','continue\r']]);assert.equal(first.code,0);assert.match(first.output,/TTY-DONE/);assert.doesNotMatch(first.output,/\x1b\[[0-9;]*m/);
-  assert.match(first.output,/─{36}\r?\n[\s\S]*正在进入 Xon 配置向导[\s\S]*TTY-HANDOFF/);
-  assert.ok(first.output.lastIndexOf('─'.repeat(36))<first.output.indexOf('TTY-HANDOFF'));
+  assert.match(first.output,/─{72}\r?\n[\s\S]*正在进入 Xon 配置向导[\s\S]*TTY-HANDOFF/);
+  assert.ok(first.output.lastIndexOf('─'.repeat(72))<first.output.indexOf('TTY-HANDOFF'));
   const upgrade=await terminal([]);assert.equal(upgrade.code,0);assert.doesNotMatch(upgrade.output,/TTY-HANDOFF/);
   await rm(f.install,{recursive:true});await rm(join(f.bin,'xon'));
   const skipped=await terminal([],{XON_NO_SETUP:'1'});assert.equal(skipped.code,0);assert.doesNotMatch(skipped.output,/TTY-HANDOFF/);
@@ -403,7 +403,7 @@ for (const [label, options] of [
     assert.doesNotMatch(result.stdout, /\x1b|\r|正在校验安装包|正在解压安装包/);
     assert.match(result.stdout, /\[4\/4\] 校验并安装[\s\S]*正在检查运行环境并安装 Xon/);
     assert.ok(result.stdout.includes(`  · 安装位置：${f.install}\n`));
-    assert.match(result.stdout, /已安装[\s\S]*─{36}\n接下来运行：/);
+    assert.match(result.stdout, /已安装[\s\S]*─{72}\n接下来运行：/);
     const launch = spawnSync(join(f.bin, 'xon'), ['--version'], { encoding: 'utf8' });
     assert.equal(launch.status, 0, launch.stderr);
     assert.match(launch.stdout, /1\.0\.0/);

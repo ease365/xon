@@ -43,7 +43,10 @@ export async function relayFixture() {
         response.end(JSON.stringify({ ...paired, relay: access.device(paired.deviceId) }));
       } catch { response.writeHead(401); response.end('{"error":"invalid_pairing_secret"}'); }
     } else if (!deviceId) { response.writeHead(401); response.end('{"error":"unauthorized"}'); }
-    else if (path === '/v1/relay') response.end(JSON.stringify(access.device(deviceId)));
+    else if (path === '/v1/relay') {
+      access.confirmPairingTunnel(request.socket);
+      response.end(JSON.stringify(access.device(deviceId)));
+    }
     else if (path === '/v1/metrics') response.end(JSON.stringify({ requests }));
     else if (path === '/v1/echo') response.end(body);
     else if (path === '/v1/speech/synthesize') response.end(JSON.stringify({ audio: Buffer.from('fixture-audio').toString('base64') }));

@@ -5,11 +5,10 @@ import { randomUUID, X509Certificate } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'node:net';
 import { get } from 'node:https';
 import { parseEnvironment as environment } from './xon/environment.mjs';
 import { requireIdle } from './xon/service-state.mjs';
-import { processIdentity, ownsProcess, serviceRuntime } from './xon/service-instance.mjs';
+import { processIdentity, ownsProcess, probeServicePort, serviceRuntime } from './xon/service-instance.mjs';
 import { systemdActive, unitOwned } from './xon/autostart.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -58,13 +57,6 @@ async function stopManaged(record, pidPath) {
     await sleep(200);
   }
   throw new Error(`电脑端服务仍在退出中，未强制终止。请查看日志：${logPath}`);
-}
-function available(config) {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once('error', reject);
-    server.listen({ host: config.host, port: config.port, exclusive: true }, () => server.close(error => error ? reject(error) : resolve()));
-  });
 }
 async function healthy(config) {
   const certificate = await readFile(config.tls.cert);
@@ -181,7 +173,7 @@ async function main() {
         } catch (error) { if (error.code !== 'ENOENT') throw error; }
         process.exitCode = ready ? 0 : 1;
       } else {
-        try { await available(config); console.log('脚本启动的电脑端服务未运行。'); }
+        try { await probeServicePort(config.host, config.port); console.log('脚本启动的电脑端服务未运行。'); }
         catch (error) {
           if (error.code !== 'EADDRINUSE') throw error;
           console.log(`脚本启动的电脑端服务未运行；${config.host}:${config.port} 已被其他进程占用（可能是 systemd 服务）。\n可检查：systemctl --user status xon-server`);
@@ -256,7 +248,7 @@ async function main() {
       console.log(`电脑端服务已运行，正在重启，原 PID：${record.pid}`);
       await stopManaged(record, recordPath);
     } else await rm(recordPath, { force: true });
-    try { await available(config); }
+    try { await probeServicePort(config.host, config.port); }
     catch (error) {
       if (error.code === 'EADDRINUSE') throw new Error(`端口 ${config.host}:${config.port} 已被占用。若要临时启动，请先执行 systemctl --user stop xon-server。`);
       throw error;

@@ -43,8 +43,9 @@ export class RelayConnector {
         } else if (phase === 'registered' && value.type === 'registered' && value.hostId === this.access.hostId) {
           clearTimeout(deadline); this.attempts = 0; this.registered = true; phase = 'active';
         } else if (phase === 'active' && value.type === 'connect' && typeof value.id === 'string' && typeof value.ticket === 'string' && typeof value.credentialHash === 'string') {
-          if (this.tunnels.size >= 16 || !this.access.authorized(value.credentialHash)) ws.send(JSON.stringify({ type: 'reject', id: value.id }));
-          else this.attach(value.id, value.ticket, value.credentialHash);
+          const credential = this.tunnels.size < 16 ? this.access.credentialSubject(value.credentialHash) : undefined;
+          if (!credential) ws.send(JSON.stringify({ type: 'reject', id: value.id }));
+          else this.attach(value.id, value.ticket, value.credentialHash, credential.kind === 'pairing' ? credential.subject : undefined);
         } else throw new Error();
       } catch { ws.terminate(); }
     });
@@ -56,7 +57,7 @@ export class RelayConnector {
       if (!this.stopped) this.retry = setTimeout(() => this.open(), Math.min(30000, 1000 * 2 ** Math.min(this.attempts++, 5)) + Math.floor(Math.random() * 500));
     });
   }
-  private attach(id: string, ticket: string, credentialHash: string) {
+  private attach(id: string, ticket: string, credentialHash: string, pairingSubject?: string) {
     const ws = this.socket('/v1/data');
     let local: Socket | undefined, ready = false, sending = false, localEnded = false, eofSent = false, remoteEnded = false;
     const deadline = setTimeout(() => close(), 10000);
@@ -77,7 +78,8 @@ export class RelayConnector {
           if (binary || JSON.parse(raw.toString()).type !== 'ready') { close(); return; }
         } catch { close(); return; }
         ready = true; clearTimeout(deadline);
-        local = connect({ ...this.target, allowHalfOpen: true });
+        const socket = local = connect({ ...this.target, allowHalfOpen: true });
+        if (pairingSubject) socket.once('connect', () => this.access.trackPairingTunnel(socket, pairingSubject));
         local.on('error', close);
         local.once('close', () => { if (!local?.readableEnded || !local.writableEnded) close(); });
         local.once('end', () => { localEnded = true; finish(); });

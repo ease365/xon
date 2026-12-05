@@ -67,7 +67,9 @@ export async function buildServer(coordinator: Coordinator, tls?: { key: Buffer;
   });
   app.get('/v1/relay', async request => {
     if (!relay) throw new DomainError('relay_unavailable', 503);
-    return relay.device(request.deviceId);
+    const access = relay.device(request.deviceId);
+    relay.confirmPairingTunnel(request.raw.socket);
+    return access;
   });
   const computer = await computerInfo();
   app.get('/v1/host', async () => ({ name: 'Xon', computer, protocolVersion: 1, provider: 'claude', agents: coordinator.agents(), capabilities: { agentSelection: true, agentWorkspaces: true, text: true, streaming: true, resume: true, approvals: true, questions: true, cancel: true, workspaceManagement: !!registry, workspacePathPlanning: !!registry, workspaceDeletion: !!registry, workspaceRenaming: !!registry, tracing: true, executionProcess: true, permissionRules: true, approvalModes: true, thinkingSummary: true, conversationDeletion: true, conversationTitles: true, titleSuggestions: true, fileChanges: true, modelSelection: true, attachments: true }, speech: { provider: speech.id ?? 'volcengine', configured: speech.configured, maxRecordingSeconds: recordingSeconds, livekit: { configured: livekit.configured, available: await livekit.available(), ...(livekit.configured ? { assistant: coordinator.agents().filter(agent => coordinator.narration.available(agent.id)).map(agent => agent.id) } : {}), xonNarration:livekit.configured && !!speech.streamSynthesize && coordinator.agents().some(agent => coordinator.narration.available(agent.id)) } }, configuration: 'isolated-settings-and-mcp' }));

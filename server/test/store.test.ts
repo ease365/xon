@@ -79,8 +79,12 @@ test('snapshot timings come from durable run events, never completed reply segme
 
 test('pairing is single use, expiring, and revocable; only digests persist', t => {
   const store = new Store(':memory:'); t.after(() => store.close());
+  const replaced = store.newPairing();
   const pairing = store.newPairing();
+  assert.equal(store.pairingStatus(replaced.secret, replaced.expiresAt), 'replaced');
+  assert.equal(store.pairingStatus(pairing.secret, pairing.expiresAt), 'waiting');
   const device = store.pair(pairing.secret, 'Phone');
+  assert.equal(store.pairingStatus(pairing.secret, pairing.expiresAt), 'paired');
   assert.equal(store.authenticate(device.token), device.deviceId);
   assert.throws(() => store.pair(pairing.secret, 'Other phone'), /invalid_pairing_secret/);
   assert.ok(!JSON.stringify(store.db.prepare('SELECT * FROM devices').all()).includes(device.token));
@@ -89,6 +93,9 @@ test('pairing is single use, expiring, and revocable; only digests persist', t =
   const expired = store.newPairing();
   store.db.prepare('UPDATE pairing SET expiresAt=?').run('2000-01-01T00:00:00.000Z');
   assert.throws(() => store.pair(expired.secret, 'Phone'), /invalid_pairing_secret/);
+  assert.equal(store.pairingStatus(expired.secret, expired.expiresAt), 'expired');
+  assert.equal(store.pairingStatus(pairing.secret, pairing.expiresAt), 'paired');
+  assert.ok(!JSON.stringify(store.db.prepare('SELECT * FROM pairing_completions').all()).includes(pairing.secret));
 });
 
 test('recent conversations follow the most recent question rather than project or conversation creation', t => {

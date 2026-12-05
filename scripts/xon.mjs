@@ -83,7 +83,8 @@ async function main() {
     if (config.host === '0.0.0.0' || config.host === '::') {
       if (!args[0]) throw new Error('请指定手机可访问的地址：xon pair https://LAN_IP:PORT');
     }
-    process.exitCode = await execute(process.execPath, [join(root, 'server/dist/src/main.js'), 'pair', args[0] ?? `https://${config.host}:${config.port}`, '--transport', transport], { env: { ...process.env, ...await runtimeEnvironment(), XON_CONFIG: configFile() } }); return;
+    const sqliteWarningFilter = new URL('./xon/quiet-sqlite.mjs', import.meta.url).href;
+    process.exitCode = await execute(process.execPath, ['--import', sqliteWarningFilter, join(root, 'server/dist/src/main.js'), 'pair', args[0] ?? `https://${config.host}:${config.port}`, '--transport', transport], { env: { ...process.env, ...await runtimeEnvironment(), XON_CONFIG: configFile() } }); return;
   }
   if (!['start', 'restart', 'stop', 'status', '_supervise'].includes(command) || args.length) throw new Error('未知命令或参数；请运行 xon --help。');
   const action = { start: 'ensure', restart: 'start', stop: 'stop', status: 'status', _supervise: 'ensure' }[command];

@@ -13,7 +13,7 @@ import { providers, workspaceProvider, type Provider } from './domain/types.js';
 import { configuredAgents } from './adapters/registry.js';
 import { buildServer } from './api/server.js';
 import { checkClaude } from './doctor.js';
-import qrcode from 'qrcode-terminal';
+import { showPairing } from './pairing-terminal.js';
 import { WorkspaceRegistry, saveConfig } from './workspaces.js';
 import { loadRelayKey, RelayAccess, relayOrigin } from './relay/identity.js';
 import { RelayConnector } from './relay/connector.js';
@@ -91,8 +91,7 @@ async function main() {
       const pairing = store.newPairing();
       // Interactive command only: never run this command in the systemd service.
       const payload = { type: 'xon-pair', protocolVersion: 1, url: endpoint.origin, fingerprint, ...pairing, ...(transport === 'relay' ? { transport, relay: relay!.pairing(pairing.secret) } : {}) };
-      console.log(JSON.stringify(payload, null, 2));
-      if (!process.argv.includes('--json')) qrcode.generate(JSON.stringify(payload), { small: true });
+      await showPairing(payload, () => store.pairingStatus(pairing.secret, pairing.expiresAt), process.argv.includes('--json'));
     } finally { store.close(); }
     return;
   }

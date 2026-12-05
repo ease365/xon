@@ -283,8 +283,11 @@ export class Store {
   }
   newPairing(): { secret: string; expiresAt: string } {
     const secret = randomBytes(32).toString('base64url');
-    const expiresAt = new Date(Date.now() + 5 * 60000).toISOString();
+    const issuedAt = Date.now();
+    const expiresAt = new Date(issuedAt + 5 * 60000).toISOString();
     this.transaction(() => {
+      // Keep the outcome briefly past expiry so a terminal can observe a last-second pairing.
+      this.db.prepare('DELETE FROM pairing_completions WHERE expiresAt<=?').run(new Date(issuedAt - 60000).toISOString());
       this.db.prepare('DELETE FROM pairing').run();
       this.db.prepare('INSERT INTO pairing VALUES(?,?)').run(hash(secret), expiresAt);
     });
@@ -292,12 +295,25 @@ export class Store {
   }
   pair(secret: string, name: string) {
     return this.transaction(() => {
-      const result = this.db.prepare('DELETE FROM pairing WHERE hash=? AND expiresAt>? RETURNING hash').get(hash(secret), now());
+      const result = this.db.prepare('DELETE FROM pairing WHERE hash=? AND expiresAt>? RETURNING hash, expiresAt').get(hash(secret), now());
       if (!result) throw new DomainError('invalid_pairing_secret', 401);
       const token = randomBytes(48).toString('base64url'), deviceId = randomUUID();
       this.db.prepare('INSERT INTO devices(id,name,tokenHash) VALUES(?,?,?)').run(deviceId, name, hash(token));
+      this.db.prepare('INSERT OR IGNORE INTO pairing_completions VALUES(?,?)').run(String(result.hash), String(result.expiresAt));
       return { deviceId, token };
     });
+  }
+  confirmRelayPairing(digest: string) {
+    this.db.prepare('INSERT OR IGNORE INTO pairing_completions(hash, expiresAt) SELECT hash, expiresAt FROM pairing WHERE hash=? AND expiresAt>?').run(digest, now());
+  }
+  pairingStatus(secret: string, expiresAt: string): 'waiting' | 'paired' | 'expired' | 'replaced' {
+    const digest = hash(secret);
+    const entry = this.db.prepare(`SELECT expiresAt, 1 AS completed FROM pairing_completions WHERE hash=?
+      UNION ALL SELECT expiresAt, 0 FROM pairing WHERE hash=? AND NOT EXISTS (SELECT 1 FROM pairing_completions WHERE hash=?)`)
+      .get(digest, digest, digest);
+    if (entry?.completed) return 'paired';
+    if (String(entry?.expiresAt ?? expiresAt) <= now()) return 'expired';
+    return entry ? 'waiting' : 'replaced';
   }
   authenticate(token: string): string | null {
     const row = this.db.prepare('SELECT id FROM devices WHERE tokenHash=? AND revoked=0').get(hash(token));

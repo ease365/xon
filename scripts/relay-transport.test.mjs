@@ -61,6 +61,12 @@ test('real TLS over relay preserves the computer pin, business authentication an
 
 test('relay pairing returns a separate device credential and existing pairing can acquire relay access', { timeout: 20000 }, async t => {
   const f = await relayFixture(); t.after(() => f.close());
+  const status = () => f.store.pairingStatus(f.pairing.secret, f.pairing.expiresAt);
+  assert.match(await request(f, '/v1/relay'), /200 OK/);
+  assert.match(await request(f, '/v1/relay', undefined, { credential: f.pairing.relay.credential, token: 'invalid-business-token' }), /401 Unauthorized/);
+  assert.equal(status(), 'waiting');
+  assert.match(await request(f, '/v1/relay', undefined, { credential: f.pairing.relay.credential }), /200 OK/);
+  assert.equal(status(), 'paired');
   const paired = await request(f, '/v1/pair', { secret: f.pairing.secret }, { credential: f.pairing.relay.credential });
   assert.match(paired, /200 OK/);
   const result = JSON.parse(paired.split('\r\n\r\n')[1]);
