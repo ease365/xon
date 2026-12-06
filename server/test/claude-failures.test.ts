@@ -16,10 +16,21 @@ test('native budget and turn limits become durable safe reasons without a defaul
     const binary = join(root, subtype!);
     await writeFile(binary, `#!/usr/bin/env node
 const assert = require('node:assert/strict');
+const { createInterface } = require('node:readline');
 assert.ok(!process.argv.includes('--max-budget-usd'));
 assert.ok(!process.argv.includes('--max-turns'));
-process.stdout.write(JSON.stringify({type:'result',is_error:true,subtype:${JSON.stringify(subtype)},errors:['PRIVATE_PROVIDER_ERROR']})+'\\n');
-process.exitCode=1;
+// Stay alive until the usual shutdown signal, with a deadline for a hung test.
+process.once('SIGINT', () => process.exit(1));
+setTimeout(() => process.exit(1), 10000);
+const input = createInterface({ input: process.stdin });
+input.once('line', line => {
+  const request = JSON.parse(line);
+  assert.equal(request.type, 'user');
+  process.stdout.write(JSON.stringify({
+    type: 'result', user_message_uuid: request.uuid, is_error: true,
+    subtype: ${JSON.stringify(subtype)}, errors: ['PRIVATE_PROVIDER_ERROR'],
+  }) + '\\n');
+});
 `);
     await chmod(binary, 0o700);
     const store = new Store(':memory:');
@@ -29,8 +40,13 @@ process.exitCode=1;
       const { run } = coordinator.submit(c.id, 'request', 'Test', 'phone');
       await until(() => store.run(run.id).status === 'failed');
       assert.equal(store.run(run.id).error, reason);
-      assert.equal(store.events(c.id, 0).at(-1)!.payload.reason, reason);
-      assert.ok(!JSON.stringify(store.events(c.id, 0)).includes('PRIVATE_PROVIDER_ERROR'));
+      // Native shutdown can append diagnostics after the durable failure event.
+      const runEvents = () => store.events(c.id, 0).filter(event => event.runId === run.id);
+      await until(() => runEvents().some(event =>
+        event.type === 'run.diagnostic' && event.payload.stage === 'process_closed'));
+      const events = runEvents();
+      assert.deepEqual(events.filter(event => event.type === 'run.failed').map(event => event.payload.reason), [reason]);
+      assert.ok(!JSON.stringify(events).includes('PRIVATE_PROVIDER_ERROR'));
     } finally { await coordinator.shutdown(); store.close(); }
   }
 });
