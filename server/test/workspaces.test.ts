@@ -20,6 +20,53 @@ async function fixture(t: test.TestContext) {
   return { root, configFile, config, registry };
 }
 
+test('a paired phone can immediately create one folder without registering a project', async t => {
+  const { root, configFile, config, registry } = await fixture(t);
+  const store = new Store(':memory:');
+  const coordinator = new Coordinator(store, config.workspaces, new FakeAdapter());
+  const app = await buildServer(coordinator, undefined, undefined, registry);
+  t.after(async () => { await app.close(); store.close(); });
+  const headers = { authorization: `Bearer ${store.pair(store.newPairing().secret, 'Phone').token}` };
+  const url = '/v1/directories';
+  const name = '新文件夹';
+  const path = join(root, name);
+  const payload = { parent: root, name };
+  assert.equal((await app.inject({ url, method: 'POST', payload })).statusCode, 401);
+  await assert.rejects(stat(path), { code: 'ENOENT' });
+  assert.equal((await app.inject({ url: '/v1/host', headers })).json().capabilities.directoryCreation, true);
+
+  for (const invalid of ['.', '..', '../escape', 'a/b', 'a\\b', 'a\0b', '名字'.repeat(50)]) {
+    const result = await app.inject({ url, method: 'POST', headers, payload: { parent: root, name: invalid } });
+    assert.equal(result.statusCode, 400);
+    assert.equal(result.json().error, 'invalid_directory_name');
+  }
+  const missing = await app.inject({ url, method: 'POST', headers, payload: { parent: path, name: 'child' } });
+  assert.equal(missing.statusCode, 404);
+  await assert.rejects(stat(path), { code: 'ENOENT' });
+
+  const attempts = await Promise.all([
+    app.inject({ url, method: 'POST', headers, payload }),
+    app.inject({ url, method: 'POST', headers, payload }),
+  ]);
+  assert.deepEqual(attempts.map(response => response.statusCode).sort(), [201, 409]);
+  assert.deepEqual(attempts.find(response => response.statusCode === 201)!.json(), { name, path });
+  assert.equal(attempts.find(response => response.statusCode === 409)!.json().error, 'directory_exists');
+  assert.equal((await stat(path)).isDirectory(), true);
+  const listed = await app.inject({ url: `${url}?path=${encodeURIComponent(root)}`, headers });
+  assert.deepEqual(listed.json().directories, [{ name, path }]);
+  assert.deepEqual((await loadConfig(configFile)).workspaces, []);
+
+  const existingFile = join(root, 'keep.txt');
+  await writeFile(existingFile, 'original');
+  const conflict = await app.inject({ url, method: 'POST', headers, payload: { parent: root, name: 'keep.txt' } });
+  assert.equal(conflict.statusCode, 409);
+  assert.equal(await readFile(existingFile, 'utf8'), 'original');
+
+  const registered = await app.inject({ url: '/v1/workspaces', method: 'POST', headers, payload: { id: 'folder-project', name, path, create: false } });
+  assert.equal(registered.statusCode, 201);
+  assert.deepEqual((await loadConfig(configFile)).workspaces.map(workspace => workspace.path), [path]);
+});
+
 test('authenticated directory selection and workspace registration work immediately and survive restart', async t => {
   const { root, configFile, config, registry } = await fixture(t);
   await mkdir(join(root, 'existing'));

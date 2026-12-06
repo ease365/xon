@@ -15,101 +15,131 @@ class WorkspaceScreen extends StatefulWidget {
 }
 
 class _WorkspaceScreenState extends State<WorkspaceScreen> {
-  final name = TextEditingController(), location = TextEditingController();
-  final pathFocus = FocusNode();
-  Timer? debounce;
-  int generation = 0;
+  final name = TextEditingController();
   late final Object? pairedIdentity;
   late final String? selectedAgent;
-  Json? preview, directory, submission;
-  String? error;
-  bool loading = true, saving = false, named = false, editingPath = false;
+  Json? directory, submission;
+  String? selectedPath, error;
+  bool loading = false, saving = false, named = false;
   bool get locked => saving || submission != null;
   static const ink = Color(0xff242428),
       soft = Color(0xfff5f5f6),
-      line = Color(0xffeeeeef),
-      newInk = Color(0xff9a5700),
-      newBackground = Color(0xffffefd2);
+      line = Color(0xffeeeeef);
 
   @override
   void initState() {
     super.initState();
     pairedIdentity = widget.controller.identity;
     selectedAgent = widget.controller.selectedAgent;
-    unawaited(load());
+    unawaited(browse());
   }
 
   @override
   void dispose() {
-    generation++;
-    debounce?.cancel();
     name.dispose();
-    location.dispose();
-    pathFocus.dispose();
     super.dispose();
   }
 
-  Future<void> load([String? path, bool finishEditing = true]) async {
-    debounce?.cancel();
-    final current = ++generation;
-    setState(() {
-      loading = true;
-      preview = null;
-      error = null;
-    });
-    try {
-      if ((!identical(pairedIdentity, widget.controller.identity) ||
-          selectedAgent != widget.controller.selectedAgent)) {
-        throw ApiFailure('connection_changed');
-      }
-      final result = await widget.controller.inspectWorkspacePath(path);
-      if (!mounted || current != generation) return;
-      setState(() {
-        preview = result;
-        directory = Map<String, dynamic>.from(result['directory'] as Map);
-        if (finishEditing) {
-          location.text = result['path'] as String;
-          editingPath = false;
-          pathFocus.unfocus();
-        }
-        if (!named) {
-          name.text =
-              (result['path'] as String)
-                  .split('/')
-                  .where((v) => v.isNotEmpty)
-                  .lastOrNull ??
-              '';
-        }
-      });
-    } catch (failure) {
-      if (mounted && current == generation) {
-        setState(
-          () => error = failure is ApiFailure
-              ? failure.toString()
-              : '无法核对电脑路径，请检查连接后重试。',
-        );
-      }
-    } finally {
-      if (mounted && current == generation) setState(() => loading = false);
+  void requireCurrentConnection() {
+    if (!identical(pairedIdentity, widget.controller.identity) ||
+        selectedAgent != widget.controller.selectedAgent) {
+      throw ApiFailure('connection_changed');
     }
   }
 
-  void changedPath(String path) {
-    generation++; // Reject an earlier response as soon as the user edits.
-    debounce?.cancel();
+  void selectFolder(String path) {
+    selectedPath = path;
+    if (!named) {
+      name.text =
+          path.split('/').where((part) => part.isNotEmpty).lastOrNull ?? '';
+    }
+  }
+
+  Future<void> browse([String? path, bool select = true]) async {
+    if (loading || locked) return;
     setState(() {
-      preview = null;
       loading = true;
       error = null;
     });
-    debounce = Timer(
-      const Duration(milliseconds: 350),
-      () => load(path.trim(), false),
+    try {
+      requireCurrentConnection();
+      final result = await widget.controller.browseDirectories(path);
+      if (!mounted) return;
+      requireCurrentConnection();
+      setState(() {
+        directory = result;
+        if (select) selectFolder(result['path'] as String);
+      });
+    } catch (failure) {
+      if (mounted) {
+        setState(
+          () => error = failure is ApiFailure
+              ? failure.toString()
+              : '无法读取电脑文件夹，请检查连接后重试。',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  Future<void> createFolder(String parent) async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    var refreshAfterDialog = false;
+    final result = await showDialog<Json>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _CreateFolderDialog(
+        parent: parent,
+        create: (value) async {
+          requireCurrentConnection();
+          try {
+            final result = await widget.controller.createDirectory(
+              parent,
+              value,
+            );
+            requireCurrentConnection();
+            return result;
+          } on ApiFailure catch (failure) {
+            refreshAfterDialog |= failure.code == 'directory_exists';
+            rethrow;
+          } catch (_) {
+            refreshAfterDialog = true;
+            rethrow;
+          }
+        },
+      ),
     );
+    if (!mounted) return;
+    if (result == null) {
+      if (refreshAfterDialog) await browse(parent, false);
+      return;
+    }
+    try {
+      requireCurrentConnection();
+      final path = result['path'] as String;
+      setState(() {
+        directory = {
+          ...directory!,
+          'directories': [
+            result,
+            ...(directory!['directories'] as List).where(
+              (item) => item['path'] != path,
+            ),
+          ],
+        };
+        selectFolder(path);
+        error = null;
+      });
+    } on ApiFailure catch (failure) {
+      setState(() => error = failure.toString());
+    }
   }
 
   Future<void> save() async {
-    if (saving || (submission == null && (preview == null || loading))) return;
+    if (saving || (submission == null && (selectedPath == null || loading))) {
+      return;
+    }
     if (submission == null) {
       final value = name.text.trim();
       if (value.isEmpty ||
@@ -124,10 +154,8 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           (_) => Random.secure().nextInt(256).toRadixString(16).padLeft(2, '0'),
         ).join(),
         'name': value,
-        'path': preview!['path'],
-        'create': preview!['exists'] != true,
-        'ensure': true,
-        'planKey': preview!['planKey'],
+        'path': selectedPath,
+        'create': false,
       };
     }
     setState(() {
@@ -135,22 +163,18 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       error = null;
     });
     try {
-      if ((!identical(pairedIdentity, widget.controller.identity) ||
-          selectedAgent != widget.controller.selectedAgent)) {
-        throw ApiFailure('connection_changed');
-      }
+      requireCurrentConnection();
       await widget.controller.registerWorkspace(submission!);
       if (mounted) Navigator.pop(context);
     } catch (failure) {
       if (!mounted) return;
       if (failure is ApiFailure) {
-        submission = null;
-        if (failure.code == 'workspace_path_changed') {
-          await load(location.text.trim(), false);
-        }
-        if (mounted) setState(() => error = failure.toString());
+        setState(() {
+          submission = null;
+          error = failure.toString();
+        });
       } else {
-        setState(() => error = '尚未确认保存结果，请点击重试；会使用原请求核对，不会重复创建。');
+        setState(() => error = '尚未确认保存结果，请点击重试并核对原请求。');
       }
     } finally {
       if (mounted) setState(() => saving = false);
@@ -192,140 +216,32 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     ),
   );
 
-  Widget pathPreview() {
-    final plan = preview;
-    final missing = plan == null
-        ? <String>[]
-        : (plan['missingSegments'] as List).cast<String>();
-    final existing = plan?['existingPath'] as String?;
-    return Column(
+  Widget locationCard() => Container(
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: soft,
+      borderRadius: BorderRadius.circular(16),
+    ),
+    child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (plan == null)
-          Text(
-            location.text.isEmpty ? '请选择或输入电脑上的完整路径' : location.text,
-            style: const TextStyle(fontSize: 13, height: 1.6, color: muted),
-          )
-        else
-          Text.rich(
-            key: const ValueKey('workspace-path-preview'),
-            TextSpan(
-              children: [
-                TextSpan(
-                  text: missing.isEmpty
-                      ? plan['path'] as String
-                      : '$existing${existing!.endsWith('/') ? '' : '/'}',
-                ),
-                if (missing.isNotEmpty)
-                  TextSpan(
-                    text: missing.join('/'),
-                    style: const TextStyle(
-                      color: newInk,
-                      backgroundColor: newBackground,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-              ],
-            ),
-            style: const TextStyle(fontSize: 13, height: 1.6, color: ink),
-          ),
+        const Text('项目文件夹', style: TextStyle(fontSize: 12, color: muted)),
         const SizedBox(height: 8),
         Text(
-          loading
-              ? '正在核对路径…'
-              : plan == null
-              ? '路径尚未确认，暂不能保存'
-              : missing.isEmpty
-              ? '将使用已有文件夹，原文件保持不变'
-              : '高亮部分将新建（${missing.length} 级文件夹）',
-          key: const ValueKey('workspace-path-status'),
-          style: TextStyle(
-            fontSize: 11,
-            height: 1.5,
-            color: missing.isEmpty ? muted : newInk,
-          ),
+          selectedPath ?? '请选择文件夹',
+          key: const ValueKey('workspace-selected-folder'),
+          style: const TextStyle(fontSize: 13, height: 1.6, color: ink),
         ),
       ],
-    );
-  }
-
-  Widget locationCard() {
-    void edit() {
-      setState(() => editingPath = true);
-      pathFocus.requestFocus();
-    }
-
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 8, 8, 16),
-      decoration: BoxDecoration(
-        color: soft,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  '项目文件夹',
-                  style: TextStyle(fontSize: 12, color: muted),
-                ),
-              ),
-              if (editingPath)
-                TextButton(
-                  onPressed: locked
-                      ? null
-                      : () {
-                          pathFocus.unfocus();
-                          setState(() => editingPath = false);
-                        },
-                  child: const Text('收起编辑', style: TextStyle(fontSize: 12)),
-                )
-              else
-                IconButton(
-                  tooltip: '输入路径',
-                  onPressed: locked ? null : edit,
-                  icon: const Icon(Icons.edit_outlined, size: 18, color: muted),
-                ),
-            ],
-          ),
-          if (editingPath) ...[
-            TextField(
-              key: const ValueKey('workspace-path'),
-              controller: location,
-              focusNode: pathFocus,
-              enabled: !locked,
-              keyboardType: TextInputType.url,
-              autocorrect: false,
-              textInputAction: TextInputAction.go,
-              style: const TextStyle(fontSize: 14, height: 1.5),
-              decoration: InputDecoration(
-                hintText: '输入电脑上的绝对路径',
-                border: InputBorder.none,
-                suffixIcon: IconButton(
-                  tooltip: '核对路径',
-                  onPressed: locked ? null : () => load(location.text.trim()),
-                  icon: const Icon(Icons.arrow_forward_rounded, size: 20),
-                ),
-              ),
-              onChanged: changedPath,
-              onSubmitted: (path) => load(path.trim()),
-            ),
-            const SizedBox(height: 10),
-          ],
-          pathPreview(),
-        ],
-      ),
-    );
-  }
+    ),
+  );
 
   Widget directoryRow(String title, String path, {bool parent = false}) =>
       Material(
         color: Colors.white,
         child: InkWell(
           key: ValueKey('workspace-folder:$path'),
-          onTap: locked || loading ? null : () => load(path),
+          onTap: locked || loading ? null : () => browse(path),
           borderRadius: BorderRadius.circular(12),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 2),
@@ -394,7 +310,8 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
             ),
           ),
           onPressed:
-              saving || (submission == null && (loading || preview == null))
+              saving ||
+                  (submission == null && (loading || selectedPath == null))
               ? null
               : save,
           child: Text(
@@ -414,12 +331,11 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   Widget build(BuildContext context) {
     final folders = directory?['directories'] as List? ?? [];
     final parent = directory?['parent'] as String?;
+    final browsingPath = directory?['path'] as String?;
     return PopScope(
       canPop: !locked,
       child: Scaffold(
-        appBar: AppBar(
-          title: const Text('新建项目'),
-        ),
+        appBar: AppBar(title: const Text('新建项目')),
         body: SafeArea(
           child: Column(
             children: [
@@ -427,27 +343,41 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                 child: ListView(
                   padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
                   children: [
-                    const Text(
-                      '选择已有文件夹，或输入新文件夹路径。',
-                      style: TextStyle(fontSize: 12, height: 1.6, color: muted),
-                    ),
-                    const SizedBox(height: 20),
                     nameCard(),
                     const SizedBox(height: 16),
                     locationCard(),
                     const SizedBox(height: 24),
-                    const Text(
-                      '选择文件夹',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        const Text(
+                          '选择文件夹',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        if (browsingPath != null &&
+                            widget.controller.directoryCreation)
+                          TextButton.icon(
+                            key: const ValueKey('workspace-new-folder'),
+                            onPressed: locked || loading
+                                ? null
+                                : () => createFolder(browsingPath),
+                            icon: const Icon(
+                              Icons.create_new_folder_outlined,
+                              size: 19,
+                            ),
+                            label: const Text('新建文件夹'),
+                          ),
+                      ],
                     ),
-                    if (directory != null)
+                    if (browsingPath != null)
                       Padding(
                         padding: const EdgeInsets.only(top: 6, bottom: 8),
                         child: Text(
-                          '当前浏览：${directory!['path']}',
+                          '当前浏览：$browsingPath',
                           style: const TextStyle(
                             fontSize: 11,
                             height: 1.5,
@@ -458,11 +388,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                     if (loading) const LinearProgressIndicator(minHeight: 2),
                     if (directory == null && !loading)
                       TextButton.icon(
-                        onPressed: () => load(
-                          location.text.isEmpty ? null : location.text.trim(),
-                        ),
+                        onPressed: browse,
                         icon: const Icon(Icons.refresh_rounded),
-                        label: const Text('重新核对路径'),
+                        label: const Text('重新读取文件夹'),
                       ),
                     if (parent != null)
                       directoryRow('上一级', parent, parent: true),
@@ -480,7 +408,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                       const Padding(
                         padding: EdgeInsets.all(20),
                         child: Text(
-                          '没有可显示的子文件夹，可修改上方项目文件夹路径。',
+                          '暂无子文件夹',
                           style: TextStyle(
                             fontSize: 12,
                             height: 1.6,
@@ -490,7 +418,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                       ),
                     if (directory?['truncated'] == true)
                       const Text(
-                        '仅显示前 1000 个文件夹，可输入完整路径。',
+                        '仅显示前 1000 个文件夹。',
                         style: TextStyle(fontSize: 11, color: muted),
                       ),
                   ],
@@ -503,4 +431,96 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       ),
     );
   }
+}
+
+class _CreateFolderDialog extends StatefulWidget {
+  final String parent;
+  final Future<Json> Function(String) create;
+  const _CreateFolderDialog({required this.parent, required this.create});
+
+  @override
+  State<_CreateFolderDialog> createState() => _CreateFolderDialogState();
+}
+
+class _CreateFolderDialogState extends State<_CreateFolderDialog> {
+  final input = TextEditingController();
+  bool creating = false;
+  String? error;
+
+  @override
+  void dispose() {
+    input.dispose();
+    super.dispose();
+  }
+
+  Future<void> submit() async {
+    if (creating) return;
+    final value = input.text.trim();
+    if (value.isEmpty) {
+      setState(() => error = '请输入文件夹名称。');
+      return;
+    }
+    setState(() {
+      creating = true;
+      error = null;
+    });
+    try {
+      final result = await widget.create(value);
+      if (mounted) Navigator.pop(context, result);
+    } catch (failure) {
+      if (mounted) {
+        setState(() {
+          creating = false;
+          error = failure is ApiFailure
+              ? failure.toString()
+              : '尚未确认创建结果，关闭弹窗后可在列表中核对。';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !creating,
+    child: AlertDialog(
+      title: const Text('新建文件夹'),
+      scrollable: true,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('新建位置', style: TextStyle(fontSize: 12, color: muted)),
+          Text(widget.parent),
+          const SizedBox(height: 16),
+          TextField(
+            key: const ValueKey('workspace-folder-name'),
+            controller: input,
+            autofocus: true,
+            enabled: !creating,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => submit(),
+            onChanged: (_) {
+              if (error != null) setState(() => error = null);
+            },
+            decoration: InputDecoration(
+              labelText: '文件夹名称',
+              errorText: error,
+              errorMaxLines: 3,
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: creating ? null : () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          key: const ValueKey('workspace-confirm-folder'),
+          onPressed: creating ? null : submit,
+          child: Text(creating ? '创建中…' : '创建'),
+        ),
+      ],
+    ),
+  );
 }

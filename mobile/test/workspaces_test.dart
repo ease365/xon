@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:xon/data.dart';
 import 'package:xon/main.dart';
 import 'package:xon/workspace_screen.dart';
@@ -9,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/workspace_api.dart';
 
 void main() {
-  testWidgets('a preview from another paired computer cannot be submitted', (
+  testWidgets('a folder from another paired computer cannot be registered', (
     tester,
   ) async {
     final api = WorkspaceApi(), c = controller(api);
@@ -58,102 +56,125 @@ void main() {
       expect(api.requests.single['path'], '/home/test/existing');
       expect(api.requests.single['name'], '股票 / 分析');
       expect(api.requests.single['create'], false);
-      expect(api.requests.single['ensure'], true);
+      expect(api.requests.single.containsKey('ensure'), isFalse);
+      expect(api.folderRequests, isEmpty);
       expect(c.workspaceId, api.requests.single['id']);
       expect(find.byType(WorkspaceScreen), findsNothing);
     },
   );
 
   testWidgets(
-    'missing suffix is highlighted only after inspection; nested path and custom display name are submitted independently',
+    'creating a folder selects it without entering it and saves only its project',
     (tester) async {
       final api = WorkspaceApi(), c = controller(api);
       addTearDown(c.dispose);
       await c.restore();
       await openEditor(tester, c);
-      await editPath(tester, '/home/test/new/nested/app');
-      final preview =
-          tester
-                  .widget<Text>(
-                    find.byKey(const ValueKey('workspace-path-preview')),
-                  )
-                  .textSpan!
-              as TextSpan;
-      expect((preview.children!.first as TextSpan).text, '/home/test/');
-      expect((preview.children!.last as TextSpan).text, 'new/nested/app');
+      expect(find.byType(TextField), findsOneWidget);
+      expect(find.byTooltip('输入路径'), findsNothing);
+      await openCreateFolder(tester);
       expect(
-        (preview.children!.last as TextSpan).style!.backgroundColor,
-        isNotNull,
+        tester
+            .widget<EditableText>(find.byType(EditableText).last)
+            .focusNode
+            .hasFocus,
+        isTrue,
       );
-      expect(find.text('高亮部分将新建（3 级文件夹）'), findsOneWidget);
+      await submitFolderName(tester, ' notes-app ');
+      expect(api.folderRequests.single, {
+        'parent': '/home/test',
+        'name': 'notes-app',
+      });
+      expect(api.existing, contains('/home/test/notes-app'));
+      expect(api.requests, isEmpty);
+      expect(c.workspaceId, isNull);
+      expect(find.text('当前浏览：/home/test'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('workspace-folder:/home/test/notes-app')),
+        findsOneWidget,
+      );
+      final path = tester.widget<Text>(
+        find.byKey(const ValueKey('workspace-selected-folder')),
+      );
+      expect(path.data, '/home/test/notes-app');
+      expect(path.textSpan, isNull);
       expect(
         tester
             .widget<TextField>(find.byKey(const ValueKey('workspace-name')))
             .controller!
             .text,
-        'app',
-      );
-      expect(api.requests, isEmpty);
-      await tester.enterText(
-        find.byKey(const ValueKey('workspace-name')),
-        '我的应用',
+        'notes-app',
       );
       await tester.tap(find.byKey(const ValueKey('workspace-save')));
       await tester.pumpAndSettle();
-      expect(api.requests.single['path'], '/home/test/new/nested/app');
-      expect(api.requests.single['create'], true);
-      expect(api.requests.single['planKey'], '/home/test/new/nested/app:3');
+      expect(api.folderRequests, hasLength(1));
+      expect(api.requests.single, {
+        'id': api.requests.single['id'],
+        'name': 'notes-app',
+        'path': '/home/test/notes-app',
+        'create': false,
+      });
+      expect(c.workspaceId, api.requests.single['id']);
     },
   );
 
   testWidgets(
-    'late path previews cannot replace current input and invalid paths are not treated as missing',
+    'duplicate stays in the dialog and leaving an unsaved project keeps a created folder',
     (tester) async {
       final api = WorkspaceApi(), c = controller(api);
       addTearDown(c.dispose);
       await c.restore();
       await openEditor(tester, c);
-      final gate = api.gates['/home/test/new/slow'] = Completer<Json>();
-      await tester.tap(find.byTooltip('输入路径'));
-      await tester.pumpAndSettle();
-      final field = find.byKey(const ValueKey('workspace-path'));
-      await tester.enterText(field, '/home/test/new/slow');
-      await tester.pump(const Duration(milliseconds: 351));
-      await tester.enterText(field, '/home/test/existing');
-      await tester.pump(const Duration(milliseconds: 351));
-      await tester.pumpAndSettle();
-      gate.complete(api.plan('/home/test/new/slow'));
-      await tester.pumpAndSettle();
-      expect(find.text('将使用已有文件夹，原文件保持不变'), findsOneWidget);
-      expect(
-        tester.widget<TextField>(field).controller!.text,
-        '/home/test/existing',
+      await tester.enterText(
+        find.byKey(const ValueKey('workspace-name')),
+        '保留名称',
       );
-      await tester.enterText(field, 'relative/path');
-      await tester.pump(const Duration(milliseconds: 351));
+      await openCreateFolder(tester);
+      await submitFolderName(tester, 'existing');
+      expect(find.textContaining('同名文件或文件夹已存在'), findsOneWidget);
+      await submitFolderName(tester, 'draft');
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('保留名称'), findsOneWidget);
+      Navigator.of(tester.element(find.byType(WorkspaceScreen))).pop();
       await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('workspace-path-preview')),
-        findsNothing,
-      );
-      expect(
-        tester
-            .widget<FilledButton>(find.byKey(const ValueKey('workspace-save')))
-            .onPressed,
-        isNull,
-      );
+      expect(api.existing, contains('/home/test/draft'));
       expect(api.requests, isEmpty);
     },
   );
 
   testWidgets(
-    'unknown response retries the exact same request and prevents editing or leaving',
+    'closing a dialog with an unknown result refreshes the parent without changing its project selection',
+    (tester) async {
+      final api = WorkspaceApi()..loseFolderResponse = true,
+          c = controller(api);
+      addTearDown(c.dispose);
+      await c.restore();
+      await openEditor(tester, c);
+      await openCreateFolder(tester);
+      await submitFolderName(tester, 'recover');
+      expect(find.textContaining('尚未确认创建结果'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(find.text('当前浏览：/home/test'), findsOneWidget);
+      expect(find.text('/home/test'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('workspace-folder:/home/test/recover')),
+        findsOneWidget,
+      );
+      expect(api.folderRequests, hasLength(1));
+      expect(api.requests, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'unknown registration response retries the same request without another folder creation',
     (tester) async {
       final api = WorkspaceApi()..loseResponse = true, c = controller(api);
       addTearDown(c.dispose);
       await c.restore();
       await openEditor(tester, c);
-      await editPath(tester, '/home/test/new/app');
+      await openCreateFolder(tester);
+      await submitFolderName(tester, 'app');
       await tester.tap(find.byKey(const ValueKey('workspace-save')));
       await tester.pumpAndSettle();
       expect(find.text('重试并核对结果'), findsOneWidget);
@@ -172,66 +193,12 @@ void main() {
       expect(api.requests, hasLength(2));
       expect(api.requests.first, api.requests.last);
       expect(api.workspaces, hasLength(1));
+      expect(api.folderRequests, hasLength(1));
     },
   );
 
   testWidgets(
-    'a changed path refreshes the preview and requires a second explicit confirmation',
-    (tester) async {
-      final api = WorkspaceApi()..changePath = true, c = controller(api);
-      addTearDown(c.dispose);
-      await c.restore();
-      await openEditor(tester, c);
-      await editPath(tester, '/home/test/new/app');
-      await tester.tap(find.byKey(const ValueKey('workspace-save')));
-      await tester.pumpAndSettle();
-      expect(api.requests, hasLength(1));
-      expect(find.text('将使用已有文件夹，原文件保持不变'), findsOneWidget);
-      expect(find.textContaining('文件夹状态发生变化'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('workspace-save')));
-      await tester.pumpAndSettle();
-      expect(api.requests.last['create'], false);
-      expect(api.requests.last['id'], isNot(api.requests.first['id']));
-    },
-  );
-
-  testWidgets(
-    'path editing explicitly takes focus from name and can reopen after keyboard dismissal',
-    (tester) async {
-      final api = WorkspaceApi(), c = controller(api);
-      addTearDown(c.dispose);
-      await c.restore();
-      await openEditor(tester, c);
-      await tester.enterText(
-        find.byKey(const ValueKey('workspace-name')),
-        '保留名称',
-      );
-      tester.testTextInput.hide();
-      for (var i = 0; i < 2; i++) {
-        await tester.tap(find.byTooltip('输入路径'));
-        await tester.pumpAndSettle();
-        final editable = find.descendant(
-          of: find.byKey(const ValueKey('workspace-path')),
-          matching: find.byType(EditableText),
-        );
-        expect(tester.widget<EditableText>(editable).focusNode.hasFocus, true);
-        expect(tester.testTextInput.isVisible, true);
-        await tester.tap(find.text('收起编辑'));
-        await tester.pumpAndSettle();
-        expect(tester.testTextInput.isVisible, false);
-      }
-      expect(
-        tester
-            .widget<TextField>(find.byKey(const ValueKey('workspace-name')))
-            .controller!
-            .text,
-        '保留名称',
-      );
-    },
-  );
-
-  testWidgets(
-    'small large-text form scrolls above keyboard and old Servers show an update requirement',
+    'folder dialog fits a small large-text screen above the keyboard',
     (tester) async {
       tester.view.physicalSize = const Size(320, 640);
       tester.view.devicePixelRatio = 1;
@@ -244,37 +211,28 @@ void main() {
       addTearDown(c.dispose);
       await c.restore();
       await openEditor(tester, c);
+      await openCreateFolder(tester);
       tester.view.viewInsets = const FakeViewPadding(bottom: 260);
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(
-        find.byTooltip('输入路径'),
-        120,
-        scrollable: find
-            .descendant(
-              of: find.byType(WorkspaceScreen),
-              matching: find.byType(Scrollable),
-            )
-            .first,
-      );
       expect(tester.takeException(), isNull);
       expect(
-        find.byKey(const ValueKey('workspace-save')).hitTestable(),
+        find.byKey(const ValueKey('workspace-confirm-folder')).hitTestable(),
         findsOneWidget,
-      );
-      Navigator.of(tester.element(find.byType(WorkspaceScreen))).pop();
-      await tester.pumpAndSettle();
-      c.workspacePathPlanning = false;
-      tester.view.viewInsets = const FakeViewPadding();
-      await openEditor(tester, c);
-      expect(find.textContaining('请更新电脑端服务'), findsOneWidget);
-      expect(
-        tester
-            .widget<FilledButton>(find.byKey(const ValueKey('workspace-save')))
-            .onPressed,
-        isNull,
       );
     },
   );
+
+  testWidgets('older Servers still register existing folders', (tester) async {
+    final api = WorkspaceApi()..directoryCreation = false, c = controller(api);
+    addTearDown(c.dispose);
+    await c.restore();
+    await openEditor(tester, c);
+    expect(find.byKey(const ValueKey('workspace-new-folder')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('workspace-save')));
+    await tester.pumpAndSettle();
+    expect(api.requests.single['path'], '/home/test');
+    expect(api.folderRequests, isEmpty);
+  });
 
   testWidgets(
     'project menu has one unified entry and keeps existing project selection',

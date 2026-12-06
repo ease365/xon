@@ -15,7 +15,7 @@ class ServerCapabilities {
   bool get modelSelection => supports('modelSelection');
   bool get attachments => supports('attachments');
   bool get workspaceManagement => supports('workspaceManagement');
-  bool get workspacePathPlanning => supports('workspacePathPlanning');
+  bool get directoryCreation => supports('directoryCreation');
   bool get workspaceDeletion => supports('workspaceDeletion');
   bool get workspaceRenaming => supports('workspaceRenaming');
 }

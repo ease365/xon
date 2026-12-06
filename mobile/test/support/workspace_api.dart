@@ -10,35 +10,26 @@ import 'package:flutter_test/flutter_test.dart';
 import 'memory.dart';
 
 class WorkspaceApi implements ServerApi {
-  final workspaces = <Json>[], requests = <Json>[];
+  final workspaces = <Json>[], requests = <Json>[], folderRequests = <Json>[];
   final existing = <String>{'/', '/home', '/home/test', '/home/test/existing'};
-  final gates = <String, Completer<Json>>{};
-  bool loseResponse = false, changePath = false, supported = true;
-  Json plan(String path) {
-    if (!path.startsWith('/')) throw ApiFailure('invalid_directory');
-    var prefix = path;
-    final missing = <String>[];
-    while (!existing.contains(prefix)) {
-      final parts = prefix.split('/');
-      missing.insert(0, parts.removeLast());
-      prefix = parts.join('/');
-      if (prefix.isEmpty) prefix = '/';
-    }
+  bool loseResponse = false,
+      loseFolderResponse = false,
+      directoryCreation = true;
+
+  String parentOf(String path) => path.substring(0, path.lastIndexOf('/'));
+
+  Json listing(String path) {
+    if (!existing.contains(path)) throw ApiFailure('directory_not_found');
     return {
       'path': path,
-      'existingPath': prefix,
-      'missingSegments': missing,
-      'exists': missing.isEmpty,
-      'planKey': '$path:${missing.length}',
-      'directory': {
-        'path': prefix,
-        'parent': prefix == '/' ? null : '/home',
-        'directories': prefix == '/home/test'
-            ? [
-                {'name': 'existing', 'path': '/home/test/existing'},
-              ]
-            : <Json>[],
-      },
+      'parent': path == '/'
+          ? null
+          : (parentOf(path).isEmpty ? '/' : parentOf(path)),
+      'directories': [
+        for (final child in existing)
+          if (child != '/' && parentOf(child) == (path == '/' ? '' : path))
+            {'name': child.split('/').last, 'path': child},
+      ],
     };
   }
 
@@ -48,7 +39,7 @@ class WorkspaceApi implements ServerApi {
       return {
         'capabilities': {
           'workspaceManagement': true,
-          'workspacePathPlanning': supported,
+          'directoryCreation': directoryCreation,
         },
       };
     }
@@ -56,17 +47,24 @@ class WorkspaceApi implements ServerApi {
     if (path == '/v1/workspaces' && method == 'GET') {
       return {'workspaces': List.of(workspaces)};
     }
-    if (path.startsWith('/v1/workspace-path')) {
-      final selected = Uri.parse(path).queryParameters['path'] ?? '/home/test';
-      if (gates.containsKey(selected)) return gates[selected]!.future;
-      return plan(selected);
+    if (Uri.parse(path).path == '/v1/directories' && method == 'GET') {
+      return listing(Uri.parse(path).queryParameters['path'] ?? '/home/test');
+    }
+    if (path == '/v1/directories' && method == 'POST') {
+      folderRequests.add(Map.of(body!));
+      final parent = body['parent'] as String, name = body['name'] as String;
+      final child = parent == '/' ? '/$name' : '$parent/$name';
+      if (!existing.add(child)) throw ApiFailure('directory_exists');
+      if (loseFolderResponse) {
+        loseFolderResponse = false;
+        throw TimeoutException('Lost folder response');
+      }
+      return {'name': name, 'path': child};
     }
     if (path == '/v1/workspaces' && method == 'POST') {
       requests.add(Map.of(body!));
-      if (changePath) {
-        changePath = false;
-        existing.add(body['path'] as String);
-        throw ApiFailure('workspace_path_changed');
+      if (!existing.contains(body['path'])) {
+        throw ApiFailure('directory_not_found');
       }
       final previous = workspaces
           .where((w) => w['id'] == body['id'])
@@ -114,10 +112,18 @@ Future<void> openEditor(WidgetTester tester, ChatController c) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> editPath(WidgetTester tester, String path) async {
-  await tester.tap(find.byTooltip('输入路径'));
+Future<void> openCreateFolder(WidgetTester tester) async {
+  final button = find.byKey(const ValueKey('workspace-new-folder'));
+  await tester.ensureVisible(button);
+  await tester.tap(button);
   await tester.pumpAndSettle();
-  await tester.enterText(find.byKey(const ValueKey('workspace-path')), path);
-  await tester.pump(const Duration(milliseconds: 351));
+}
+
+Future<void> submitFolderName(WidgetTester tester, String name) async {
+  await tester.enterText(
+    find.byKey(const ValueKey('workspace-folder-name')),
+    name,
+  );
+  await tester.tap(find.byKey(const ValueKey('workspace-confirm-folder')));
   await tester.pumpAndSettle();
 }

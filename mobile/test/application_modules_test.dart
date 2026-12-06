@@ -146,7 +146,6 @@ void main() {
           conversationTitles: true,
           titleSuggestions: true,
           conversationDeletion: true,
-          workspacePathPlanning: true,
           workspaceRenaming: true,
           workspaceDeletion: true,
         ),

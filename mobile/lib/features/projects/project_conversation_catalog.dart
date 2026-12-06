@@ -20,7 +20,6 @@ class CatalogContext {
       conversationTitles,
       titleSuggestions,
       conversationDeletion,
-      workspacePathPlanning,
       workspaceRenaming,
       workspaceDeletion;
   const CatalogContext({
@@ -37,7 +36,6 @@ class CatalogContext {
     required this.conversationTitles,
     required this.titleSuggestions,
     required this.conversationDeletion,
-    required this.workspacePathPlanning,
     required this.workspaceRenaming,
     required this.workspaceDeletion,
     this.provider = 'claude',
@@ -274,35 +272,33 @@ class ProjectConversationCatalog {
     }
   }
 
-  Future<Json> browseDirectories([String? path]) async {
-    if (!context.online || context.api == null) {
-      throw ApiFailure('connection_required');
-    }
-    return context.api!.request(
-      'GET',
-      Uri(
-        path: '/v1/directories',
-        queryParameters: path == null ? null : {'path': path},
-      ).toString(),
-    );
-  }
+  Future<Json> browseDirectories([String? path]) => _directoryRequest(
+    'GET',
+    Uri(
+      path: '/v1/directories',
+      queryParameters: path == null ? null : {'path': path},
+    ).toString(),
+  );
 
-  Future<Json> inspectWorkspacePath([String? path]) async {
-    if (!context.online || context.api == null) {
-      throw ApiFailure('connection_required');
-    }
-    if (!context.workspacePathPlanning) {
-      throw ApiFailure('workspace_path_planning_unavailable');
-    }
-    final api = context.api!;
-    final result = await api.request(
-      'GET',
-      Uri(
-        path: '/v1/workspace-path',
-        queryParameters: path == null ? null : {'path': path},
-      ).toString(),
-    );
-    if (context.disposed || !identical(api, context.api)) {
+  Future<Json> createDirectory(String parent, String name) => _directoryRequest(
+    'POST',
+    '/v1/directories',
+    {'parent': parent, 'name': name},
+  );
+
+  Future<Json> _directoryRequest(
+    String method,
+    String path, [
+    Json? body,
+  ]) async {
+    final initial = context;
+    final api = initial.api;
+    if (!initial.online || api == null) throw ApiFailure('connection_required');
+    final result = await api.request(method, path, body);
+    final current = context;
+    if (current.disposed ||
+        !identical(api, current.api) ||
+        initial.prefix != current.prefix) {
       throw ApiFailure('connection_changed');
     }
     return result;

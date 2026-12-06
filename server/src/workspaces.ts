@@ -49,6 +49,19 @@ export class WorkspaceRegistry {
     } catch (error) { directoryError(error); }
   }
 
+  async createDirectory(parent: string, input: string) {
+    const name = input.trim();
+    if (!name || name === '.' || name === '..' || /[/\\\x00-\x1f\x7f]/.test(input) || Buffer.byteLength(name) > 255) {
+      throw new DomainError('invalid_directory_name');
+    }
+    try {
+      const path = join(await directory(parent), name);
+      if (path.length > 4096) throw new DomainError('invalid_directory');
+      await mkdir(path);
+      return { name, path };
+    } catch (error) { directoryError(error); }
+  }
+
   private async pathPlan(input: string) {
     if (!isAbsolute(input) || input.length > 4096 || /[\x00-\x1f\x7f]/.test(input)) throw new DomainError('invalid_directory');
     let cursor = normalize(input);

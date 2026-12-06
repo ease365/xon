@@ -71,7 +71,6 @@ class ChatController extends ChangeNotifier {
         conversationTitles: conversationTitles,
         titleSuggestions: titleSuggestions,
         conversationDeletion: conversationDeletion,
-        workspacePathPlanning: workspacePathPlanning,
         workspaceRenaming: workspaceRenaming,
         workspaceDeletion: workspaceDeletion,
         provider: selectedAgent ?? 'claude',
@@ -470,7 +469,7 @@ class ChatController extends ChangeNotifier {
   bool get autoRead => voiceConversation.autoRead;
   set autoRead(bool value) => voiceConversation.autoRead = value;
   bool workspaceManagement = false;
-  bool workspacePathPlanning = false;
+  bool directoryCreation = false;
   bool workspaceDeletion = false;
   bool workspaceRenaming = false;
   String? get renamingWorkspaceId => catalog.renamingWorkspaceId;
@@ -1197,7 +1196,7 @@ class ChatController extends ChangeNotifier {
       if (!approvalModesAvailable) approvalMode = 'ask';
       workspaceManagement =
           server.capabilities.workspaceManagement && !agentSelectionRequired;
-      workspacePathPlanning = server.capabilities.workspacePathPlanning;
+      directoryCreation = server.capabilities.directoryCreation;
       workspaceDeletion = server.capabilities.workspaceDeletion;
       workspaceRenaming = server.capabilities.workspaceRenaming;
       voiceProvider = server.speechProvider;
@@ -1988,8 +1987,10 @@ class ChatController extends ChangeNotifier {
 
   Future<Json> browseDirectories([String? path]) =>
       catalog.browseDirectories(path);
-  Future<Json> inspectWorkspacePath([String? path]) =>
-      catalog.inspectWorkspacePath(path);
+  Future<Json> createDirectory(String parent, String name) {
+    if (!directoryCreation) throw ApiFailure('directory_creation_unavailable');
+    return catalog.createDirectory(parent, name);
+  }
 
   Future<List<Json>> loadModels() async {
     if (!online || _api == null) throw ApiFailure('connection_required');
@@ -2365,7 +2366,7 @@ class ChatController extends ChangeNotifier {
     approvalModeNote = null;
     _connectionReports.clear();
     workspaceManagement = false;
-    workspacePathPlanning = false;
+    directoryCreation = false;
     conversationDeletion = false;
     conversationTitles = false;
     deletingConversationId = null;

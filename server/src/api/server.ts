@@ -72,7 +72,7 @@ export async function buildServer(coordinator: Coordinator, tls?: { key: Buffer;
     return access;
   });
   const computer = await computerInfo();
-  app.get('/v1/host', async () => ({ name: 'Xon', computer, protocolVersion: 1, provider: 'claude', agents: coordinator.agents(), capabilities: { agentSelection: true, agentWorkspaces: true, text: true, streaming: true, resume: true, approvals: true, questions: true, cancel: true, workspaceManagement: !!registry, workspacePathPlanning: !!registry, workspaceDeletion: !!registry, workspaceRenaming: !!registry, tracing: true, executionProcess: true, permissionRules: true, approvalModes: true, thinkingSummary: true, conversationDeletion: true, conversationTitles: true, titleSuggestions: true, fileChanges: true, modelSelection: true, attachments: true }, speech: { provider: speech.id ?? 'volcengine', configured: speech.configured, maxRecordingSeconds: recordingSeconds, livekit: { configured: livekit.configured, available: await livekit.available(), ...(livekit.configured ? { assistant: coordinator.agents().filter(agent => coordinator.narration.available(agent.id)).map(agent => agent.id) } : {}), xonNarration:livekit.configured && !!speech.streamSynthesize && coordinator.agents().some(agent => coordinator.narration.available(agent.id)) } }, configuration: 'isolated-settings-and-mcp' }));
+  app.get('/v1/host', async () => ({ name: 'Xon', computer, protocolVersion: 1, provider: 'claude', agents: coordinator.agents(), capabilities: { agentSelection: true, agentWorkspaces: true, text: true, streaming: true, resume: true, approvals: true, questions: true, cancel: true, workspaceManagement: !!registry, workspacePathPlanning: !!registry, directoryCreation: !!registry, workspaceDeletion: !!registry, workspaceRenaming: !!registry, tracing: true, executionProcess: true, permissionRules: true, approvalModes: true, thinkingSummary: true, conversationDeletion: true, conversationTitles: true, titleSuggestions: true, fileChanges: true, modelSelection: true, attachments: true }, speech: { provider: speech.id ?? 'volcengine', configured: speech.configured, maxRecordingSeconds: recordingSeconds, livekit: { configured: livekit.configured, available: await livekit.available(), ...(livekit.configured ? { assistant: coordinator.agents().filter(agent => coordinator.narration.available(agent.id)).map(agent => agent.id) } : {}), xonNarration:livekit.configured && !!speech.streamSynthesize && coordinator.agents().some(agent => coordinator.narration.available(agent.id)) } }, configuration: 'isolated-settings-and-mcp' }));
   app.get<{ Querystring: { provider?: Provider } }>('/v1/models', { schema: { querystring: object({ provider: { enum: providers } }, []) } }, async request => coordinator.models(request.query.provider));
   registerSpeech(app, coordinator, speech);
   registerLiveKit(app, livekit);
@@ -93,6 +93,13 @@ export async function buildServer(coordinator: Coordinator, tls?: { key: Buffer;
   }, async request => {
     if (!registry) throw new DomainError('workspace_management_unavailable', 503);
     return registry.browse(request.query.path);
+  });
+  app.post<{ Body: { parent: string; name: string } }>('/v1/directories', {
+    schema: { body: object({ parent: string(4096), name: string(255) }) },
+  }, async (request, reply) => {
+    if (!registry) throw new DomainError('workspace_management_unavailable', 503);
+    const result = await registry.createDirectory(request.body.parent, request.body.name);
+    return reply.code(201).send(result);
   });
   app.get<{ Querystring: { path?: string } }>('/v1/workspace-path', {
     schema: { querystring: object({ path: string(4096) }, []) },
