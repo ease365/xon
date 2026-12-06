@@ -7,11 +7,10 @@ import { createReadStream } from 'node:fs';
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, symlink } from 'node:fs/promises';
 import { join, resolve, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { X509Certificate, createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { DatabaseSync } from 'node:sqlite';
 import { downloadFile, fileHash } from './xon/download.mjs';
 import { cacheNpmArchive } from './xon/upstream-dependencies.mjs';
 import { upstreamNode } from './xon/runtime.mjs';
@@ -123,10 +122,25 @@ try {
     });
   }
   assert.equal((await api('GET','/health')).code,200);
-  const pairing=await run(xon,['pair']);assert.equal(pairing.code,0);const payload=JSON.parse(pairing.stdout.slice(0,pairing.stdout.indexOf('\n}')+2));
-  const paired=await api('POST','/v1/pair',{secret:payload.secret,name:'Isolated release check'});assert.equal(paired.code,200);
+  const pairing = await run(xon, ['pair']);
+  assert.equal(pairing.code, 0, 'Installed pair command failed');
+  assert.ok(/[█▀▄]/.test(pairing.stdout), 'Installed pair command did not render a QR code');
+  assert.ok(!/"secret"\s*:/.test(pairing.stdout), 'Installed pair command printed a plaintext secret');
+
+  const installed = join(env.XON_INSTALL_DIR, 'current');
+  const { Store } = await import(pathToFileURL(join(installed, 'server/dist/src/storage/store.js')).href);
+  const store = new Store(join(settings.dataDir, 'xon.sqlite'));
+  let pairingSecret;
+  try {
+    assert.ok(store.relaySubjects().some(({ kind }) => kind === 'pairing'), 'Installed pair command did not register a pairing');
+    // The installed CLI displays a QR code. Generate a separate fixture for the HTTPS exchange.
+    ({ secret: pairingSecret } = store.newPairing());
+  } finally {
+    store.close();
+  }
+  const paired=await api('POST','/v1/pair',{secret:pairingSecret,name:'Isolated release check'});assert.equal(paired.code,200);
   const host=await api('GET','/v1/host',null,paired.data.token);assert.equal(host.code,200);assert.ok(host.data.agents.some(a=>a.id==='claude'&&a.available&&a.capabilities.historySync));
-  console.log('Actual bundle: setup, pinned HTTPS, pairing and Agent capability passed without system Node or model calls');
+  console.log('Actual bundle: setup, QR generation, pinned HTTPS pairing and Agent capability passed without system Node or model calls');
   const upgrade=await run(xon,['upgrade',manifest.version]);assert.equal(upgrade.code,0,'Installed upgrade failed');
   assert.match(upgrade.stdout,/Node.js · 完成（复用缓存/);
   assert.equal(JSON.parse(await readFile(join(env.XON_RUNTIME_DIR,'server.pid.json'),'utf8')).pid,record.pid);
@@ -140,7 +154,7 @@ try {
     for (const asset of baseAssets) assert.equal(downloads.filter(name => name === asset).length, 1, `Upgrade must reuse ${asset}`);
     assert.ok(!downloads.some(path => path.includes('claude-agent-sdk-linux-')));
   }
-  const installed = join(env.XON_INSTALL_DIR,'current'), node = join(installed,'runtime/bin/node');
+  const node = join(installed,'runtime/bin/node');
   const historyCheck = `
     import assert from 'node:assert/strict';
     import {mkdir,writeFile} from 'node:fs/promises';
