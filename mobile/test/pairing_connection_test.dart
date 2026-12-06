@@ -37,7 +37,7 @@ void main() {
       await tester.pumpWidget(XonApp(controller: c));
       await tester.tap(find.widgetWithText(FilledButton, '连接开发主机'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('开发主机可以是云服务器或开发机'), findsOneWidget);
+      expect(backend.pairCalls, 0);
       await scanPairingCode(tester, backend.pairing);
       await flush(tester, const Duration(milliseconds: 400));
       expect(find.byType(PairingConnectionDialog), findsOneWidget);
@@ -64,17 +64,22 @@ void main() {
   );
 
   testWidgets(
-    'pairing waits for the host and explicitly confirms connection success',
+    'a relay pairing code waits for the host and explicitly confirms success',
     (tester) async {
-      final backend = PairingBackend()..hostGate = Completer<void>();
+      final backend = PairingBackend(
+        relay: RelayIdentity(
+          Uri.https('relay.example.test'),
+          'a' * 64,
+          'r' * 43,
+        ),
+      )..hostGate = Completer<void>();
       final c = pairingController(backend);
       addTearDown(c.dispose);
       await tester.pumpWidget(
         MaterialApp(
           home: PairingConnectionDialog(
             controller: c,
-            payload: backend.pairing,
-            transport: 'lan',
+            payload: backend.relayPairing,
           ),
         ),
       );
@@ -88,6 +93,8 @@ void main() {
             .join('\n'),
       );
       expect(find.text('连接成功'), findsNothing);
+      expect(c.identity!.usingRelay, isTrue);
+      expect(find.text('正在通过 Xon 中继连接开发主机。'), findsOneWidget);
       await flush(tester, const Duration(seconds: 5));
       expect(find.text('正在连接开发主机'), findsOneWidget);
       backend.hostGate!.complete();
@@ -112,7 +119,6 @@ void main() {
           home: PairingConnectionDialog(
             controller: c,
             payload: backend.pairing,
-            transport: 'lan',
           ),
         ),
       );
@@ -154,7 +160,6 @@ void main() {
           home: PairingConnectionDialog(
             controller: c,
             payload: backend.pairing,
-            transport: 'lan',
           ),
         ),
       );
@@ -191,7 +196,6 @@ void main() {
           home: PairingConnectionDialog(
             controller: c,
             payload: backend.pairing,
-            transport: 'lan',
           ),
         ),
       );
@@ -222,11 +226,7 @@ void main() {
               .copyWith(textScaler: const TextScaler.linear(1.8)),
           child: child!,
         ),
-        home: PairingConnectionDialog(
-          controller: c,
-          payload: backend.pairing,
-          transport: 'lan',
-        ),
+        home: PairingConnectionDialog(controller: c, payload: backend.pairing),
       ),
     );
     await flush(tester);

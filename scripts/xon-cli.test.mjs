@@ -479,7 +479,7 @@ test('setup goes straight to LAN pairing with one address and the default port',
   const output = await setupTerminal(f, command, [['手机如何连接开发主机', '\r']]);
   assert.doesNotMatch(output, /多个 IPv4 地址|服务端口|按 Enter 使用默认|现在启动并显示手机配对码/);
   assert.match(output, /配对地址：https:\/\/127\.0\.0\.1:8765/);
-  assert.match(output, /选择「局域网」并扫描下方二维码。\r?\nQR-FIXTURE/);
+  assert.match(output, /点击「扫描配对二维码」并扫描下方二维码。\r?\nQR-FIXTURE/);
   assert.deepEqual(await wizard.actions(), [['start'], ['pair']]);
   const config = JSON.parse(await readFile(f.env.XON_CONFIG, 'utf8'));
   assert.equal(config.host, '127.0.0.1');
@@ -567,13 +567,13 @@ test('setup pairs using the selected connection mode and preserves an existing r
   assert.match(reopened, /1\. 局域网 \/ VPN 直连并配对[\s\S]*2\. 跨网络连接（Xon 中继）并配对/);
   assert.doesNotMatch(reopened, /本机地址|配对地址|中继 HTTPS 地址|中继配置已保存/);
   assert.ok(!reopened.includes(custom));
-  assert.match(reopened, /选择「Xon 中继」并扫描下方二维码。\r?\nQR-FIXTURE/);
+  assert.match(reopened, /点击「扫描配对二维码」并扫描下方二维码。\r?\nQR-FIXTURE/);
   assert.match(reopened, /QR-FIXTURE[\s\S]*配置存放位置[\s\S]*下次修改配置/);
 
   const direct = await terminal('1\r');
   assert.doesNotMatch(direct, /保留现有连接配置|中继 HTTPS 地址/);
   assert.match(direct, /连接：局域网 \/ VPN 直连/);
-  assert.match(direct, /选择「局域网」并扫描下方二维码。\r?\nQR-FIXTURE/);
+  assert.match(direct, /点击「扫描配对二维码」并扫描下方二维码。\r?\nQR-FIXTURE/);
   assert.deepEqual(await config(), updated);
   assert.deepEqual(await wizard.actions(), [...firstPair, ...firstPair, ['start'], ['pair']]);
 });

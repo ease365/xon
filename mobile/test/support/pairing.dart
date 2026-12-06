@@ -11,7 +11,7 @@ class PairingBackend extends ComputerBackend {
   Object? pairFailure;
   int pairCalls = 0, hostCalls = 0;
   bool hostOffline = false;
-  PairingBackend() : super('192.168.20.2:8765', 'A' * 64, '测试开发机');
+  PairingBackend({super.relay}) : super('192.168.20.2:8765', 'A' * 64, '测试开发机');
 }
 
 class PairingApi extends ComputerApi {

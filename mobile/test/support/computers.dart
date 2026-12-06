@@ -25,12 +25,16 @@ class ComputerBackend extends AgentsBackend {
          relay: relay,
        );
 
-  String get pairing => jsonEncode({
+  String get pairing => _pairingCode(null);
+  String get relayPairing => _pairingCode(identity.relay!);
+
+  String _pairingCode(RelayIdentity? relay) => jsonEncode({
     'type': 'xon-pair',
     'protocolVersion': 1,
     'url': identity.url.origin,
     'fingerprint': identity.fingerprint,
     'secret': 'fake-pairing',
+    if (relay != null) ...{'transport': 'relay', 'relay': relay.toJson()},
   });
 
   String get prefix => identity.fingerprint;

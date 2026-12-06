@@ -146,64 +146,36 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> pair() async {
-    var selectedTransport = 'lan';
-    final transport = await showModalBottomSheet<String>(
+    final scan = await showModalBottomSheet<bool>(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
-      builder: (context) => StatefulBuilder(
-        builder: (context, update) => SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  c.identity == null ? '连接开发主机' : '添加开发主机',
-                  style: const TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w600,
-                  ),
+      builder: (sheetContext) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                c.identity == null ? '连接开发主机' : '添加开发主机',
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w600,
                 ),
-                const SizedBox(height: 8),
-                SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(
-                      value: 'lan',
-                      label: Text('局域网'),
-                      icon: Icon(Icons.wifi_rounded),
-                    ),
-                    ButtonSegment(
-                      value: 'relay',
-                      label: Text('Xon 中继'),
-                      icon: Icon(Icons.cloud_outlined),
-                    ),
-                  ],
-                  selected: {selectedTransport},
-                  onSelectionChanged: (selection) =>
-                      update(() => selectedTransport = selection.single),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  selectedTransport == 'lan'
-                      ? '开发主机可以是云服务器或开发机。使用内网地址时，手机需接入同一内网。'
-                      : '在开发主机启用 Xon 中继后生成配对二维码，可跨网络连接。无需账号或开通邀请码。',
-                  style: const TextStyle(color: muted),
-                ),
-                const SizedBox(height: 20),
-                ListTile(
-                  leading: const Icon(Icons.qr_code_scanner_rounded),
-                  title: const Text('扫描配对二维码'),
-                  onTap: () => Navigator.pop(context, selectedTransport),
-                ),
-              ],
-            ),
+              ),
+              const SizedBox(height: 8),
+              ListTile(
+                leading: const Icon(Icons.qr_code_scanner_rounded),
+                title: const Text('扫描配对二维码'),
+                onTap: () => Navigator.pop(sheetContext, true),
+              ),
+            ],
           ),
         ),
       ),
     );
-    if (!mounted || transport == null) return;
+    if (!mounted || scan != true) return;
     final payload = await Navigator.push<String>(
       context,
       MaterialPageRoute(builder: (_) => const ScanScreen()),
@@ -212,11 +184,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => PairingConnectionDialog(
-        controller: c,
-        payload: payload,
-        transport: transport,
-      ),
+      builder: (_) => PairingConnectionDialog(controller: c, payload: payload),
     );
   }
 

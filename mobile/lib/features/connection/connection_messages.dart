@@ -16,7 +16,7 @@ String connectionNetworkHint(ServerIdentity? target) {
   }
   if (target?.localNetwork == true) {
     return '当前地址是内网地址。请确认手机与开发主机处于同一局域网，或已通过 VPN 接入该内网；'
-        '跨网络使用可在主机启用 Xon 中继，并选择“Xon 中继”重新扫码。'
+        '跨网络使用可在主机启用 Xon 中继，生成中继配对码后重新扫描。'
         '若内网已连通，请检查 Xon 服务是否启动及防火墙是否放行。';
   }
   return '请检查开发主机的地址、Xon 服务，以及防火墙或云服务器安全组是否放行。';
@@ -37,5 +37,5 @@ String pairingFailureMessage(Object failure, ServerIdentity? target) {
   if (failure is FormatException || failure is TypeError) {
     return '配对信息或主机响应格式不正确，请在开发主机重新生成配对信息，并检查服务版本。';
   }
-  return '配对未完成，请核对配对信息、主机证书和所选连接方式后重试。';
+  return '配对未完成，请核对配对信息、主机证书和网络连接后重试。';
 }

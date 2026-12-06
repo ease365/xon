@@ -11,12 +11,10 @@ import '../../connection/connection_messages.dart';
 class PairingConnectionDialog extends StatefulWidget {
   final ChatController controller;
   final String payload;
-  final String transport;
   const PairingConnectionDialog({
     super.key,
     required this.controller,
     required this.payload,
-    required this.transport,
   });
 
   @override
@@ -62,8 +60,8 @@ class _PairingConnectionDialogState extends State<PairingConnectionDialog> {
     try {
       target = ServerIdentity.fromJson(
         Map<String, dynamic>.from(jsonDecode(widget.payload) as Map),
-      ).withTransport(widget.transport);
-      await c.pair(widget.payload, transport: widget.transport);
+      );
+      await c.pair(widget.payload);
     } catch (error) {
       if (mounted) failure = pairingFailureMessage(error, target);
     } finally {

@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
@@ -13,8 +13,16 @@ Future<void> scanPairingCode(WidgetTester tester, String payload) async {
     await scanner.captures.close();
   });
 
+  final sheet = find.byType(BottomSheet);
+  final scan = find.descendant(of: sheet, matching: find.text('扫描配对二维码'));
+  expect(scan, findsOneWidget);
+  expect(find.byType(MobileScanner), findsNothing);
+  expect(
+    find.descendant(of: sheet, matching: find.byType(SegmentedButton<String>)),
+    findsNothing,
+  );
   expect(find.text('粘贴配对信息'), findsNothing);
-  await tester.tap(find.text('扫描配对二维码'));
+  await tester.tap(scan);
   await tester.pumpAndSettle();
   expect(find.byType(MobileScanner), findsOneWidget);
   scanner.captures.add(

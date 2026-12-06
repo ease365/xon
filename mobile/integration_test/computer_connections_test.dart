@@ -27,7 +27,7 @@ Future<void> waitFor(WidgetTester tester, bool Function() ready) async {
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  testWidgets('native legacy migration, add, switch and scoped removal', (
+  testWidgets('native migration, relay pairing, switching and removal', (
     tester,
   ) async {
     const storage = FlutterSecureStorage(
@@ -48,7 +48,12 @@ void main() {
       '工作电脑',
       relay: RelayIdentity(Uri.https('relay.example.test'), 'a' * 64, 'r' * 43),
     );
-    final home = ComputerBackend('home.test', 'B' * 64, '家里电脑');
+    final home = ComputerBackend(
+      'home.test',
+      'B' * 64,
+      '家里电脑',
+      relay: RelayIdentity(Uri.https('relay.example.test'), 'b' * 64, 's' * 43),
+    );
     await storage.write(
       key: 'xon_host',
       value: jsonEncode(work.identity.toJson()),
@@ -73,9 +78,10 @@ void main() {
       await waitFor(tester, () => c.identity?.usingRelay == false && c.online);
       await tester.tap(find.text('添加开发主机'));
       await tester.pumpAndSettle();
-      await scanPairingCode(tester, home.pairing);
+      await scanPairingCode(tester, home.relayPairing);
       await waitFor(tester, () => find.text('开始使用').evaluate().isNotEmpty);
       expect(c.identity?.fingerprint, home.prefix);
+      expect(c.identity?.usingRelay, isTrue);
       expect(c.online, isTrue);
       await tester.tap(find.text('开始使用'));
       await tester.pumpAndSettle();

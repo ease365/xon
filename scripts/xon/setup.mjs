@@ -213,7 +213,7 @@ function finishConnection(root, ui, interactive, transport) {
     } else {
       run(root, 'scripts/xon.mjs', ['start']);
     }
-    ui.line(`在手机 Xon 中打开「连接开发主机」或「添加开发主机」，选择「${relay ? 'Xon 中继' : '局域网'}」并扫描下方二维码。`);
+    ui.line('在手机 Xon 中打开「连接开发主机」或「添加开发主机」，点击「扫描配对二维码」并扫描下方二维码。');
     run(root, 'scripts/xon.mjs', ['pair', ...pairArgs]);
     return;
   }

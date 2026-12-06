@@ -900,17 +900,14 @@ class ChatController extends ChangeNotifier {
   static List<Json> _list(dynamic value) => value is List
       ? value.map((e) => Map<String, dynamic>.from(e as Map)).toList()
       : [];
-  Future<void> pair(String text, {String? transport}) => _changeComputer((
-    pairings,
-  ) async {
+  Future<void> pair(String text) => _changeComputer((pairings) async {
     final payload = jsonDecode(text) as Json;
     if (payload['type'] != 'xon-pair' ||
         payload['protocolVersion'] != 1 ||
         payload['secret'] is! String) {
       throw const FormatException('请使用开发主机生成的 Xon 配对信息');
     }
-    var target = ServerIdentity.fromJson(payload);
-    if (transport != null) target = target.withTransport(transport);
+    final target = ServerIdentity.fromJson(payload);
     await _saveComputerView();
     final existing = pairings.computers
         .where((computer) => computer.fingerprint == target.fingerprint)
