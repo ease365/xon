@@ -22,7 +22,7 @@ void main() {
         ..conversations = [
           {'id': 'c1', 'title': '我的对话'},
         ]
-        ..online = true
+        ..connection.setStateForTesting(online: true)
         ..conversationTitles = true
         ..conversationDeletion = true;
       addTearDown(c.dispose);
@@ -48,7 +48,9 @@ void main() {
       expect(c.conversationId, 'c1');
       expect(c.draft, '保留草稿');
       expect(tester.testTextInput.isVisible, isFalse);
-      c.activeRun = {'id': 'running', 'status': 'running'};
+      c.runs = [
+        {'id': 'running', 'status': 'running'},
+      ];
       c.refresh();
       await tester.pump();
       await tester.tap(find.byTooltip('对话操作'));
@@ -136,7 +138,7 @@ void main() {
           Uri.parse('https://192.168.0.103:8765'),
           'A' * 64,
         )
-        ..online = true;
+        ..connection.setStateForTesting(online: true);
       addTearDown(c.dispose);
       await tester.pumpWidget(XonApp(controller: c));
       await tester.pumpAndSettle();
@@ -145,10 +147,18 @@ void main() {
       expect(find.byType(ComputerConnectionSheet), findsOneWidget);
       expect(find.widgetWithText(XonSheetHeader, '主机连接'), findsOneWidget);
       expect(find.byTooltip('关闭主机连接'), findsOneWidget);
+      for (final label in ['局域网/VPN', 'Xon 中继']) {
+        final text = tester.widget<Text>(find.text(label));
+        expect(text.maxLines, 1);
+        expect(
+          find.ancestor(of: find.text(label), matching: find.byType(FittedBox)),
+          findsOneWidget,
+        );
+      }
       expect(find.text('重命名对话'), findsNothing);
       expect(find.text('自动播报新回复和问题'), findsNothing);
-      c.online = false;
-      c.connectionFailed = true;
+      c.connection.setStateForTesting(online: false);
+      c.connection.setStateForTesting(failed: true);
       c.refresh();
       await tester.pump();
       expect(

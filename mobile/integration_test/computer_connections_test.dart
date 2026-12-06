@@ -69,7 +69,7 @@ void main() {
       expect((await store.read()).active?.transport, 'relay');
       expect(c.draft, '工作草稿');
       expect(c.savedComputers, hasLength(1));
-      await tester.tap(find.text('局域网 / VPN 直连'));
+      await tester.tap(find.text('局域网/VPN'));
       await waitFor(tester, () => c.identity?.usingRelay == false && c.online);
       await tester.tap(find.text('添加开发主机'));
       await tester.pumpAndSettle();
@@ -121,9 +121,18 @@ void main() {
       );
       await tester.tap(find.byTooltip('管理家里电脑'));
       await tester.pumpAndSettle();
+      final menu = find.byKey(const ValueKey('action-menu-surface'));
+      expect(
+        find.descendant(
+          of: menu,
+          matching: find.byIcon(Icons.delete_outline_rounded),
+        ),
+        findsOneWidget,
+      );
       await tester.tap(find.text('移除此主机'));
       await tester.pumpAndSettle();
       expect(find.text('移除这台主机？'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, '移除'), findsOneWidget);
       await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
       expect(c.savedComputers, hasLength(2));

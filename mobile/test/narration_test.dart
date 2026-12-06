@@ -264,7 +264,7 @@ void main() {
     expect(c.pending?['voiceSessionId'], 'a' * 32);
     expect(c.pending?['clientRequestId'], original['clientRequestId']);
     api.loseSubmission = false;
-    c.online = true;
+    c.connection.setStateForTesting(online: true);
     await c.retryPending();
     await flush();
     expect(api.submissions.last['voiceSessionId'], original['voiceSessionId']);

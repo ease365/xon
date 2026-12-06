@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { openSync, closeSync } from 'node:fs';
+import { ReadStream } from 'node:tty';
 import { optionalJson, configFile, hasVoiceConfiguration } from './xon/environment.mjs';
 import { runningDataDirectory } from './xon/service-instance.mjs';
 import { requireIdle, requireDatabaseVersion } from './xon/service-state.mjs';
@@ -14,6 +15,46 @@ import { ensureVoiceComponent, ensureReleaseComponents } from './xon/components.
 import { sameTree } from './xon/same-tree.mjs';
 import { ensureUpstreamDependencies } from './xon/upstream-dependencies.mjs';
 import { installMessage, installRule } from './xon/install-output.mjs';
+import { SetupCancelled, terminalUI } from './xon/terminal-ui.mjs';
+
+async function offerUpgradeRestart(current, destination, launcher) {
+  const later = () => installMessage('✓ 升级完成，保留现有配置；服务未重启。任务结束后可运行 xon restart 启用新版。');
+  if (!process.stdout.isTTY) return later();
+
+  let input;
+  let ui;
+  try {
+    const path = configFile();
+    const config = await optionalJson(path);
+    if (!config) return later();
+    const runningDirectory = await runningDataDirectory(path);
+    if (!runningDirectory) return later();
+    await requireIdle(config, runningDirectory);
+
+    input = new ReadStream(openSync('/dev/tty', 'r+'));
+    ui = terminalUI({ input });
+    ui.line('重启会中断正在执行的任务。有活动任务或待确认操作时，Xon 会拒绝重启。');
+    const action = await ui.select('现在重启电脑端服务以启用新版？', [
+      { value: 'later', label: '稍后重启' },
+      { value: 'restart', label: '现在重启' },
+    ]);
+    if (action !== 'restart') return later();
+    if (await readlink(current) !== destination || await runningDataDirectory(path) !== runningDirectory) {
+      installMessage('! 已安装版本或服务状态发生变化，已取消本次重启。');
+      return later();
+    }
+
+    const result = spawnSync(launcher, ['restart'], { stdio: 'inherit' });
+    if (result.status === 0) installMessage('✓ 服务已重启，新版已启用。');
+    else installMessage('! 新版已安装，重启未完成。请运行 xon status 查看服务状态。');
+  } catch (error) {
+    if (!(error instanceof SetupCancelled)) installMessage(`! ${error.message}`);
+    later();
+  } finally {
+    ui?.close();
+    input?.destroy();
+  }
+}
 
 async function main() {
   const [candidate, repository, tag, digest, archiveDirectory, preparedPlan, preparedDigest] = process.argv.slice(2);
@@ -39,7 +80,7 @@ async function main() {
     const config = await optionalJson(path);
     if (!config) return;
     await requireDatabaseVersion(config, manifest.databaseSchema, true);
-    requireIdle(config, await runningDataDirectory(path));
+    await requireIdle(config, await runningDataDirectory(path));
   };
   await checkDatabase();
   const root = resolve(process.env.XON_INSTALL_DIR ?? join(homedir(), '.local/share/xon'));
@@ -49,6 +90,7 @@ async function main() {
   const marker = join(root, 'installation.json'), current = join(root, 'current'), launcher = join(bin, 'xon');
   const lock = join(root, 'install.lock');
   let firstInstall = false;
+  let destination;
   try { await mkdir(lock, { mode: 0o700 }); }
   catch (error) {
     if (error.code !== 'EEXIST') throw error;
@@ -93,7 +135,7 @@ async function main() {
     if (manifest.format === 4) await ensureUpstreamDependencies(stage, manifest.dependencies, 'base', dependencyOptions);
     const withVoice = await hasVoiceConfiguration();
     if (manifest.format >= 2 && withVoice) await ensureVoiceComponent(stage, dependencyOptions);
-    let destination = releasePath;
+    destination = releasePath;
     if (installed?.digest === digest && previousPath?.startsWith(releasePath + '-') &&
         dirname(previousPath) === releases && await sameTree(stage, previousPath)) {
       destination = previousPath;
@@ -125,7 +167,6 @@ async function main() {
       installMessage(`当前终端请执行：export PATH=${shellQuote(bin)}:"$PATH"`);
       installMessage(`或直接运行 ${launcher}。新终端会加载已保存的路径。`);
     }
-    if (!firstInstall) installMessage('✓ 升级完成，保留现有配置；服务未重启。任务结束后可运行 xon restart 启用新版。');
   } catch (error) {
     if (moved) {
       if (previous) { const rollback = `${current}.${randomUUID()}.tmp`; await symlink(previous, rollback); await rename(rollback, current); }
@@ -139,7 +180,8 @@ async function main() {
     throw error;
   } finally { if (stage) await rm(stage, { recursive: true, force: true }); await rm(lock, { recursive: true, force: true }); }
   installRule();
-  if (firstInstall && process.stdout.isTTY && process.env.XON_NO_SETUP !== '1') {
+  if (!firstInstall) return offerUpgradeRestart(current, destination, launcher);
+  if (process.stdout.isTTY && process.env.XON_NO_SETUP !== '1') {
     let terminal;
     try {
       terminal = openSync('/dev/tty', 'r+');
@@ -148,7 +190,7 @@ async function main() {
       if (result.status !== 0) console.log('Xon 已安装；配置尚未完成，随时运行 xon setup 继续。');
     } catch { console.log(`没有可用交互终端，稍后运行 ${launcher} setup。`); }
     finally { if (terminal !== undefined) closeSync(terminal); }
-  } else if (firstInstall) console.log(`接下来运行：${launcher} setup → xon start → xon pair`);
+  } else console.log(`接下来运行：${launcher} setup → xon start → xon pair`);
 }
 try { await main(); }
 catch (error) { console.error(error.message); process.exitCode = 1; }

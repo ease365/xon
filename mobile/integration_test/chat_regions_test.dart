@@ -102,18 +102,18 @@ void main() {
           final originalTitle = c.conversations.single['title'];
           c.conversations.single['title'] = '整理登录模块';
           c.workspaces.single['name'] = 'stock';
-          c.online = true;
+          c.connection.setStateForTesting(online: true);
           c.refresh();
           await tester.pumpAndSettle();
           await preview('HEADER_SHORT');
-          c.online = false;
-          c.connectionFailed = true;
+          c.connection.setStateForTesting(online: false);
+          c.connection.setStateForTesting(failed: true);
           c.refresh();
           await tester.pumpAndSettle();
           await preview('HEADER_FAILED');
           c.conversations.single['title'] = originalTitle;
           c.workspaces.single['name'] = projectName;
-          c.connectionFailed = false;
+          c.connection.setStateForTesting(failed: false);
           c.refresh();
           await tester.pumpAndSettle();
         }

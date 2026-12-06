@@ -1,0 +1,51 @@
+name: Check
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xon-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  server-and-relay:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.22.3'
+          cache: npm
+      - run: ONNXRUNTIME_NODE_INSTALL=skip npm ci
+      - run: npm run build
+      - run: node --import tsx --test --test-concurrency=1 server/test/*.test.ts
+      - run: npm run test:scripts
+      - run: npm run test --workspace @xon/relay
+
+  mobile:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.22.3'
+          cache: npm
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: stable
+          cache: true
+      - run: ONNXRUNTIME_NODE_INSTALL=skip npm ci
+      - run: npm run check:mobile
+        env:
+          PUB_HOSTED_URL: https://pub.flutter-io.cn

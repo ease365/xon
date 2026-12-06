@@ -1,5 +1,10 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:xon/controller.dart';
 import 'package:xon/data.dart';
+import 'package:xon/features/chat/conversation_runs.dart';
+import 'package:xon/features/chat/conversation_sync.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/server_api.dart' show Api, UnreachableApi;
@@ -19,6 +24,66 @@ class TimedApi extends Api {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('shared replay keeps a reply active through questions and only a terminal event closes the run', () {
+    final events = (jsonDecode(
+      File('../test/shared/run-events-v1.json').readAsStringSync(),
+    ) as List).cast<Json>();
+    final sync = ConversationSync()..conversationId = 'conversation';
+    addTearDown(sync.dispose);
+    final projection = ConversationRuns()
+      ..accept({'id': 'run', 'status': 'running'});
+
+    for (final (index, event) in events.indexed) {
+      expect(sync.accept(event), SyncEventAction.apply);
+      projection.apply(event);
+      expect(sync.accept(event), SyncEventAction.ignore);
+      expect(
+        projection.active?['status'],
+        ['running', 'waiting_input', 'running', 'running', null][index],
+      );
+      if (event['type'] == 'question.requested') {
+        expect(
+          projection.interactions.single['input']['questions'][0]['question'],
+          '继续检查？',
+        );
+      } else {
+        expect(projection.interactions, isEmpty);
+      }
+    }
+    // A delayed send response cannot put a finished run back in the active slot.
+    projection.accept({
+      'id': 'run',
+      'status': 'queued',
+      'requestId': 'request',
+    });
+    expect(projection.active, isNull);
+    expect(projection.runs.single['status'], 'completed');
+    expect(projection.runs.single['requestId'], 'request');
+    expect(projection.runs.single['fileChanges']['total'], 0);
+    expect(sync.seq, events.last['seq']);
+  });
+  test('a terminal submit replay closes the run before its event catch-up', () {
+    final projection = ConversationRuns()
+      ..restore(
+        [
+          {'id': 'run', 'status': 'waiting_input'},
+        ],
+        [
+          {'runId': 'run', 'status': 'pending'},
+        ],
+      )
+      ..accept({'id': 'run', 'status': 'failed', 'error': 'execution_failed'})
+      ..apply({
+        'type': 'run.queued',
+        'runId': 'run',
+        'payload': <String, dynamic>{},
+      });
+    expect(projection.active, isNull);
+    expect(projection.interactions, isEmpty);
+    expect(projection.runs.single['status'], 'failed');
+    expect(projection.runs.single['error'], 'execution_failed');
+    expect(projection.runs.single['endedAt'], isNull);
+  });
   test('completed turns release sending while background notices survive events and offline cache', () async {
     final api = BackgroundApi(), cache = MemoryCache();
     final identity = MemoryIdentity()

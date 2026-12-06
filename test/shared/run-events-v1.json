@@ -1,0 +1,35 @@
+[
+  {
+    "eventId": "event-1", "conversationId": "conversation", "runId": "run",
+    "schemaVersion": 1, "seq": 1, "createdAt": "2026-01-01T00:00:01Z",
+    "type": "message.completed", "payload": { "messageId": "m1", "text": "检查完成" }
+  },
+  {
+    "eventId": "event-2", "conversationId": "conversation", "runId": "run",
+    "schemaVersion": 1, "seq": 2, "createdAt": "2026-01-01T00:00:02Z",
+    "type": "question.requested",
+    "payload": {
+      "interaction": {
+        "id": "question", "conversationId": "conversation", "runId": "run",
+        "kind": "question", "status": "pending", "digest": "digest",
+        "input": { "questions": [{ "question": "继续检查？", "options": [{ "label": "继续" }] }] }
+      }
+    }
+  },
+  {
+    "eventId": "event-3", "conversationId": "conversation", "runId": "run",
+    "schemaVersion": 1, "seq": 3, "createdAt": "2026-01-01T00:00:03Z",
+    "type": "interaction.resolved",
+    "payload": { "id": "question", "status": "resolved", "decision": { "allow": true, "answers": { "继续检查？": "继续" } } }
+  },
+  {
+    "eventId": "event-4", "conversationId": "conversation", "runId": "run",
+    "schemaVersion": 1, "seq": 4, "createdAt": "2026-01-01T00:00:04Z",
+    "type": "files.summary", "payload": { "total": 0 }
+  },
+  {
+    "eventId": "event-5", "conversationId": "conversation", "runId": "run",
+    "schemaVersion": 1, "seq": 5, "createdAt": "2026-01-01T00:00:05Z",
+    "type": "run.completed", "payload": {}
+  }
+]

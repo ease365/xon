@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { createServer } from 'node:net';
+import { createConnection, createServer } from 'node:net';
 import { optionalJson } from './environment.mjs';
 
 export function probeServicePort(host, port) {
@@ -15,6 +15,28 @@ export function probeServicePort(host, port) {
       server.close(error => error ? reject(error) : resolve(boundPort));
     });
   });
+}
+
+export async function reserveManagedShutdown(path) {
+  const socket = createConnection(path);
+  socket.on('error', () => socket.destroy());
+  socket.setTimeout(5000, () => socket.destroy());
+  try {
+    const response = await new Promise((resolve, reject) => {
+      socket.once('data', resolve);
+      socket.once('close', () => reject(new Error('无法核对运行中的服务，已取消停止或重启。')));
+    });
+    socket.setTimeout(0);
+    const result = response.toString();
+    if (result === 'b') { socket.destroy(); return; }
+    if (result !== 'r') {
+      throw new Error('无法核对运行中的服务，已取消停止或重启。');
+    }
+    return socket;
+  } catch (error) {
+    socket.destroy();
+    throw error;
+  }
 }
 
 export function serviceRuntime(configPath) {

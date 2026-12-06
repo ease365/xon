@@ -18,21 +18,14 @@ import 'features/projects/project_conversation_catalog.dart';
 import 'features/voice/voice_conversation_controller.dart';
 import 'features/voice/livekit_speech.dart';
 import 'features/projects/history_sync_controller.dart';
-
-const activeStatuses = {
-  'queued',
-  'starting',
-  'running',
-  'waiting_input',
-  'waiting_approval',
-  'cancelling',
-};
+import 'features/chat/conversation_runs.dart';
 
 class ChatController extends ChangeNotifier {
   final LocalCache cache;
   final IdentityStore identities;
   late final ConnectionController connection;
   final conversationSync = ConversationSync();
+  final _conversationRuns = ConversationRuns();
   late final ConversationCache conversationCache;
   late final ServerApi Function(ServerIdentity) apiFactory;
   final ConnectionDiagnostics diagnostics;
@@ -154,9 +147,7 @@ class ChatController extends ChangeNotifier {
         if (run['voiceSessionId'] != null) {
           voiceConversation.livekit.expectNarration(run['id'] as String);
         }
-        activeRun = run;
-        runs.removeWhere((r) => r['id'] == run['id']);
-        runs.add(run);
+        _conversationRuns.accept(run);
         final conversation = conversations
             .where((c) => c['id'] == conversationId)
             .firstOrNull;
@@ -261,7 +252,7 @@ class ChatController extends ChangeNotifier {
       check();
       composer.cancelDraft();
       _invalidateConnection();
-      online = false;
+      connection.goOffline();
       conversationSync.invalidate();
       await conversationSync.cancel();
       check();
@@ -286,16 +277,13 @@ class ChatController extends ChangeNotifier {
   bool get sending => composer.sending;
   set sending(bool value) => composer.sending = value;
   bool get online => connection.online;
-  set online(bool value) => connection.online = value;
   bool get connecting => connection.connecting;
-  set connecting(bool value) => connection.connecting = value;
   bool get _eventsReady => conversationSync.ready;
   set _eventsReady(bool value) => conversationSync.ready = value;
   bool get taskStateConfirmed => online && _eventsReady;
   Duration _serverOffset = Duration.zero;
   DateTime get serverNow => DateTime.now().toUtc().add(_serverOffset);
   bool get connectionFailed => connection.failed;
-  set connectionFailed(bool value) => connection.failed = value;
   bool get _recovering => connection.recovering;
   int get _retry => connection.retryCount;
   static const _maxRetries = ConnectionController.maxRetries;
@@ -745,13 +733,13 @@ class ChatController extends ChangeNotifier {
   set conversations(List<Json> value) => catalog.conversations = value;
   List<Json> get workspaces => catalog.workspaces;
   set workspaces(List<Json> value) => catalog.workspaces = value;
-  List<Json> messages = [],
-      narrations = [],
-      reasoning = [],
-      runs = [],
-      interactions = [],
-      tools = [];
-  Json? activeRun;
+  List<Json> messages = [], narrations = [], reasoning = [], tools = [];
+  List<Json> get runs => _conversationRuns.runs;
+  List<Json> get interactions => _conversationRuns.interactions;
+  Json? get activeRun => _conversationRuns.active;
+  @visibleForTesting
+  set runs(List<Json> value) =>
+      _conversationRuns.restore(value.toList(), interactions.toList());
   Json backgroundTasks = {'count': 0, 'state': 'none'};
   Json? get pending => composer.pending;
   set pending(Json? value) => composer.pending = value;
@@ -1226,7 +1214,7 @@ class ChatController extends ChangeNotifier {
         workspaceId = null;
         await newConversation();
         if (!current()) return;
-        online = true;
+        connection.hostReachable();
         _connected();
         return;
       }
@@ -1271,7 +1259,7 @@ class ChatController extends ChangeNotifier {
       await _saveLocal('$_prefix:conversations', conversations);
       if (!current()) return;
       workspaceId ??= workspaces.firstOrNull?['id'] as String?;
-      online = true;
+      connection.hostReachable();
       _connectionStage = 'snapshot_or_events';
       if (conversationId != null) {
         await select(conversationId!);
@@ -1467,9 +1455,8 @@ class ChatController extends ChangeNotifier {
     if (changed && !restored) {
       messages = [];
       narrations = [];
-      runs = [];
+      _conversationRuns.clear();
       backgroundTasks = {'count': 0, 'state': 'none'};
-      interactions = [];
       tools = [];
       reasoning = [];
       executionEvents = {};
@@ -1478,7 +1465,6 @@ class ChatController extends ChangeNotifier {
       executionLoaded.clear();
       executionLoading.clear();
       executionErrors.clear();
-      activeRun = null;
     }
     executionSummaries = local.summaries;
     final pendingKey = '$_prefix:pending:$id', draftKey = _draftKey;
@@ -1595,15 +1581,12 @@ class ChatController extends ChangeNotifier {
     messages = decoded.messages;
     narrations = decoded.narrations;
     reasoning = decoded.reasoning;
-    interactions = decoded.interactions
-        .where((i) => i['status'] == 'pending')
-        .toList();
     tools = decoded.toolEvents;
     final previousRun = runs.lastOrNull;
-    runs = decoded.runs.map((run) => run.toJson()).toList();
-    activeRun = runs
-        .where((r) => activeStatuses.contains(r['status']))
-        .firstOrNull;
+    _conversationRuns.restore(
+      decoded.runs.map((run) => run.toJson()),
+      decoded.interactions,
+    );
     if (runs.isNotEmpty &&
         (runs.last['status'] == 'failed' ||
             runs.last['status'] == 'interrupted')) {
@@ -1635,7 +1618,7 @@ class ChatController extends ChangeNotifier {
     }
     switch (conversationSync.accept(event)) {
       case SyncEventAction.subscribed:
-        online = true;
+        connection.hostReachable();
         _connected();
         _notify();
         return;
@@ -1657,7 +1640,7 @@ class ChatController extends ChangeNotifier {
       );
     }
     final payload = event['payload'] as Json;
-    _updateRun(event);
+    _conversationRuns.apply(event);
     if (type == 'session.background') {
       backgroundTasks = Map<String, dynamic>.from(payload);
     } else if (type == 'session.bound') {
@@ -1732,38 +1715,25 @@ class ChatController extends ChangeNotifier {
           : '${message['text']}${payload['text']}';
       message['complete'] = type == 'message.completed' ? 1 : 0;
       if (type == 'message.completed') {
-        final run = runs.where((r) => r['id'] == event['runId']).firstOrNull;
+        final run = _conversationRuns.forId(event['runId']);
         if (run?['voiceSessionId'] == null) {
           _read(message['text'] as String, event['runId'] as String?);
         }
       }
-    } else if (type == 'question.requested' || type == 'approval.requested') {
-      interactions.add(payload['interaction'] as Json);
+    } else if (type == 'question.requested') {
       final interaction = payload['interaction'] as Json;
-      if (type == 'question.requested') {
-        final questions = (interaction['input'] as Json)['questions'] as List;
-        _read(
-          questions.map((q) => q['question'] as String).join('。'),
-          event['runId'] as String?,
-        );
-      }
+      final questions = (interaction['input'] as Json)['questions'] as List;
+      _read(
+        questions.map((q) => q['question'] as String).join('。'),
+        event['runId'] as String?,
+      );
     } else if (type == 'interaction.resolved') {
-      interactions.removeWhere((i) => i['id'] == payload['id']);
       _approvalNote();
     } else if (type == 'tool.started' || type == 'tool.completed') {
       tools.add(event);
-    } else if (type == 'files.summary') {
-      final run = runs.where((r) => r['id'] == event['runId']).firstOrNull;
-      if (run != null) run['fileChanges'] = payload;
-    } else if (type == 'model.effective') {
-      final run = runs.where((r) => r['id'] == event['runId']).firstOrNull;
-      if (run != null) run['effectiveModel'] = payload['model'];
-    } else if (type == 'run.completed' ||
-        type == 'run.cancelled' ||
-        type == 'run.failed' ||
-        type == 'run.interrupted') {
-      activeRun = null;
-      interactions = [];
+    } else if (type is String &&
+        type.startsWith('run.') &&
+        terminalStatuses.contains(type.substring(4))) {
       if (type != 'run.completed' && dialogueActive) {
         voiceConversation.taskFailure = {
           'runId': event['runId'],
@@ -1776,92 +1746,15 @@ class ChatController extends ChangeNotifier {
       if (type == 'run.failed' || type == 'run.interrupted') {
         error = '任务${type == 'run.failed' ? '失败' : '中断'}，当前文字可能不完整，可以检查后继续对话。';
       }
-    } else if (type == 'run.queued' ||
-        type == 'run.started' ||
-        type == 'run.starting' ||
-        type == 'run.cancelling') {
-      if (type == 'run.queued') {
-        effectiveApprovalMode = null;
-        approvalModeNote = null;
+    } else if (type == 'run.queued') {
+      effectiveApprovalMode = null;
+      approvalModeNote = null;
+      if (payload['voiceSessionId'] != null && dialogueActive) {
+        voiceConversation.livekit.expectNarration(event['runId'] as String);
       }
     }
     _cacheCurrent();
     _notify();
-  }
-
-  void _updateRun(Json event) {
-    final type = event['type'] as String;
-    var status = switch (type) {
-      'run.started' => 'running',
-      'run.queued' ||
-      'run.starting' ||
-      'run.cancelling' ||
-      'run.completed' ||
-      'run.failed' ||
-      'run.cancelled' ||
-      'run.interrupted' => type.substring(4),
-      'question.requested' => 'waiting_input',
-      'approval.requested' => 'waiting_approval',
-      'interaction.resolved' => 'running',
-      _ => null,
-    };
-    final progress =
-        status != null ||
-        const {
-          'message.delta',
-          'message.completed',
-          'reasoning.delta',
-          'reasoning.completed',
-          'tool.started',
-          'tool.completed',
-          'run.progress',
-        }.contains(type);
-    final id = event['runId'];
-    if (!progress || id is! String) return;
-    var run = runs.where((r) => r['id'] == id).firstOrNull;
-    if (run == null) {
-      run = {'id': id, 'status': status ?? 'running'};
-      runs.add(run);
-    }
-    if (type == 'interaction.resolved') {
-      if (!activeStatuses.contains(run['status']) ||
-          run['status'] == 'cancelling') {
-        return;
-      }
-      final remaining = interactions.where(
-        (i) => i['runId'] == id && i['id'] != (event['payload'] as Json)['id'],
-      );
-      status = remaining.any((i) => i['kind'] == 'question')
-          ? 'waiting_input'
-          : remaining.isNotEmpty
-          ? 'waiting_approval'
-          : 'running';
-    }
-    if (status != null) run['status'] = status;
-    final at = event['createdAt'];
-    if (type == 'run.queued' && at is String && run['createdAt'] == null) {
-      run['createdAt'] = at;
-    }
-    if (type == 'run.queued') {
-      run['model'] = (event['payload'] as Json)['model'];
-      run['voiceSessionId'] = (event['payload'] as Json)['voiceSessionId'];
-      if (run['voiceSessionId'] != null && dialogueActive) {
-        voiceConversation.livekit.expectNarration(id);
-      }
-    }
-    run['lastActivityType'] = type;
-    if (type == 'run.progress') run['progress'] = event['payload'];
-    if (at is String) run['lastActivityAt'] = at;
-    if (const {
-      'completed',
-      'failed',
-      'cancelled',
-      'interrupted',
-    }.contains(status)) {
-      run['error'] = (event['payload'] as Json)['reason'];
-      run['endedAt'] = run['error'] == 'host_restarted' ? null : at;
-    }
-    if (activeStatuses.contains(run['status'])) activeRun = run;
   }
 
   void _cacheCurrent() {
@@ -2006,7 +1899,7 @@ class ChatController extends ChangeNotifier {
       selectedModel = 'default';
       messages = [];
       narrations = [];
-      runs = [];
+      _conversationRuns.clear();
       backgroundTasks = {'count': 0, 'state': 'none'};
       reasoning = [];
       executionEvents = {};
@@ -2016,8 +1909,7 @@ class ChatController extends ChangeNotifier {
       executionLoading.clear();
       executionErrors.clear();
       tools = [];
-      interactions = [];
-      activeRun = pending = null;
+      pending = null;
       draft = '';
       draftAttachments = [];
       draftSource = 'text';
@@ -2051,7 +1943,7 @@ class ChatController extends ChangeNotifier {
     selectedModel = 'default';
     messages = [];
     narrations = [];
-    runs = [];
+    _conversationRuns.clear();
     backgroundTasks = {'count': 0, 'state': 'none'};
     tools = [];
     reasoning = [];
@@ -2061,8 +1953,6 @@ class ChatController extends ChangeNotifier {
     executionLoaded.clear();
     executionLoading.clear();
     executionErrors.clear();
-    interactions = [];
-    activeRun = null;
     pending = null;
     approvalMode = identity == null || approvalModesAvailable
         ? 'assist'
@@ -2260,7 +2150,7 @@ class ChatController extends ChangeNotifier {
 
   Future<void> foreground(bool value) async {
     if (value == _foreground && online) return;
-    connection.foreground = value;
+    connection.setForeground(value);
     _connectionLog('foreground');
     if (value) {
       if (!connectionFailed) {
@@ -2271,7 +2161,7 @@ class ChatController extends ChangeNotifier {
       _invalidateConnection();
       conversationSync.invalidate();
       final cancellation = conversationSync.cancel();
-      online = false;
+      connection.goOffline();
       await endVoiceConversation('App 已进入后台，语音对话已停止。');
       await cancellation;
       await conversationCache.flush().catchError(_cacheFailure);
@@ -2493,7 +2383,7 @@ class ChatController extends ChangeNotifier {
     _workspaceGeneration++;
     messages = [];
     narrations = [];
-    runs = [];
+    _conversationRuns.clear();
     backgroundTasks = {'count': 0, 'state': 'none'};
     tools = [];
     reasoning = [];
@@ -2503,13 +2393,11 @@ class ChatController extends ChangeNotifier {
     executionLoaded.clear();
     executionLoading.clear();
     executionErrors.clear();
-    interactions = [];
     conversationId = null;
     workspaceId = null;
     draft = '';
     draftSource = 'unknown';
     pending = null;
-    activeRun = null;
     error = null;
     _cacheNotice = null;
     _localRecoveryGeneration = null;

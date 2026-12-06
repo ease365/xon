@@ -33,7 +33,17 @@ test('Server and snapshot responses conform to the mobile shared wire samples', 
   const conversation = store.createConversation('project', '检查项目');
   const {run} = coordinator.submit(conversation.id, 'request-1', '检查项目', phone.deviceId);
   await until(() => adapter.calls.length === 1);
+  const beforeReply = store.eventCursor(conversation.id);
   adapter.emit({type:'message.completed', payload:{messageId:'m1', text:'检查完成'}});
+  const answered = adapter.ask({
+    toolUseId: 'test-question', toolName: 'AskUserQuestion',
+    input: { questions: [{ question: '继续检查？', options: [{ label: '继续' }] }] },
+  });
+  const question = store.snapshot(conversation.id).interactions[0]!;
+  const decision = { allow: true, answers: { '继续检查？': '继续' } };
+  coordinator.respond(question.id, question.digest, decision, phone.deviceId);
+  assert.deepEqual(await answered, decision);
+  assert.equal(store.run(run.id).status, 'running');
   adapter.finish({cancelled:false});
   await until(() => store.run(run.id).status === 'completed');
   const snapshot = (await app.inject({url:`/v1/conversations/${conversation.id}/snapshot`, headers})).json();
@@ -42,4 +52,13 @@ test('Server and snapshot responses conform to the mobile shared wire samples', 
   assert.equal(snapshot.runs[0].requestId, 'request-1');
   assert.equal(snapshot.runs[0].status, 'completed');
   assert.equal(snapshot.messages.find((m: {role:string}) => m.role === 'assistant').text, '检查完成');
+  const { events } = (await app.inject({ url: `/v1/conversations/${conversation.id}/events?afterSeq=${beforeReply}`, headers })).json();
+  const sample = await fixture('run-events');
+  assert.deepEqual(events.map((event: { type: string }) => event.type), sample.map((event: { type: string }) => event.type));
+  for (const [index, example] of sample.entries()) {
+    matchesSample(events[index], example);
+    assert.equal(events[index].seq, beforeReply + example.seq);
+    assert.equal(events[index].runId, run.id);
+  }
+  assert.equal(events[1].payload.interaction.id, events[2].payload.id);
 });

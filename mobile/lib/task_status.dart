@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import 'controller.dart' show activeStatuses;
+import 'features/chat/conversation_runs.dart' show activeStatuses;
 import 'data.dart';
 import 'file_changes.dart';
 import 'features/chat/presentation/chat_palette.dart' show muted;

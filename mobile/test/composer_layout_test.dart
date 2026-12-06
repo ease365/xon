@@ -82,7 +82,7 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       final c = ComposerController()
-        ..online = true
+        ..connection.setStateForTesting(online: true)
         ..workspaceId = 'w1';
       addTearDown(c.dispose);
       await tester.pumpWidget(XonApp(controller: c));
@@ -120,7 +120,9 @@ void main() {
       expect(tester.getSize(box).height, greaterThan(emptyHeight));
       await tester.tap(find.byTooltip('发送'));
       expect(c.sent, 1);
-      c.activeRun = {'id': 'r1', 'status': 'running'};
+      c.runs = [
+        {'id': 'r1', 'status': 'running'},
+      ];
       c.refresh();
       await tester.pump();
       await tester.tap(find.byTooltip('停止任务'));
@@ -134,7 +136,7 @@ void main() {
     (tester) async {
       final c = ComposerController()
         ..identity = ServerIdentity(Uri.parse('https://host.test'), 'A' * 64)
-        ..online = true
+        ..connection.setStateForTesting(online: true)
         ..voiceConfigured = true
         ..workspaceId = 'p';
       addTearDown(c.dispose);
@@ -194,7 +196,7 @@ void main() {
       final c = ComposerController()
         ..approvalMode = 'full'
         ..approvalModesAvailable = true
-        ..online = true
+        ..connection.setStateForTesting(online: true)
         ..modelSelectionAvailable = true
         ..models = [
           {'value': 'default', 'resolvedModel': 'deepseek-flash[1m]'},

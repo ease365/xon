@@ -9,7 +9,7 @@ export class HistorySyncService {
   private jobs = new Map<string, { abort: AbortController; done: Promise<void> }>();
   private locked = new Set<string>();
   private closing = false;
-  constructor(private store: Store, private adapter: AgentAdapter, private workspace: (id: string) => Workspace, private unlocked?: () => void) { store.history.recover(); }
+  constructor(private store: Store, private adapter: AgentAdapter, private workspace: (id: string) => Workspace, private assertAcceptingWork: () => void, private unlocked?: () => void) { store.history.recover(); }
   available(provider: import('../domain/types.js').Provider) { return this.adapter.canSyncHistory?.(provider) ?? !!this.adapter.historyReader; }
   private reader(workspace: Workspace) {
     if (!this.available(workspaceProvider(workspace)) || !this.adapter.historyReader) throw new DomainError('history_unavailable', 503);
@@ -18,7 +18,7 @@ export class HistorySyncService {
   assertUnlocked(id: string) { if (this.locked.has(id)) throw new DomainError('history_sync_busy', 409); }
   workspaceBusy(id: string) { return this.store.history.workspaceBusy(id); }
   start(workspace: Workspace, deviceId: string, requestId: string) {
-    if (this.closing) throw new DomainError('host_stopping', 503);
+    this.assertAcceptingWork();
     const reader = this.reader(workspace);
     const result = this.store.history.createJob(workspace, workspaceProvider(workspace), deviceId, requestId);
     if (!result.replayed) {

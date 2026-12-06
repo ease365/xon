@@ -232,7 +232,7 @@ class _AgentChoice extends StatelessWidget {
       height: 40,
       decoration: BoxDecoration(
         color: switch (provider) {
-          'claude' => const Color(0xfff5ead9),
+          'claude' => Colors.transparent,
           'pi' => const Color(0xffeeedf5),
           'trae' => const Color(0xffe6f5ed),
           _ => Colors.white,

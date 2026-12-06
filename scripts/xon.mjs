@@ -28,7 +28,7 @@ async function main() {
   }
   if (['--version', 'version'].includes(command)) { console.log(`Xon ${release?.version ?? 'development'}`); return; }
   if (['help', '--help', '-h'].includes(command)) {
-    console.log('xon setup [--host IP --port PORT --no-voice]\nxon start | status | stop | restart\nxon pair [https://LAN_IP:PORT] [--transport lan|relay]\nxon relay enable HTTPS_ORIGIN | disable | status\nxon doctor | env\nxon upgrade [VERSION]\nxon autostart enable | disable | status\n\nstart 重复执行不会重启；安装/升级不启动服务，自启动需显式启用。'); return;
+    console.log('xon setup [--host IP --port PORT --no-voice]\nxon start | status | stop | restart\nxon pair [https://LAN_IP:PORT] [--transport lan|relay]\nxon relay enable HTTPS_ORIGIN | disable | status\nxon doctor | env\nxon upgrade [VERSION]\nxon autostart enable | disable | status\n\nstart 重复执行不会重启；升级默认稍后重启，自启动需显式启用。'); return;
   }
   if (command === '_check-release') {
     if (!compatibleNode(process.versions.node)) throw new Error('需要 Node.js 22.16+。');

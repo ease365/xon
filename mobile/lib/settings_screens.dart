@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import 'action_menu.dart';
 import 'connection_diagnostics_screen.dart';
 import 'controller.dart';
 import 'data.dart';
@@ -113,7 +114,7 @@ class ComputerConnectionSheet extends StatelessWidget {
   );
 
   static String _transportLabel(bool usingRelay) =>
-      usingRelay ? 'Xon 中继' : '局域网 / VPN 直连';
+      usingRelay ? 'Xon 中继' : '局域网/VPN';
 
   static Uri _connectionAddress(ServerIdentity computer) =>
       computer.usingRelay ? computer.relay!.url : computer.url;
@@ -245,17 +246,17 @@ class ComputerConnectionSheet extends StatelessWidget {
                 segments: [
                   ButtonSegment(
                     value: 'lan',
-                    label: Text(
-                      _transportLabel(false),
-                      textAlign: TextAlign.center,
+                    label: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(_transportLabel(false), maxLines: 1),
                     ),
                     icon: const Icon(Icons.wifi_rounded, size: 16),
                   ),
                   ButtonSegment(
                     value: 'relay',
-                    label: Text(
-                      _transportLabel(true),
-                      textAlign: TextAlign.center,
+                    label: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(_transportLabel(true), maxLines: 1),
                     ),
                     icon: const Icon(Icons.cloud_outlined, size: 16),
                   ),
@@ -304,14 +305,16 @@ class ComputerConnectionSheet extends StatelessWidget {
   }
 
   Widget _computerMenu(BuildContext context, ServerIdentity computer) =>
-      PopupMenuButton<String>(
+      ActionMenuButton(
         tooltip: '管理${controller.savedComputerLabel(computer)}',
         enabled: !controller.changingComputer,
         onSelected: (_) => _confirmRemove(context, computer),
-        itemBuilder: (_) => const [
-          PopupMenuItem(
-            value: 'remove',
-            child: Text('移除此主机', style: TextStyle(color: dangerText)),
+        items: () => [
+          actionMenuItem(
+            'remove',
+            '移除此主机',
+            Icons.delete_outline_rounded,
+            destructive: true,
           ),
         ],
       );
@@ -339,9 +342,9 @@ class ComputerConnectionSheet extends StatelessWidget {
             onPressed: () => Navigator.pop(context, false),
             child: const Text('取消'),
           ),
-          TextButton(
+          FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            style: TextButton.styleFrom(foregroundColor: dangerText),
+            style: destructiveConfirmStyle,
             child: const Text('移除'),
           ),
         ],

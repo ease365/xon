@@ -4,30 +4,41 @@ import { join } from 'node:path';
 
 const { DatabaseSync } = await import('node:sqlite');
 
-/** Read-only administrative check. Never construct Store here: it migrates. */
-export function taskState(config) {
-  const file = config.dataDir && join(config.dataDir, 'xon.sqlite');
-  if (!file || !existsSync(file)) return { runs: 0, background: 0, interactions: 0, historySync: 0, assistant: 0 };
-  const db = new DatabaseSync(file, { readOnly: true });
-  try {
-    const has = name => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
-    const count = sql => Number(Object.values(db.prepare(sql).get())[0]);
-    return {
-      runs: has('runs') ? count("SELECT COUNT(*) FROM runs WHERE status IN ('queued','starting','running','waiting_approval','waiting_input','cancelling')") : 0,
-      background: has('events') ? count("SELECT COALESCE(SUM(COALESCE(json_extract(data,'$.payload.count'),0)),0) FROM (SELECT data,ROW_NUMBER() OVER(PARTITION BY conversationId ORDER BY seq DESC) n FROM events WHERE json_extract(data,'$.type')='session.background') WHERE n=1") : 0,
-      interactions: has('interactions') ? count("SELECT COUNT(*) FROM interactions WHERE json_extract(data,'$.status')='pending'") : 0,
-      assistant: (has('assistant_tasks') ? count("SELECT COUNT(*) FROM assistant_tasks WHERE status IN ('queued','running','waiting','reviewing')") : 0)
-        + (has('assistant_turns') ? count("SELECT COUNT(*) FROM assistant_turns WHERE json_extract(data,'$.status')='received'") : 0),
-      historySync: has('history_sync_jobs') ? count("SELECT COUNT(*) FROM history_sync_jobs WHERE json_extract(data,'$.status') IN ('queued','running')") : 0,
-    };
-  } finally { db.close(); }
+export const serviceBusy = '仍有执行中任务、后台任务、待确认操作、助手事项或历史同步；请在手机完成或停止后重试。';
+
+function databaseFile(directory) {
+  return directory && join(directory, 'xon.sqlite');
 }
-export function requireIdle(config, runningDataDir = config.dataDir) {
+/** Read-only administrative check. Never construct Store here: it migrates. */
+export async function requireIdle(config, runningDataDir = config.dataDir) {
   for (const dataDir of new Set([runningDataDir, config.dataDir])) {
-    const state = taskState({ dataDir });
-    if (Object.values(state).some(n => n > 0)) {
-      throw new Error('仍有执行中任务、后台任务、待确认操作、助手事项或历史同步；请在手机完成或停止后重试。');
-    }
+    const file = databaseFile(dataDir);
+    if (!file || !existsSync(file)) continue;
+    const { hasBlockingWork } = await import('../../server/dist/src/storage/task-activity.mjs');
+    const db = new DatabaseSync(file, { readOnly: true });
+    try { if (hasBlockingWork(db)) throw new Error(serviceBusy); }
+    finally { db.close(); }
+  }
+}
+
+// Older servers cannot reserve intake themselves. Keep a SQLite write
+// reservation through process exit so an idle observation cannot race a commit.
+export async function reserveLegacyShutdown(config, runningDataDir) {
+  const dataDir = runningDataDir ?? config.dataDir;
+  const file = databaseFile(dataDir);
+  if (!file) return () => {};
+  if (!existsSync(file)) throw new Error('无法核对运行中服务的数据库，已取消停止或重启。');
+  if (config.dataDir !== dataDir) await requireIdle(config);
+  const { hasBlockingWork } = await import('../../server/dist/src/storage/task-activity.mjs');
+  const db = new DatabaseSync(file);
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    if (hasBlockingWork(db)) throw new Error(serviceBusy);
+    return () => db.close();
+  } catch (error) {
+    db.close();
+    if (error.errcode === 5) throw new Error(serviceBusy);
+    throw error;
   }
 }
 export async function requireDatabaseVersion(config, expected, allowOlder = false) {

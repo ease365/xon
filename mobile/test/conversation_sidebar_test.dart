@@ -37,7 +37,7 @@ class SidebarController extends ChatController {
 
 SidebarController setup() => SidebarController()
   ..identity = ServerIdentity(Uri.parse('https://192.168.0.103:8765'), 'A' * 64)
-  ..online = true
+  ..connection.setStateForTesting(online: true)
   ..workspaceManagement = true
   ..workspaceId = 'p1'
   ..conversationId = 'c1'
@@ -108,7 +108,7 @@ void main() {
       await open(tester);
       final shortcut = find.byKey(const ValueKey('sidebar-new-project'));
       for (final state in ['offline', 'unsupported', 'sending', 'ready']) {
-        c.online = state != 'offline';
+        c.connection.setStateForTesting(online: state != 'offline');
         c.workspaceManagement = state != 'unsupported';
         c.sending = state == 'sending';
         c.refresh();
@@ -246,8 +246,8 @@ void main() {
         find.descendant(of: footer, matching: find.text('192.168.0.103')),
         findsOneWidget,
       );
-      c.online = false;
-      c.connectionFailed = true;
+      c.connection.setStateForTesting(online: false);
+      c.connection.setStateForTesting(failed: true);
       c.refresh();
       await tester.pumpAndSettle();
       expect(

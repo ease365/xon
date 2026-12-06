@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { Store } from '../storage/store.js';
 import { DomainError, workspaceProvider } from './types.js';
 import type { WorkspaceRegistry } from '../workspaces.js';
-import type { AgentAdapter, AgentHandle, Provider, Decision, InputSource, ApprovalMode, Workspace, Run, ServerEvent } from './types.js';
+import type { AgentAdapter, AgentHandle, Provider, Decision, InputSource, ApprovalMode, CreateConversationInput, Workspace, Run, ServerEvent } from './types.js';
 import { TitleService } from '../services/title-service.js';
 import { RunEventWriter } from '../services/run-event-writer.js';
 import { InteractionService } from '../services/interaction-service.js';
@@ -17,6 +17,7 @@ export class Coordinator {
   readonly events = new EventEmitter();
   private modeUpdates = new Set<string>();
   private stopping = false;
+  private shutdownReserved = false;
   private deletingWorkspaces = new Set<string>();
   private titles: TitleService;
   private writer: RunEventWriter;
@@ -39,7 +40,7 @@ export class Coordinator {
     });
     this.titles = new TitleService(store, adapter, publish, id => this.workspace(id));
     this.interactions = new InteractionService(store, this.writer, interactionTimeoutMs);
-    this.history = new HistorySyncService(store, adapter, id => this.workspace(id), () => this.assistant.pump());
+    this.history = new HistorySyncService(store, adapter, id => this.workspace(id), () => this.assertAcceptingWork(), () => this.assistant.pump());
     this.runs = new RunExecutor(store, adapter, this.writer, this.interactions, id => this.workspace(id), run => {
       this.titles.generate(run);
       this.assistant.pump();
@@ -49,10 +50,19 @@ export class Coordinator {
         store.approval(task.conversationId, task.deviceId).mode, task.model, [], undefined, task.id).run,
       respond: (interaction, decision, save) => this.interactions.respond(interaction.id, interaction.digest, decision, interaction.deviceId, save),
       cancel: id => this.cancel(id),
-    }, id => this.workspace(id));
+    }, id => this.workspace(id), () => this.assertAcceptingWork());
     this.events.on('event', (event: ServerEvent) => {
       void Promise.resolve().then(() => this.assistant.event(event)).catch(() => {});
     });
+  }
+  reserveIdleShutdown(): (() => void) | undefined {
+    if (this.stopping || this.shutdownReserved || this.modeUpdates.size || this.store.hasBlockingWork()) return;
+    // The idle check and the gate execute in one turn of the service event loop.
+    this.shutdownReserved = true;
+    return () => { this.shutdownReserved = false; };
+  }
+  private assertAcceptingWork() {
+    if (this.stopping || this.shutdownReserved) throw new DomainError('host_stopping', 503);
   }
   workspace(id: string, provider?: Provider): Workspace {
     if (this.deletingWorkspaces.has(id)) throw new DomainError('workspace_busy', 409);
@@ -110,6 +120,22 @@ export class Coordinator {
     try { return { models: await this.adapter.listModels(provider) }; }
     catch { throw new DomainError('models_unavailable', 503); }
   }
+  createConversation(input: CreateConversationInput, deviceId: string) {
+    const { provider = 'claude', workspaceId, title, model, autoTitle, approvalMode } = input;
+    this.requireAgent(provider);
+    this.workspace(workspaceId, provider);
+    this.requireSelectableModel(provider, model);
+    const capabilities = this.agents().find(agent => agent.id === provider)?.capabilities;
+    if (approvalMode && approvalMode !== 'ask' && capabilities?.approvalModes === false) {
+      throw new DomainError('approval_mode_unavailable', 409);
+    }
+    return this.store.transaction(() => {
+      const conversation = this.store.createConversation(workspaceId, title, model, autoTitle && capabilities?.titleSuggestions, provider);
+      if (!approvalMode) return conversation;
+      const approval = this.store.setApproval(conversation.id, deviceId, approvalMode, 0);
+      return { ...conversation, approval };
+    });
+  }
   renameConversation(id: string, title: string, revision: number) { return this.titles.renameConversation(id, title, revision); }
   suggestTitle(id: string, deviceId: string, clientRequestId: string, revision: number, model: string) { return this.titles.suggestTitle(id, deviceId, clientRequestId, revision, model); }
   submit(conversationId: string, requestId: string, prompt: string, deviceId: string, inputSource?: InputSource, approvalMode?: ApprovalMode, model?: string, attachmentIds: string[] = [], voiceSessionId?: string, assistantTaskId?: string) {
@@ -117,7 +143,10 @@ export class Coordinator {
     const conversation = this.store.conversation(conversationId);
     this.workspace(conversation.workspaceId, conversation.provider);
     const replay = this.store.runQueries.byRequest(conversationId, requestId);
-    if (!replay) this.history.assertUnlocked(conversationId);
+    if (!replay) {
+      this.assertAcceptingWork();
+      this.history.assertUnlocked(conversationId);
+    }
     if (!replay && voiceSessionId) {
       if (inputSource !== 'voice_conversation') throw new DomainError('invalid_request');
       this.narration.requireSession(voiceSessionId,conversationId,deviceId);
@@ -146,6 +175,7 @@ export class Coordinator {
     return { ...snapshot, background, approval: { ...this.store.approval(id, deviceId), ...(active ? { effectiveMode: this.store.runQueries.effectiveApprovalMode(active) } : {}) } };
   }
   async setApprovalMode(id: string, deviceId: string, mode: ApprovalMode, revision: number) {
+    this.assertAcceptingWork();
     if (mode !== 'ask' && this.agents().find(a => a.id === this.store.conversation(id).provider)?.capabilities.approvalModes === false) throw new DomainError('approval_mode_unavailable', 409);
     const key = `${id}:${deviceId}`;
     if (this.modeUpdates.has(key)) throw new DomainError('approval_mode_updating', 409);
@@ -189,8 +219,9 @@ export class Coordinator {
   }
   respond(id: string, digest: string, decision: Decision, deviceId: string) { return this.interactions.respond(id, digest, decision, deviceId); }
   cancel(id: string) { return this.runs.cancel(id); }
+  beginShutdown() { this.stopping = true; }
   async shutdown() {
-    this.stopping = true;
+    this.beginShutdown();
     this.titles.stop();
     await this.assistant.shutdown();
     await this.history.shutdown();

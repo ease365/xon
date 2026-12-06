@@ -2,7 +2,7 @@ import { computerInfo } from './computer-info.js';
 import Fastify from 'fastify';
 import websocket from '@fastify/websocket';
 import { DomainError, approvalModes, providers, workspaceProvider } from '../domain/types.js';
-import type { Decision, ServerEvent, InputSource, ApprovalMode, Provider } from '../domain/types.js';
+import type { Decision, ServerEvent, InputSource, ApprovalMode, CreateConversationInput, Provider } from '../domain/types.js';
 import type { Coordinator } from '../domain/coordinator.js';
 import { registerSpeech } from '../speech/routes.js';
 import { recordingSeconds, type SpeechProvider } from '../speech/provider.js';
@@ -129,18 +129,10 @@ export async function buildServer(coordinator: Coordinator, tls?: { key: Buffer;
   app.patch<{ Params: { id: string }; Body: { title: string; revision: number } }>('/v1/conversations/:id/title', {
     schema: { params: uuidParams, body: object({ title: string(160), revision: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER - 1 } }) },
   }, async request => coordinator.renameConversation(request.params.id, request.body.title, request.body.revision));
-  app.post<{ Body: { workspaceId: string; title: string; autoTitle?: boolean; provider?: Provider; approvalMode?: ApprovalMode; model?: string } }>('/v1/conversations', {
+  app.post<{ Body: CreateConversationInput }>('/v1/conversations', {
     schema: { body: object({ workspaceId: string(80), title: string(160), provider: { enum: providers }, autoTitle: { type: 'boolean' }, approvalMode: { enum: approvalModes }, model: modelId }, ['workspaceId', 'title']) },
   }, async (request, reply) => {
-    coordinator.requireAgent(request.body.provider ?? 'claude');
-    coordinator.workspace(request.body.workspaceId, request.body.provider ?? 'claude');
-    coordinator.requireSelectableModel(request.body.provider ?? 'claude', request.body.model);
-    if (request.body.approvalMode && request.body.approvalMode !== 'ask' && coordinator.agents().find(a => a.id === (request.body.provider ?? 'claude'))?.capabilities.approvalModes === false) throw new DomainError('approval_mode_unavailable', 409);
-    const value = coordinator.store.transaction(() => {
-      const conversation = coordinator.store.createConversation(request.body.workspaceId, request.body.title, request.body.model, request.body.autoTitle && coordinator.agents().find(a => a.id === (request.body.provider ?? 'claude'))?.capabilities.titleSuggestions, request.body.provider);
-      return { ...conversation, ...(request.body.approvalMode ? { approval: coordinator.store.setApproval(conversation.id, request.deviceId, request.body.approvalMode, 0) } : {}) };
-    });
-    return reply.code(201).send(value);
+    return reply.code(201).send(coordinator.createConversation(request.body, request.deviceId));
   });
   app.get<{ Params: { id: string } }>('/v1/conversations/:id/snapshot', { schema: { params: uuidParams } }, async request => coordinator.snapshot(request.params.id, request.deviceId));
   app.get<{ Params: { id: string; runId: string; fileIndex: number } }>('/v1/conversations/:id/runs/:runId/file-diffs/:fileIndex', {
@@ -243,8 +235,7 @@ export async function buildServer(coordinator: Coordinator, tls?: { key: Buffer;
         if (data.toString().length > 4096) throw new DomainError('invalid_subscription');
         const value = JSON.parse(data.toString());
         if (value.type !== 'subscribe' || typeof value.conversationId !== 'string' || !Number.isSafeInteger(value.afterSeq) || value.afterSeq < 0) throw new DomainError('invalid_subscription');
-        const snapshot = coordinator.store.snapshot(value.conversationId);
-        if (value.afterSeq > snapshot.seq) throw new DomainError('invalid_cursor');
+        if (value.afterSeq > coordinator.store.eventCursor(value.conversationId)) throw new DomainError('invalid_cursor');
         const replay = coordinator.store.events(value.conversationId, value.afterSeq, 1001);
         if (replay.length > 1000) { send({ type: 'sync_required' }); socket.close(4009, 'resync_required'); return; }
         conversationId = value.conversationId; cursor = value.afterSeq;

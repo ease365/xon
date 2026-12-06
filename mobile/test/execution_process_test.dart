@@ -135,7 +135,9 @@ void main() {
     (tester) async {
       final c = setup();
       addTearDown(c.dispose);
-      c.activeRun = {'id': 'r1', 'status': 'running'};
+      c.runs = [
+        {'id': 'r1', 'status': 'running'},
+      ];
       c.reasoning = [block('b1', '先核对条件。', complete: false)];
       await tester.pumpWidget(XonApp(controller: c));
       expect(find.text('2 个片段'), findsOneWidget);
@@ -161,7 +163,7 @@ void main() {
       c.refresh();
       await tester.pumpAndSettle();
       expect(find.textContaining('等待同步 · 3 步 · 按发生顺序'), findsOneWidget);
-      c.activeRun = null;
+      c.runs = [];
       c.refresh();
       await tester.pumpAndSettle();
       expect(find.textContaining('已接收 · 3 步 · 按发生顺序'), findsOneWidget);

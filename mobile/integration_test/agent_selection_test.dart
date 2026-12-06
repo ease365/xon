@@ -43,6 +43,7 @@ void main() {
             'assets/agents/claude.png',
             'assets/agents/codex.png',
             'assets/agents/opencode.png',
+            'assets/agents/trae.png',
           },
         );
         expect(find.byKey(const ValueKey('message-composer')), findsNothing);

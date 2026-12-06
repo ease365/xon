@@ -59,7 +59,8 @@ void main() {
       final c = RecordingReplyController();
       addTearDown(c.dispose);
       c.conversationId = 'c1';
-      c.online = c.voiceConfigured = true;
+      c.connection.setStateForTesting(online: true);
+      c.voiceConfigured = true;
       c.messages = [
         {'id': 'u1', 'runId': 'r1', 'role': 'user', 'text': '检查项目'},
         {'id': 'a1', 'runId': 'r1', 'role': 'assistant', 'text': '第一条进度'},

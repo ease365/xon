@@ -11,6 +11,7 @@ import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import { officialRepository, installerRepositoryLine } from './xon/release-version.mjs';
 import { buildInstaller } from './build-installer.mjs';
+import { processIdentity } from './xon/service-instance.mjs';
 
 const source = fileURLToPath(new URL('../', import.meta.url));
 async function fixture(t, { rawInstaller = false, repository = 'example/xon' } = {}) {
@@ -24,7 +25,8 @@ async function fixture(t, { rawInstaller = false, repository = 'example/xon' } =
   await mkdir(join(candidate, 'bin'));
   await mkdir(join(candidate, 'server/dist/src/storage'), { recursive: true });
   await cp(join(source, 'server/src/storage/schema-version.mjs'), join(candidate, 'server/dist/src/storage/schema-version.mjs'));
-  for (const path of ['scripts/install-release.mjs', 'scripts/xon/components.mjs', 'scripts/xon/install-output.mjs', 'scripts/xon/upstream-dependencies.mjs', 'scripts/xon/same-tree.mjs', 'scripts/xon/component-catalog.mjs', 'scripts/xon/download.mjs', 'scripts/xon/runtime.mjs', 'scripts/xon/environment.mjs', 'scripts/xon/service-state.mjs', 'scripts/xon/quiet-sqlite.mjs', 'scripts/xon/service-instance.mjs', 'scripts/xon/shell-path.mjs', 'scripts/xon/release-version.mjs', 'bin/xon']) await cp(join(source,path), join(candidate,path));
+  await cp(join(source, 'server/src/storage/task-activity.mjs'), join(candidate, 'server/dist/src/storage/task-activity.mjs'));
+  for (const path of ['scripts/install-release.mjs', 'scripts/xon/components.mjs', 'scripts/xon/install-output.mjs', 'scripts/xon/terminal-ui.mjs', 'scripts/xon/upstream-dependencies.mjs', 'scripts/xon/same-tree.mjs', 'scripts/xon/component-catalog.mjs', 'scripts/xon/download.mjs', 'scripts/xon/runtime.mjs', 'scripts/xon/environment.mjs', 'scripts/xon/service-state.mjs', 'scripts/xon/quiet-sqlite.mjs', 'scripts/xon/service-instance.mjs', 'scripts/xon/shell-path.mjs', 'scripts/xon/release-version.mjs', 'bin/xon']) await cp(join(source,path), join(candidate,path));
   await writeFile(join(candidate,'runtime/bin/node'), `#!/bin/sh\nexec '${process.execPath.replaceAll("'", "'\\''")}' "$@"\n`, {mode:0o700});
   await writeFile(join(candidate,'scripts/xon.mjs'), `import{readFileSync}from'node:fs';const m=JSON.parse(readFileSync(new URL('../release.json',import.meta.url)));if(process.argv[2]==='_check-release')process.exit(m.fail?1:0);console.log('Xon '+m.version);`);
   let archive, checksum, missing=false, downloadFailed=false, slow=false;
@@ -164,7 +166,7 @@ test('upstream dependencies download before core, including configured voice, an
     assert.ok(!f.requests.some(path => path.startsWith('/xon-install.json')));
     assert.equal(f.requests.includes(speech), voice);
     if (voice) assert.ok(f.requests.indexOf(speech) < core);
-    assert.match(result.stdout, /\[2\/4\][\s\S]*服务端 npm 依赖 · 完成 · 1\/1[\s\S]*\[3\/4\]/);
+    assert.match(result.stdout, /\[2\/4\][\s\S]*  ✓ npm 依赖 · 完成 · 1\/1\n[\s\S]*\[3\/4\] Xon Server 下载\n/);
     assert.doesNotMatch(result.stdout.split('[4/4]')[1], /准备.*依赖|下载|npm 依赖/);
     assert.doesNotMatch(result.stderr, /ExperimentalWarning|trace-warnings/);
     for (const line of result.stdout.split('[4/4]')[1].split('\n').slice(1)) if (line && !line.startsWith('─') && !line.startsWith('接下来运行')) assert.ok(line.startsWith('  '), line);
@@ -270,7 +272,7 @@ test('installer downloads dependencies before the server and refreshes all state
     assert.match(row,/下载中[\s\S]*校验中[\s\S]*完成/);
     assert.match(row,/MB · [1-9][0-9]?%/);assert.match(row,/完成 · [0-9.]+ MB · 100%\r?$/);
   }
-  assert.match(plain,/\[1\/4\] 检查安装环境[\s\S]*\[2\/4\] 依赖下载[\s\S]*\[3\/4\] Xon Server 下载[\s\S]*\[4\/4\] 校验并安装/);
+  assert.match(plain,/\[1\/4\] 检查安装环境[\s\S]*\[2\/4\] 依赖下载[\s\S]*\[3\/4\] Xon Server 下载\r?\n[\s\S]*\[4\/4\] 校验并安装/);
   assert.match(plain,/XON  Server Installer\r?\n  手机访问云服务器上的Agent/);
   assert.match(plain,/\[1\/4\] 检查安装环境\r?\n  ✓ Linux x64 · 安装工具已就绪\r?\n\r?\n\[2\/4\]/);
   assert.match(plain,/  ✓ Node.js · 完成/);assert.match(plain,/  ✓ Xon Server · 完成/);
@@ -307,21 +309,78 @@ test('split installer reuses compatible system Node, supports spaces in paths an
   assert.equal(spawnSync(join(f.bin,'xon'),['--version'],{encoding:'utf8'}).stdout.trim(),'Xon 1.0.0');
 });
 
+async function installInTerminal(f, steps, extra = {}) {
+  const command = ['sh', '-c', 'curl -fsSL "$1/install.sh" | sh', 'sh', f.env.XON_TEST_RELEASE_BASE];
+  const child = spawn('python3', [join(source, 'scripts/test-support/terminal.py'), JSON.stringify({ command, steps })], {
+    env: { ...f.env, NO_COLOR: '1', ...extra }, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stdout = '', stderr = '';
+  child.stdout.on('data', chunk => stdout += chunk);
+  child.stderr.on('data', chunk => stderr += chunk);
+  const [code] = await once(child, 'close');
+  assert.equal(code, 0, stderr);
+  return JSON.parse(stdout);
+}
+
 test('piped first install hands setup to the controlling terminal, while upgrades and opt-out never enter it', {skip:process.platform!=='linux',timeout:30000}, async t=>{
   const f=await fixture(t);
   await writeFile(join(f.candidate,'scripts/xon.mjs'), `if(process.argv[2]==='setup'){if(!process.stdin.isTTY)process.exit(8);console.log('TTY-HANDOFF');process.stdin.resume();await new Promise(r=>process.stdin.once('data',r));process.stdin.pause();console.log('TTY-DONE');}`);
   await f.pack('1.0.0');
-  async function terminal(steps,extra={}) {
-    const command=['sh','-c','curl -fsSL "$1/install.sh" | sh','sh',f.env.XON_TEST_RELEASE_BASE];
-    const child=spawn('python3',[join(source,'scripts/test-support/terminal.py'),JSON.stringify({command,steps})],{env:{...f.env,NO_COLOR:'1',...extra},stdio:['ignore','pipe','pipe']});
-    let stdout='',stderr='';child.stdout.on('data',s=>stdout+=s);child.stderr.on('data',s=>stderr+=s);const [code]=await once(child,'close');assert.equal(code,0,stderr);return JSON.parse(stdout);
-  }
-  const first=await terminal([['TTY-HANDOFF','continue\r']]);assert.equal(first.code,0);assert.match(first.output,/TTY-DONE/);assert.doesNotMatch(first.output,/\x1b\[[0-9;]*m/);
+  const first=await installInTerminal(f,[['TTY-HANDOFF','continue\r']]);assert.equal(first.code,0);assert.match(first.output,/TTY-DONE/);assert.doesNotMatch(first.output,/\x1b\[[0-9;]*m/);
   assert.match(first.output,/─{72}\r?\n[\s\S]*正在进入 Xon 配置向导[\s\S]*TTY-HANDOFF/);
   assert.ok(first.output.lastIndexOf('─'.repeat(72))<first.output.indexOf('TTY-HANDOFF'));
-  const upgrade=await terminal([]);assert.equal(upgrade.code,0);assert.doesNotMatch(upgrade.output,/TTY-HANDOFF/);
+  const upgrade=await installInTerminal(f,[]);assert.equal(upgrade.code,0);assert.doesNotMatch(upgrade.output,/TTY-HANDOFF|是否现在重启|现在重启电脑端服务/);
   await rm(f.install,{recursive:true});await rm(join(f.bin,'xon'));
-  const skipped=await terminal([],{XON_NO_SETUP:'1'});assert.equal(skipped.code,0);assert.doesNotMatch(skipped.output,/TTY-HANDOFF/);
+  const skipped=await installInTerminal(f,[],{XON_NO_SETUP:'1'});assert.equal(skipped.code,0);assert.doesNotMatch(skipped.output,/TTY-HANDOFF/);
+});
+
+test('an interactive upgrade restarts only after explicit confirmation and keeps the installed version on restart failure', { skip: process.platform !== 'linux', timeout: 30000 }, async t => {
+  const f = await fixture(t);
+  assert.equal((await f.run()).code, 0);
+  f.env.XON_RUNTIME_DIR = join(f.root, 'runtime');
+  const dataDir = join(f.root, 'state');
+  await mkdir(f.env.XON_RUNTIME_DIR);
+  await mkdir(join(f.root, 'config'));
+  await writeFile(f.env.XON_CONFIG, JSON.stringify({ dataDir }));
+
+  const entry = join(f.root, 'isolated-service.cjs');
+  await writeFile(entry, 'setInterval(() => {}, 1000);');
+  const marker = '--xon-managed=upgrade-test';
+  const child = spawn(process.execPath, [entry, marker], { stdio: 'ignore' });
+  const exited = once(child, 'close');
+  t.after(async () => { child.kill(); await exited; });
+  await once(child, 'spawn');
+  const { stamp } = await processIdentity(child.pid);
+  await writeFile(join(f.env.XON_RUNTIME_DIR, 'server.pid.json'), JSON.stringify({ pid: child.pid, entry, marker, stamp, config: f.env.XON_CONFIG, dataDir }));
+
+  await writeFile(join(f.candidate, 'scripts/xon.mjs'), `
+if (process.argv[2] === 'restart') {
+  console.log('RESTART-CALLED');
+  process.exit(Number(process.env.XON_FIXTURE_RESTART_STATUS ?? 0));
+}
+`);
+  await f.pack('1.1.0');
+  const unattended = await f.run('1.1.0', { pipe: true });
+  assert.equal(unattended.code, 0, unattended.stderr);
+  assert.doesNotMatch(unattended.stdout, /现在重启电脑端服务|RESTART-CALLED/);
+
+  const prompt = '现在重启电脑端服务';
+  const later = await installInTerminal(f, [[prompt, '\r']], { XON_VERSION: '1.1.0' });
+  assert.equal(later.code, 0);
+  assert.match(later.output, /重启会中断正在执行的任务/);
+  assert.match(later.output, /稍后重启/);
+  assert.doesNotMatch(later.output, /RESTART-CALLED/);
+
+  const confirmed = await installInTerminal(f, [[prompt, '2\r']], { XON_VERSION: '1.1.0' });
+  assert.equal(confirmed.code, 0);
+  assert.equal(confirmed.output.match(/RESTART-CALLED/g)?.length, 1);
+  assert.match(confirmed.output, /服务已重启，新版已启用/);
+
+  await f.pack('1.2.0');
+  const failed = await installInTerminal(f, [[prompt, '2\r']], { XON_VERSION: '1.2.0', XON_FIXTURE_RESTART_STATUS: '1' });
+  assert.equal(failed.code, 0);
+  assert.match(failed.output, /新版已安装，重启未完成/);
+  assert.match(await readlink(join(f.install, 'current')), /v1\.2\.0-/);
 });
 
 test('a downloaded Node component must match the core descriptor before switching an installation', {skip:process.platform!=='linux'}, async t=>{

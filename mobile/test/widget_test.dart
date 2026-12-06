@@ -76,7 +76,7 @@ void main() {
           ChatController(cache: MemoryCache(), identities: MemoryIdentity())
             ..identity = presentationIdentity
             ..approvalModesAvailable = true
-            ..online = true;
+            ..connection.setStateForTesting(online: true);
       addTearDown(c.dispose);
       await tester.pumpWidget(XonApp(controller: c));
       expect(find.byTooltip('当前对话权限：帮我审批'), findsOneWidget);

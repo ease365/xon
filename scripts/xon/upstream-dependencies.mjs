@@ -110,7 +110,7 @@ export async function prefetchUpstreamDependencies(plan, group, { request = down
 export async function ensureUpstreamDependencies(root, plan, group, { announce = console.log, request = downloadFile, cacheOnly = false } = {}) {
   const entries = validateDependencyPlan(plan)[group];
   const stage = await mkdtemp(join(root, '.npm-install-'));
-  const label = group === 'voice' ? 'LiveKit 连续语音依赖' : '服务端 npm 依赖';
+  const label = group === 'voice' ? 'LiveKit 连续语音依赖' : 'npm 依赖';
   announce(`→ 准备${label}…`);
   try {
     const archives = await prefetchUpstreamDependencies(plan, group, { request, cacheOnly });

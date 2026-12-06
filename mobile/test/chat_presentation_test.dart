@@ -112,7 +112,7 @@ void main() {
       ..conversations = [
         {'id': 'c1', 'workspaceId': 'p1', 'title': '查看股票行情'},
       ]
-      ..online = true;
+      ..connection.setStateForTesting(online: true);
     c.setDraft('离线仍保留');
     addTearDown(c.dispose);
     await tester.pumpWidget(XonApp(controller: c));
@@ -148,9 +148,9 @@ void main() {
       inInclusiveRange(0, 24),
     );
     for (final state in ['已连接', '连接中', '连接失败', '离线']) {
-      c.online = state == '已连接';
-      c.connecting = state == '连接中';
-      c.connectionFailed = state == '连接失败';
+      c.connection.setStateForTesting(online: state == '已连接');
+      c.connection.setStateForTesting(connecting: state == '连接中');
+      c.connection.setStateForTesting(failed: state == '连接失败');
       c.refresh();
       await tester.pump();
       expect(tester.widget<Text>(status).data, state);
@@ -194,7 +194,7 @@ void main() {
       expect(find.byTooltip('新对话'), findsNothing);
       expect(find.byKey(const ValueKey('message-composer')), findsNothing);
       expect(find.byKey(const ValueKey('header-connection')), findsOneWidget);
-      c.online = true;
+      c.connection.setStateForTesting(online: true);
       c.refresh();
       await tester.pump();
       expect(find.text('沿用电脑上的登录和配置。'), findsOneWidget);
@@ -216,7 +216,7 @@ void main() {
       ..conversations = [
         {'id': 'c1', 'workspaceId': 'p1', 'title': '很长的对话标题用于验证小屏大字体的布局'},
       ]
-      ..connectionFailed = true;
+      ..connection.setStateForTesting(failed: true);
     addTearDown(c.dispose);
     try {
       for (final (width, scale, accessible, hitHeight) in [

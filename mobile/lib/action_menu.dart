@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+
 import 'features/chat/presentation/chat_palette.dart';
 
 const destructiveColor = Color(0xffff3b30);
@@ -75,12 +76,14 @@ class ActionMenuButton extends StatelessWidget {
   final List<PopupMenuEntry<String>> Function() items;
   final ValueChanged<String> onSelected;
   final String tooltip;
+  final bool enabled;
   final bool allowBackgroundInteraction;
   const ActionMenuButton({
     super.key,
     required this.items,
     required this.onSelected,
     required this.tooltip,
+    this.enabled = true,
     this.allowBackgroundInteraction = false,
   });
 
@@ -88,15 +91,17 @@ class ActionMenuButton extends StatelessWidget {
   Widget build(BuildContext context) => IconButton(
     tooltip: tooltip,
     icon: const Icon(Icons.more_horiz),
-    onPressed: () async {
-      final action = await showActionMenu(
-        context: context,
-        anchor: actionMenuAnchor(context),
-        items: items(),
-        allowBackgroundInteraction: allowBackgroundInteraction,
-      );
-      if (action != null && context.mounted) onSelected(action);
-    },
+    onPressed: enabled
+        ? () async {
+            final action = await showActionMenu(
+              context: context,
+              anchor: actionMenuAnchor(context),
+              items: items(),
+              allowBackgroundInteraction: allowBackgroundInteraction,
+            );
+            if (action != null && context.mounted) onSelected(action);
+          }
+        : null,
   );
 }
 

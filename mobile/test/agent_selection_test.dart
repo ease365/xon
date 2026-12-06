@@ -178,6 +178,7 @@ void main() {
           'assets/agents/claude.png',
           'assets/agents/codex.png',
           'assets/agents/opencode.png',
+          'assets/agents/trae.png',
         },
       );
       await tester.tap(find.text('Codex'));

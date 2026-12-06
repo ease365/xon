@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
 enum ConnectionPhase {
   offline,
   connecting,
@@ -23,9 +25,12 @@ class ConnectionController {
   final Future<void> Function() onRetry;
   final void Function(int delayMs) onRetryScheduled;
   ConnectionController({required this.onRetry, required this.onRetryScheduled});
-  // Mutable facade properties remain compatible with the current UI test setup.
-  bool online = false, connecting = false, failed = false;
-  bool foreground = true;
+  bool _online = false, _connecting = false, _failed = false;
+  bool _foreground = true;
+  bool get online => _online;
+  bool get connecting => _connecting;
+  bool get failed => _failed;
+  bool get foreground => _foreground;
   bool _recovering = false, _retryRequested = false, _disposed = false;
   int _generation = 0, _retryCount = 0;
   Object? _target;
@@ -49,9 +54,20 @@ class ConnectionController {
       : _recovering
       ? ConnectionPhase.waitingRetry
       : ConnectionPhase.offline;
+  void hostReachable() => _online = true;
+  void goOffline() => _online = false;
+  void setForeground(bool value) => _foreground = value;
+
+  @visibleForTesting
+  void setStateForTesting({bool? online, bool? connecting, bool? failed}) {
+    _online = online ?? _online;
+    _connecting = connecting ?? _connecting;
+    _failed = failed ?? _failed;
+  }
+
   void resetCycle() {
     _retryCount = 0;
-    failed = false;
+    _failed = false;
     _recovering = false;
   }
 
@@ -62,7 +78,7 @@ class ConnectionController {
     _timer?.cancel();
     _timer = null;
     _retryRequested = false;
-    connecting = true;
+    _connecting = true;
     return ConnectionAttempt(++_generation, target);
   }
 
@@ -73,14 +89,14 @@ class ConnectionController {
       identical(attempt.target, target);
   bool finish(ConnectionAttempt attempt) {
     if (attempt.generation != _generation) return false;
-    connecting = false;
+    _connecting = false;
     if (_retryRequested) schedule();
     return true;
   }
 
   void invalidate() {
     _generation++;
-    connecting = false;
+    _connecting = false;
     _retryRequested = false;
     _timer?.cancel();
     _timer = null;
@@ -111,7 +127,7 @@ class ConnectionController {
   }
 
   bool failure() {
-    online = false;
+    _online = false;
     _recovering = true;
     if (exhausted) return false;
     _retryRequested = true;
@@ -120,7 +136,7 @@ class ConnectionController {
   }
 
   void reject() {
-    online = false;
+    _online = false;
     _retryRequested = false;
     _recovering = false;
     _timer?.cancel();
@@ -129,15 +145,15 @@ class ConnectionController {
 
   void stop() {
     invalidate();
-    online = false;
-    failed = true;
+    _online = false;
+    _failed = true;
     _recovering = false;
   }
 
   void reset() {
     invalidate();
     resetCycle();
-    online = false;
+    _online = false;
     _target = null;
   }
 

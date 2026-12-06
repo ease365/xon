@@ -82,10 +82,12 @@ void main() {
     final api = DeleteWorkspaceApi(), c = create(api);
     addTearDown(c.dispose);
     await c.restore();
-    c.activeRun = {'id': 'r', 'status': 'running'};
+    c.runs = [
+      {'id': 'r', 'status': 'running'},
+    ];
     await expectLater(c.deleteWorkspace('project'), throwsA(isA<ApiFailure>()));
     expect(api.deletions, 0);
-    c.activeRun = null;
+    c.runs = [];
     api.gate = Completer<void>();
     final deletion = c.deleteWorkspace('project');
     await c.removeComputer(c.identity!.fingerprint);

@@ -19,7 +19,7 @@ void main() {
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       final c = RecordingReplyController()
         ..conversationId = 'c1'
-        ..online = true
+        ..connection.setStateForTesting(online: true)
         ..voiceConfigured = true;
       addTearDown(c.dispose);
       c.messages = [

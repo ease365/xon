@@ -27,15 +27,31 @@ async function fixture(t){
 }
 test('setup initializes with detected CLI and preserves certificates, project config and private environment on repeat',async t=>{
   const f=await fixture(t);
+  const envPath = join(f.root, 'custom runtime.env');
+  f.env.XON_ENV_FILE = envPath;
   delete f.env.XON_TRAE_BIN;
   await writeFile(join(f.bin, 'traecli'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
   const traex = join(f.bin, 'traex');
   await writeFile(traex, '#!/bin/sh\n[ "$*" = "acp serve --help" ]\n', { mode: 0o700 });
   const first=await f.run('setup','--host','127.0.0.1','--port','18765','--no-voice');assert.equal(first.code,0,first.stderr);assert.ok(!first.stdout.includes('private-fixture-only'));
+  assert.ok(first.stdout.includes(`主机配置  ${f.env.XON_CONFIG}`));
+  assert.ok(first.stdout.includes(`终端环境  ${envPath}`));
+  assert.match(first.stdout, /下次修改配置[\s\S]*xon setup[\s\S]*xon env[\s\S]*xon restart/);
+  assert.doesNotMatch(first.stdout, /云语音配置|livekit\.env|livekit\.yaml/);
   const config=JSON.parse(await readFile(f.env.XON_CONFIG,'utf8'));assert.equal(config.port,18765);assert.equal(config.claudeBinary,join(f.bin,'fake-agent'));assert.equal(config.traeBinary,traex);
-  const cert=await readFile(config.tls.cert),environment=await readFile(join(dirname(f.env.XON_CONFIG),'runtime.env'));
-  assert.equal((await f.run('setup','--host','192.0.2.5','--no-voice')).code,0);
-  assert.deepEqual(await readFile(config.tls.cert),cert);assert.deepEqual(await readFile(join(dirname(f.env.XON_CONFIG),'runtime.env')),environment);assert.equal(JSON.parse(await readFile(f.env.XON_CONFIG,'utf8')).host,'127.0.0.1');
+  const cert=await readFile(config.tls.cert),environment=await readFile(envPath);
+  const directory = dirname(f.env.XON_CONFIG);
+  const speechPath = join(directory, 'speech.env');
+  const livekitEnv = join(directory, 'livekit.env');
+  const livekitYaml = join(directory, 'livekit.yaml');
+  await writeFile(speechPath, 'MIMO_API_KEY="fixture-private-speech"\n');
+  await writeFile(livekitEnv, 'XON_LIVEKIT_API_SECRET="fixture-private-livekit"\n');
+  await writeFile(livekitYaml, '# fixture-private-livekit-yaml\n');
+  const repeat = await f.run('setup', '--host', '192.0.2.5', '--no-voice');
+  assert.equal(repeat.code, 0, repeat.stderr);
+  for (const file of [speechPath, livekitEnv, livekitYaml]) assert.ok(repeat.stdout.includes(file));
+  assert.doesNotMatch(repeat.stdout, /fixture-private-speech|fixture-private-livekit/);
+  assert.deepEqual(await readFile(config.tls.cert),cert);assert.deepEqual(await readFile(envPath),environment);assert.equal(JSON.parse(await readFile(f.env.XON_CONFIG,'utf8')).host,'127.0.0.1');
   assert.equal((await f.run('doctor')).code,0);
 });
 test('bad setup input and unknown commands do not initialize data',async t=>{
@@ -69,7 +85,7 @@ test('pairing from a newer installation cannot migrate an older running database
   try { const pair=await f.run('pair');assert.equal(pair.code,1);assert.match(pair.stderr,/数据库与已安装版本不同/);assert.equal(db.prepare('PRAGMA user_version').get().user_version,9);assert.ok(!pair.stdout.includes('secret')); }
   finally {db.close();}
 });
-test('autostart is explicit, uses a quoted stable launcher and never starts/restarts or enables at installation time',{skip:process.platform!=='linux'},async t=>{
+test('explicit autostart uses a quoted stable launcher without starting or restarting the service',{skip:process.platform!=='linux'},async t=>{
   const f=await fixture(t);assert.equal((await f.run('setup','--host','127.0.0.1','--no-voice')).code,0);
   await mkdir(f.env.XON_INSTALL_DIR);await writeFile(join(f.env.XON_INSTALL_DIR,'installation.json'),JSON.stringify({format:1,root:f.env.XON_INSTALL_DIR,bin:f.bin}));
   const log=join(f.root,'system-commands');
@@ -306,6 +322,90 @@ async function occupyDefaultSetupPort(t) {
   t.after(() => new Promise(resolve => server.close(resolve)));
 }
 
+test('setup offers opt-in autostart on Linux with a user systemd session', { timeout: 20000 }, async t => {
+  if (process.platform === 'win32' || spawnSync('python3', ['--version'], { stdio: 'ignore' }).status !== 0) {
+    t.skip('Python3 PTY support unavailable');
+    return;
+  }
+  const f = await fixture(t);
+  if (process.platform !== 'linux') {
+    const shim = Buffer.from("Object.defineProperty(process, 'platform', { value: 'linux' });").toString('base64');
+    f.env.NODE_OPTIONS = `--import=data:text/javascript;base64,${shim}`;
+  }
+  await mkdir(f.env.XON_INSTALL_DIR);
+  await writeFile(join(f.env.XON_INSTALL_DIR, 'installation.json'), JSON.stringify({
+    format: 1, root: f.env.XON_INSTALL_DIR, bin: f.bin,
+  }));
+  const log = join(f.root, 'autostart-commands');
+  const unit = join(f.env.XDG_CONFIG_HOME, 'systemd/user/xon-server.service');
+  for (const tool of ['systemctl', 'loginctl', 'systemd-detect-virt']) {
+    await writeFile(join(f.bin, tool), `#!${process.execPath}
+      import { appendFileSync } from 'node:fs';
+      const tool = ${JSON.stringify(tool)}, args = process.argv.slice(2);
+      appendFileSync(${JSON.stringify(log)}, JSON.stringify([tool, ...args]) + '\\n');
+      if (tool === 'systemd-detect-virt') process.exit(process.env.XON_TEST_CONTAINER === '1' ? 0 : 1);
+      if (args.includes('is-enabled')) process.exit(process.env.XON_TEST_ENABLED === '1' ? 0 : 1);
+      if (args.includes('show-environment') && process.env.XON_TEST_NO_USER_SYSTEMD === '1') process.exit(1);
+      if (args.includes('enable-linger') && process.env.XON_TEST_LINGER_DENIED === '1') process.exit(1);
+    `, { mode: 0o700 });
+  }
+  const args = ['setup', '--host', '127.0.0.1', '--port', '18765', '--no-voice'];
+  const command = [process.execPath, join(source, 'scripts/xon.mjs'), ...args];
+  const chooseLan = ['手机如何连接开发主机', '1\r'];
+  const pairLater = ['手机扫码配对', '\r'];
+  const calls = async () => (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+
+  const unattended = await f.run(...args);
+  assert.equal(unattended.code, 0, unattended.stderr);
+  await setupTerminal(f, command, [['手机如何连接开发主机', '3\r']]);
+  await assert.rejects(readFile(log), { code: 'ENOENT' });
+
+  const later = await setupTerminal(f, command, [chooseLan, ['开机自动启动 Xon', '\r'], pairLater]);
+  assert.match(later, /› 1\. 暂不开启/);
+  await assert.rejects(readFile(unit), { code: 'ENOENT' });
+  assert.ok(!(await calls()).some(call => call.includes('enable') || call.includes('enable-linger')));
+
+  f.env.XON_TEST_LINGER_DENIED = '1';
+  const denied = await setupTerminal(f, command, [chooseLan, ['开机自动启动 Xon', '2\r'], pairLater]);
+  delete f.env.XON_TEST_LINGER_DENIED;
+  assert.match(denied, /开机自启动设置未完成[\s\S]*手机扫码配对/);
+  await assert.rejects(readFile(unit), { code: 'ENOENT' });
+
+  const enabled = await setupTerminal(f, command, [chooseLan, ['开机自动启动 Xon', '2\r'], pairLater]);
+  assert.match(enabled, /开机自启动已启用[\s\S]*手机扫码配对/);
+  const unitText = await readFile(unit, 'utf8');
+  assert.ok(unitText.includes(`ExecStart="${f.bin}/xon" _supervise`));
+  assert.match(unitText, /\[Install\]\nWantedBy=default\.target/);
+  const recorded = await calls();
+  assert.ok(recorded.some(call => call.includes('enable')));
+  assert.ok(recorded.some(call => call.includes('enable-linger')));
+  assert.ok(!recorded.some(call => call.some(arg => ['start', 'restart', '--now'].includes(arg))));
+
+  for (const option of ['XON_TEST_ENABLED', 'XON_TEST_CONTAINER', 'XON_TEST_NO_USER_SYSTEMD']) {
+    f.env[option] = '1';
+    const output = await setupTerminal(f, command, [chooseLan, pairLater]);
+    delete f.env[option];
+    assert.doesNotMatch(output, /开机自动启动 Xon/);
+    assert.equal(await readFile(unit, 'utf8'), unitText);
+  }
+  assert.ok(!(await calls()).slice(recorded.length).some(call => call.includes('enable') || call.includes('enable-linger')));
+});
+
+test('setup can skip phone configuration before creating host settings', { timeout: 20000 }, async t => {
+  if (process.platform === 'win32' || spawnSync('python3', ['--version'], { stdio: 'ignore' }).status !== 0) {
+    t.skip('Python3 PTY support unavailable');
+    return;
+  }
+  const f = await fixture(t);
+  const command = setupCommand(source, {}, ['--no-voice']);
+  const output = await setupTerminal(f, command, [['手机如何连接开发主机', '3\r']]);
+  assert.match(output, /3\. 暂不配置/);
+  assert.match(output, /连接：暂不配置[\s\S]*稍后配置[\s\S]*xon setup/);
+  assert.doesNotMatch(output, /手机扫码配对|配对地址|服务端口|准备本机证书|中继配置已保存|配置存放位置|xon start|xon pair/);
+  await assert.rejects(readFile(f.env.XON_CONFIG), { code: 'ENOENT' });
+  await assert.rejects(readFile(join(dirname(f.env.XON_CONFIG), 'runtime.env')), { code: 'ENOENT' });
+});
+
 test('setup goes straight to LAN pairing with one address and the default port', { timeout: 20000 }, async t => {
   if (process.platform === 'win32' || spawnSync('python3', ['--version'], { stdio: 'ignore' }).status !== 0) {
     t.skip('Python3 PTY support unavailable');
@@ -378,22 +478,23 @@ test('setup pairs using the selected connection mode and preserves an existing r
     if (args[0] === 'pair') console.log('QR-FIXTURE');
   `);
   const command = setupCommand(wizard, { lan0: interfaceAddress('127.0.0.1'), vpn0: interfaceAddress('192.0.2.10') });
-  async function terminal(address, action, mode = '2\r') {
+  async function terminal(action, mode = '2\r') {
     const steps = [
       ['选择语音能力', '\r'], ['手机如何连接开发主机', mode],
-      [address, '\r'], ['手机扫码配对', action],
+      ['手机扫码配对', action],
     ];
     const output = await setupTerminal(f, command, steps);
     return output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
   }
   const config = async () => JSON.parse(await readFile(f.env.XON_CONFIG, 'utf8'));
   const defaultAddress = 'https://relay.xon.ease365.me';
-  const first = await terminal(defaultAddress, '\r');
-  assert.match(first, /\[2\/3\] 语音配置[\s\S]*\[3\/3\] 连接手机[\s\S]*中继 HTTPS 地址[\s\S]*手机扫码配对/);
+  const first = await terminal('\r');
+  assert.match(first, /\[2\/3\] 语音配置[\s\S]*\[3\/3\] 连接手机[\s\S]*手机扫码配对/);
   assert.ok(first.includes('1. 暂不配置（后续可执行xon setup重新配置）'));
   assert.ok(first.includes('2. 听写&播报（语音转文字+文字转语音，需要配置火山/小米 TTS&ASR apikey）'));
   assert.ok(first.includes('3. 听写&播报&实时通话（完整语音能力，需要配置火山/小米 TTS&ASR apikey）'));
-  assert.doesNotMatch(first, /IPv4 地址|服务端口|配对地址/);
+  assert.doesNotMatch(first, /IPv4 地址|服务端口|配对地址|中继 HTTPS 地址/);
+  assert.ok(!first.includes(defaultAddress));
   const initial = await config();
   assert.equal(initial.relay.url, defaultAddress);
   assert.equal(initial.host, '127.0.0.1');
@@ -401,14 +502,24 @@ test('setup pairs using the selected connection mode and preserves an existing r
   await assert.rejects(readFile(actions), { code: 'ENOENT' });
   const custom = 'https://relay.example.test';
   assert.equal((await f.run('relay', 'enable', custom)).code, 0);
-  const reopened = await terminal(custom, '2\r', '\r');
+  const existingConfig = await readFile(f.env.XON_CONFIG);
+  const skipped = await setupTerminal(f, command, [
+    ['选择语音能力', '\r'], ['手机如何连接开发主机', '3\r'],
+  ]);
+  assert.match(skipped, /连接：暂不配置[\s\S]*配置存放位置[\s\S]*主机配置/);
+  assert.doesNotMatch(skipped, /手机扫码配对|中继配置已保存|QR-FIXTURE/);
+  assert.deepEqual(await readFile(f.env.XON_CONFIG), existingConfig);
+  await assert.rejects(readFile(actions), { code: 'ENOENT' });
+  const reopened = await terminal('2\r', '\r');
   const updated = await config();
   assert.equal(updated.relay.url, custom);
   assert.equal(updated.host, initial.host);
   assert.equal(updated.port, initial.port);
   assert.match(reopened, /1\. 局域网 \/ VPN 直连[\s\S]*2\. 跨网络连接（Xon 中继）/);
-  assert.doesNotMatch(reopened, /本机地址|配对地址|中继配置已保存/);
+  assert.doesNotMatch(reopened, /本机地址|配对地址|中继 HTTPS 地址|中继配置已保存/);
+  assert.ok(!reopened.includes(custom));
   assert.match(reopened, /选择「Xon 中继」并扫描下方二维码。\r?\nQR-FIXTURE/);
+  assert.match(reopened, /QR-FIXTURE[\s\S]*配置存放位置[\s\S]*下次修改配置/);
 
   const direct = await setupTerminal(f, command, [
     ['选择语音能力', '\r'], ['手机如何连接开发主机', '1\r'], ['手机扫码配对', '2\r'],

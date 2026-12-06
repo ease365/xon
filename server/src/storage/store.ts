@@ -4,6 +4,7 @@ import { activeStatuses, DomainError } from '../domain/types.js';
 import type { AgentEvent, Conversation, Decision, ServerEvent, Interaction, Run, RunStatus, InputSource, PermissionOption, ApprovalMode, ApprovalPreference, Provider, WorkspaceAgentMove } from '../domain/types.js';
 import { Attachments, type Attachment } from './attachments.js';
 import { readConversationSnapshot } from './conversation-snapshot.js';
+import { hasBlockingWork } from './task-activity.mjs';
 import { migrate } from './migrations.js';
 import { TitleContextRepository } from './title-context.js';
 import { RunQueries } from './run-queries.js';
@@ -54,6 +55,7 @@ export class Store {
     catch (error) { this.db.exec('ROLLBACK'); throw error; }
   }
   close() { this.fileDiffs.close(); this.db.close(); this.attachments.close(); }
+  hasBlockingWork() { return hasBlockingWork(this.db); }
   conversation(id: string): Conversation {
     const row = this.db.prepare('SELECT * FROM conversations WHERE id=?').get(id);
     if (!row) throw new DomainError('conversation_not_found', 404);
@@ -222,6 +224,10 @@ export class Store {
   events(conversationId: string, after: number, limit = 1000): ServerEvent[] {
     this.conversation(conversationId);
     return this.db.prepare('SELECT data FROM events WHERE conversationId=? AND seq>? ORDER BY seq LIMIT ?').all(conversationId, after, limit).map(r => JSON.parse(String(r.data)));
+  }
+  eventCursor(conversationId: string): number {
+    this.conversation(conversationId);
+    return Number(this.db.prepare('SELECT COALESCE(MAX(seq),0) AS seq FROM events WHERE conversationId=?').get(conversationId)!.seq);
   }
   snapshot(id: string, deviceId?: string, failureReason?: (diagnostic: Record<string, unknown>) => string | null) {
     return this.transaction(() => readConversationSnapshot(

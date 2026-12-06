@@ -48,7 +48,7 @@ void main() {
         tester.state<ScaffoldState>(find.byType(Scaffold).first).closeDrawer();
         await tester.pumpAndSettle();
         expect(find.textContaining('在项目长按菜单中选择同步历史对话。'), findsOneWidget);
-        c.online = false;
+        c.connection.setStateForTesting(online: false);
         await c.select('c1');
         await tester.pumpAndSettle();
         expect(c.messages.length, 2);

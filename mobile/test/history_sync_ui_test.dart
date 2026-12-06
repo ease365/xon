@@ -53,7 +53,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('在项目长按菜单中选择同步历史对话。'), findsOneWidget);
       expect(find.textContaining('任务已完成'), findsNothing);
-      c.online = false;
+      c.connection.setStateForTesting(online: false);
       await tester.runAsync(() => c.select('c1'));
       await tester.pumpAndSettle();
       expect(c.messages.length, 2);

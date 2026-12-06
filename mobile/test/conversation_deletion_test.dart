@@ -78,15 +78,17 @@ void main() {
       final c = create(api, cache);
       addTearDown(c.dispose);
       await tester.runAsync(c.restore);
-      c.activeRun = {'id': 'r1', 'status': 'running'};
+      c.runs = [
+        {'id': 'r1', 'status': 'running'},
+      ];
       await expectLater(c.deleteConversation('c1'), throwsA(isA<ApiFailure>()));
-      c.activeRun = null;
+      c.runs = [];
       c.pending = {'clientRequestId': 'pending'};
       await expectLater(c.deleteConversation('c1'), throwsA(isA<ApiFailure>()));
       c.pending = null;
-      c.online = false;
+      c.connection.setStateForTesting(online: false);
       await expectLater(c.deleteConversation('c1'), throwsA(isA<ApiFailure>()));
-      c.online = true;
+      c.connection.setStateForTesting(online: true);
       c.conversationDeletion = false;
       await expectLater(c.deleteConversation('c1'), throwsA(isA<ApiFailure>()));
       expect(api.deletes, isEmpty);

@@ -15,6 +15,14 @@ export type InputSource = 'text' | 'voice_draft' | 'voice_conversation' | 'unkno
 export const approvalModes = ['ask', 'assist', 'full'] as const;
 export type ApprovalMode = typeof approvalModes[number];
 export interface ApprovalPreference { mode: ApprovalMode; revision: number }
+export interface CreateConversationInput {
+  workspaceId: string;
+  title: string;
+  autoTitle?: boolean;
+  provider?: Provider;
+  approvalMode?: ApprovalMode;
+  model?: string;
+}
 export interface Run { id: string; conversationId: string; requestId: string; prompt: string; status: RunStatus; error: string | null; createdAt: string; inputSource?: InputSource; approvalMode?: ApprovalMode; model?: string; voiceSessionId?: string | null; attachments?: import('../storage/attachments.js').Attachment[] }
 export interface NarratorSession { generate(prompt: string, onText: (text: string) => void): Promise<void>; close(): Promise<void> }
 export interface AgentEvent { type: string; payload: Record<string, unknown> }

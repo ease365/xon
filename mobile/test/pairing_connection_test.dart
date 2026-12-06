@@ -184,7 +184,7 @@ void main() {
       final store = MemoryIdentity()..value = previous;
       final c = pairingController(backend, store: store)
         ..identity = previous
-        ..online = true;
+        ..connection.setStateForTesting(online: true);
       addTearDown(c.dispose);
       await tester.pumpWidget(
         MaterialApp(

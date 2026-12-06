@@ -11,9 +11,10 @@ import { mkdtemp, mkdir, cp, writeFile, readFile, rm, access, realpath } from 'n
 const repo = fileURLToPath(new URL('../', import.meta.url));
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'xon scripts '));
-  for (const path of ['scripts', 'server/dist/src', 'runtime']) await mkdir(join(root, path), { recursive: true });
+  for (const path of ['scripts', 'server/dist/src/storage', 'runtime']) await mkdir(join(root, path), { recursive: true });
   for (const path of ['scripts/start.sh', 'scripts/stop.sh', 'scripts/status.sh', 'scripts/server-process.mjs', 'scripts/xon.mjs']) await cp(join(repo, path), join(root, path));
   await cp(join(repo, 'scripts/xon'), join(root, 'scripts/xon'), { recursive: true });
+  await cp(join(repo, 'server/src/storage/task-activity.mjs'), join(root, 'server/dist/src/storage/task-activity.mjs'));
   const key = join(root, 'key.pem'), cert = join(root, 'cert.pem');
   assert.equal(spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=localhost'], { stdio: 'ignore' }).status, 0);
   const net = createServer(); net.listen(0, '127.0.0.1'); await once(net, 'listening');
@@ -34,7 +35,16 @@ async function fixture(t) {
     fs.writeFileSync(config.entered, speechKey);
     const server = https.createServer({ key: fs.readFileSync(config.tls.key), cert: fs.readFileSync(config.tls.cert) }, (_req, res) => { res.setHeader('content-type', 'application/json'); res.end('{"status":"ok"}'); });
     server.listen(config.port, config.host, () => console.log('fixture-ready'));
-    const stop = () => server.close(() => process.exit(0));
+    const stop = () => {
+      if (config.lateAdmission) {
+        const { DatabaseSync } = require('node:sqlite');
+        const db = new DatabaseSync(require('node:path').join(config.dataDir, 'xon.sqlite'));
+        try { db.exec("INSERT INTO runs VALUES('queued')"); }
+        catch (error) { fs.writeFileSync(config.lateAdmission, String(error.errcode)); }
+        finally { db.close(); }
+      }
+      server.close(() => process.exit(0));
+    };
     process.on('SIGTERM', stop); process.on('SIGINT', stop);
   `);
   const env = { ...process.env, XON_CONFIG: config, XON_RUNTIME_DIR: join(root, 'runtime'), XON_NODE_BIN: process.execPath };
@@ -80,6 +90,24 @@ test('start restarts an existing Server and reloads the environment from another
   assert.equal((await f.run('stop')).code, 0);
   assert.equal((await f.run('status')).code, 3);
   assert.equal((await f.run('stop')).code, 0);
+});
+
+test('a legacy service cannot commit a late run after the manager starts stopping it', { timeout: 60000 }, async t => {
+  const f = await fixture(t);
+  const { DatabaseSync } = await import('node:sqlite');
+  const config = JSON.parse(await readFile(f.config, 'utf8'));
+  config.dataDir = f.root;
+  config.lateAdmission = join(f.root, 'late-admission');
+  await writeFile(f.config, JSON.stringify(config));
+  const db = new DatabaseSync(join(f.root, 'xon.sqlite'));
+  t.after(() => db.close());
+  db.exec('CREATE TABLE runs(status TEXT); PRAGMA user_version=9');
+  assert.equal((await f.run('start')).code, 0);
+  const stopped = await f.run('stop');
+  assert.equal(stopped.code, 0, stopped.stderr);
+  assert.equal(await readFile(config.lateAdmission, 'utf8'), '5');
+  assert.equal(db.prepare('SELECT count(*) AS count FROM runs').get().count, 0);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 9);
 });
 
 test('renamed manager reads a running legacy record without mutation and restarts into server filenames', { timeout: 60000 }, async t => {

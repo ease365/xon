@@ -24,12 +24,12 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(retries, 1);
     final retry = c.begin(target, retry: true)!;
-    c.foreground = false;
+    c.setForeground(false);
     c.invalidate();
     expect(c.current(retry, target), isFalse);
     expect(c.finish(retry), isFalse);
     expect(c.retryCount, 1);
-    c.foreground = true;
+    c.setForeground(true);
     final resumed = c.begin(target, retry: true)!;
     expect(c.retryCount, 2);
     c.failure();

@@ -222,7 +222,7 @@ void main() {
     expect(await c.send(), false);
     expect(c.pending?['model'], 'sonnet');
     await expectLater(c.setModel('opus'), throwsA(isA<ApiFailure>()));
-    c.online = true;
+    c.connection.setStateForTesting(online: true);
     await c.retryPending();
     expect(api.submissions.length, 2);
     expect(api.submissions[1]['model'], 'sonnet');

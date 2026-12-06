@@ -319,7 +319,7 @@ XON_COMPONENT_PLAN
   done < "$temp/required-components.tsv"
 elif [ "$download_http_code" != 404 ]; then fail '发布清单校验文件下载失败。'; fi
 asset=xon-server-linux-x64.tar.gz
-step "3/4 Xon Server 下载（$version）"
+step '3/4 Xon Server 下载'
 item_begin 'Xon Server'
 item_update '下载中'
 download "$base/$asset" "$temp/$asset" 1 || fail '安装包下载失败。'

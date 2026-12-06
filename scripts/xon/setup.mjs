@@ -1,5 +1,5 @@
 import { mkdir, writeFile, rename, access } from 'node:fs/promises';
-import { join, dirname, isAbsolute } from 'node:path';
+import { join, dirname, isAbsolute, resolve } from 'node:path';
 import { homedir, networkInterfaces } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { isIPv4 } from 'node:net';
@@ -8,6 +8,7 @@ import { configFile, optionalJson, encodeEnvironment } from './environment.mjs';
 import { terminalUI } from './terminal-ui.mjs';
 import { ensureVoiceComponent } from './components.mjs';
 import { probeServicePort } from './service-instance.mjs';
+import { canOfferAutostart } from './autostart.mjs';
 
 const defaultRelayUrl = 'https://relay.xon.ease365.me';
 const defaultPort = 8765;
@@ -163,31 +164,35 @@ async function initializeService({ root, ui, settingsPath, interactive, options,
 }
 
 async function configureConnection({ root, ui, settingsPath, interactive, options, existing, found }) {
-  const savedRelayUrl = existing?.relay?.url;
-  const defaultTransport = savedRelayUrl ? 'relay' : 'lan';
+  const relayConfigured = Boolean(existing?.relay?.url);
+  const defaultTransport = relayConfigured ? 'relay' : 'lan';
   const transport = interactive
     ? await ui.select('手机如何连接开发主机？', [
       { value: 'lan', label: '局域网 / VPN 直连' },
       { value: 'relay', label: '跨网络连接（Xon 中继）' },
+      { value: 'later', label: '暂不配置' },
     ], defaultTransport === 'relay' ? 1 : 0)
     : defaultTransport;
 
-  let relayOrigin;
-  if (interactive && transport === 'relay') {
-    const url = (await ui.ask('中继 HTTPS 地址', savedRelayUrl ?? defaultRelayUrl)).trim();
-    const parsed = URL.canParse(url) ? new URL(url) : null;
-    if (parsed?.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash || parsed.pathname !== '/') {
-      throw new Error('请填写可信的中继 HTTPS 根地址。');
-    }
-    relayOrigin = parsed.origin;
-  }
-
+  if (transport === 'later') return;
   const config = existing ?? await initializeService({ root, ui, settingsPath, interactive, options, transport, found });
-  if (relayOrigin && relayOrigin !== savedRelayUrl) {
-    run(root, 'server/dist/src/main.js', ['relay', 'enable', relayOrigin], { ...process.env, XON_CONFIG: settingsPath }, 'ignore');
+  if (transport === 'relay' && !relayConfigured) {
+    run(root, 'server/dist/src/main.js', ['relay', 'enable', defaultRelayUrl], { ...process.env, XON_CONFIG: settingsPath }, 'ignore');
     ui.status('中继配置已保存，将在服务下次启动后生效。');
   }
   return { config, transport };
+}
+
+async function offerAutostart(root, ui) {
+  if (!await canOfferAutostart().catch(() => false)) return;
+  const action = await ui.select('开机自动启动 Xon？', [
+    { value: 'later', label: '暂不开启' },
+    { value: 'enable', label: '开启开机自启动' },
+  ]);
+  if (action === 'enable') {
+    try { run(root, 'scripts/xon.mjs', ['autostart', 'enable']); }
+    catch { ui.status('开机自启动设置未完成，可稍后运行 xon autostart enable。', false); }
+  }
 }
 
 async function offerPairing(root, ui, interactive, transport) {
@@ -212,11 +217,40 @@ async function offerPairing(root, ui, interactive, transport) {
   }
   ui.line();
   ui.line('随时可用：');
-  ui.line('  xon setup    重新打开配置向导');
   ui.line('  xon start    启动服务（重复执行不重启）');
   ui.line(`  xon pair${pairArgs.length ? ' ' + pairArgs.join(' ') : ''}    生成手机配对码`);
   ui.line('  xon doctor   检查 Agent 与环境');
   ui.line('  xon status   查看服务状态');
+}
+
+async function showConfigurationSummary(ui, settingsPath, envFile, hasHostConfiguration) {
+  const directory = dirname(settingsPath);
+  const speechPath = join(directory, 'speech.env');
+  const speechConfigured = await exists(speechPath);
+  const files = [];
+  if (hasHostConfiguration) files.push(`  主机配置  ${settingsPath}`);
+  if (await exists(envFile)) files.push(`  终端环境  ${resolve(envFile)}`);
+  if (speechConfigured) files.push(`  云语音配置  ${speechPath}`);
+  for (const file of ['livekit.env', 'livekit.yaml']) {
+    const path = join(directory, file);
+    if (await exists(path)) files.push(`  LiveKit  ${path}`);
+  }
+
+  if (files.length) {
+    ui.line();
+    ui.line('配置存放位置');
+    for (const file of files) ui.line(file);
+  }
+
+  ui.line();
+  ui.line(hasHostConfiguration ? '下次修改配置' : '稍后配置');
+  ui.line('  xon setup  配置连接方式和语音');
+  if (hasHostConfiguration) {
+    ui.line('  xon env    从当前终端更新后台运行环境');
+    ui.line('  修改监听地址或端口，编辑主机配置中的 host 或 port。');
+  }
+  if (speechConfigured) ui.line('  修改已保存的语音服务商、密钥或音色，编辑上面的云语音配置。');
+  if (hasHostConfiguration) ui.line('  服务运行中时，请在任务结束后执行 xon restart 应用修改。');
 }
 
 export async function setup(root, args) {
@@ -248,29 +282,36 @@ export async function setup(root, args) {
     ui.step('2/3', '语音配置', '普通听写和播报使用云服务；连续语音另需本地运行库，暂限局域网。');
     const voice = await configureVoice(root, ui, directory, interactive && options.voice !== false);
 
-    ui.step('3/3', '连接手机', '选择连接方式，再启动服务并扫码配对。');
-    const { config, transport } = await configureConnection({ root, ui, settingsPath, interactive, options, existing, found });
+    ui.step('3/3', '连接手机', '选择连接方式，或稍后配置。');
+    const connection = await configureConnection({ root, ui, settingsPath, interactive, options, existing, found });
+    const config = connection?.config ?? existing;
     const envFile = process.env.XON_ENV_FILE ?? join(directory, 'runtime.env');
-    if (!await exists(envFile)) {
-      run(root, 'scripts/export-runtime-env.mjs', [envFile], process.env, 'ignore');
-      ui.status('终端环境已保存，变量内容不会显示。');
-    } else {
-      ui.status('复用已有终端环境。');
+    if (connection) {
+      if (!await exists(envFile)) {
+        run(root, 'scripts/export-runtime-env.mjs', [envFile], process.env, 'ignore');
+        ui.status('终端环境已保存，变量内容不会显示。');
+      } else {
+        ui.status('复用已有终端环境。');
+      }
     }
-    if (voice.continuous) {
+    if (voice.continuous && config) {
       run(root, 'scripts/setup-livekit.mjs', [config.host], { ...process.env, XON_CONFIG: settingsPath });
       ui.status('本机 LiveKit 已就绪。');
     }
 
     ui.line();
-    ui.status('配置完成');
+    ui.status(connection ? '配置完成' : '本次设置结束');
     ui.status(`Agent：${available.map(agent => agent.name).join('、')}`);
-    ui.status(`连接：${transport === 'relay' ? 'Xon 中继' : '局域网 / VPN 直连'}`);
+    const transport = connection?.transport;
+    ui.status(`连接：${transport === 'relay' ? 'Xon 中继' : transport === 'lan' ? '局域网 / VPN 直连' : '暂不配置'}`);
     if (transport === 'lan') ui.status(`配对地址：https://${config.host}:${config.port}`);
-    ui.status(`语音：${voice.label}`);
-    ui.line('项目和模型在手机中管理；已有服务不会被自动重启。');
-    if (existing) ui.line('若更改了连接或语音配置，任务结束后运行 xon restart 生效。');
-    await offerPairing(root, ui, interactive, transport);
+    ui.status(`语音：${voice.continuous && !config ? '普通听写 / 播报（连续语音待配置主机）' : voice.label}`);
+    if (transport) {
+      ui.line('项目和模型在手机中管理。已有服务不会被自动重启。');
+      if (interactive) await offerAutostart(root, ui);
+      await offerPairing(root, ui, interactive, transport);
+    }
+    await showConfigurationSummary(ui, settingsPath, envFile, Boolean(config));
   } finally {
     if (interactive) ui.close();
   }

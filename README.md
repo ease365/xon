@@ -53,7 +53,7 @@ curl -fsSL https://raw.githubusercontent.com/ease365/xon/main/install.sh | XON_V
 
 无需下载源码或安装 npm。新版安装器优先复用兼容的 Node.js，缺少时从 Node.js 官网下载。服务端 npm 依赖（含 Claude SDK）从 npm 官方仓库获取并按锁定校验值缓存。连续语音依赖在启用时准备。首次终端安装后自动进入配置向导，先设置可选语音，再连接手机；旧版安装包、无交互终端或中途退出时，按提示运行 `xon setup`。更多选项见[发布包安装](server/README.md#发布包安装)。
 
-局域网或 VPN 互通时可直连。跨网络时，在向导里选择 Xon 中继并按 Enter 使用默认地址，也可以输入自己的中继地址。向导的连接步骤内可选择启动并显示二维码，或稍后手动启动：
+局域网或 VPN 互通时可直连。跨网络时，在向导里选择 Xon 中继即可，已有节点配置会自动沿用，首次使用内置节点。向导的连接步骤内可选择启动并显示二维码，或稍后手动启动：
 
 ```sh
 xon start
@@ -168,6 +168,8 @@ npm run check:mobile
 ```
 
 普通检查使用临时数据与假适配器，不调用真实模型或云语音。真实 CLI 对本机假 API 的验证、依赖说明与脚本分层见[环境与检查](server/README.md#环境与检查)。
+
+面向 `main` 的 Pull Request 会在 Linux 上运行服务端、中继、安装脚本和 Flutter 检查，无需 Android 签名。标签构建及 Release 草稿仍由发布工作流负责。 [PR 检查](.github/workflows/check.yml)
 
 | 目录 | 用途 |
 | --- | --- |

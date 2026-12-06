@@ -1,14 +1,14 @@
 // Shared implementation for scripts/{start,stop,status}.sh. Node built-ins only.
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdir, readFile, writeFile, rename, rm, stat, realpath, open } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile, rename, rm, stat, realpath, open } from 'node:fs/promises';
 import { randomUUID, X509Certificate } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { get } from 'node:https';
 import { parseEnvironment as environment } from './xon/environment.mjs';
-import { requireIdle } from './xon/service-state.mjs';
-import { processIdentity, ownsProcess, probeServicePort, serviceRuntime } from './xon/service-instance.mjs';
+import { requireIdle, reserveLegacyShutdown, serviceBusy } from './xon/service-state.mjs';
+import { processIdentity, ownsProcess, probeServicePort, reserveManagedShutdown, serviceRuntime } from './xon/service-instance.mjs';
 import { systemdActive, unitOwned } from './xon/autostart.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -138,7 +138,19 @@ async function main() {
     const recordPath = currentRecord ? pidPath : legacyPidPath;
     if (action === 'status' && recordPath === legacyPidPath) logPath = join(runtime, 'host.log');
     const running = await ownsProcess(record);
-    const idle = () => requireIdle(config, record?.dataDir);
+    const withIdleService = async operation => {
+      if (record.controlPath) {
+        const lease = await reserveManagedShutdown(record.controlPath);
+        if (!lease) throw new Error(serviceBusy);
+        try {
+          if (config.dataDir !== record.dataDir) await requireIdle(config);
+          if (lease.destroyed) throw new Error('运行中的服务已变化，已取消停止或重启。');
+          return await operation();
+        } finally { lease.destroy(); }
+      }
+      const release = await reserveLegacyShutdown(config, record.dataDir);
+      try { return await operation(); } finally { release(); }
+    };
     const unitActive = useSystemd && systemdActive();
     const verifyUnit = async () => {
       if (!await unitOwned()) throw new Error('已有其他 xon-server.service 在运行；请使用其原管理方式，未接管。');
@@ -186,11 +198,9 @@ async function main() {
       if (!running) { await rm(recordPath, { force: true }); console.log('脚本启动的电脑端服务未运行；未停止其他进程或 systemd 服务。'); return; }
       if (unitActive) {
         await verifyUnit();
-        idle();
-        controlUnit('stop');
+        await withIdleService(() => controlUnit('stop'));
       } else {
-        idle();
-        await stopManaged(record, recordPath);
+        await withIdleService(() => stopManaged(record, recordPath));
       }
       return;
     }
@@ -227,9 +237,8 @@ async function main() {
     if (unitActive || startUnit) {
       if (unitActive) {
         await verifyUnit();
-        idle();
-      }
-      controlUnit(unitActive ? 'restart' : 'start');
+        await withIdleService(() => controlUnit('restart'));
+      } else controlUnit('start');
       await unlock();
       for (let count = 0; count < 150; count++) {
         const latest = await json(pidPath);
@@ -244,9 +253,10 @@ async function main() {
     // Validate the new environment/build before stopping the old process. Keep
     // the same control lock throughout stop + start to prevent duplicate hosts.
     if (running) {
-      idle();
-      console.log(`电脑端服务已运行，正在重启，原 PID：${record.pid}`);
-      await stopManaged(record, recordPath);
+      await withIdleService(async () => {
+        console.log(`电脑端服务已运行，正在重启，原 PID：${record.pid}`);
+        await stopManaged(record, recordPath);
+      });
     } else await rm(recordPath, { force: true });
     try { await probeServicePort(config.host, config.port); }
     catch (error) {
@@ -255,7 +265,10 @@ async function main() {
     }
     const marker = `--xon-managed=${randomUUID()}`;
     const log = foreground ? null : await open(logPath, 'a', 0o600);
-    const child = spawn(process.execPath, [entry, 'serve', marker], { cwd: root, env, detached: true, stdio: foreground ? 'inherit' : ['ignore', log.fd, log.fd] });
+    // Keep the Unix socket path short even with deep config/runtime paths.
+    const controlDirectory = await mkdtemp('/tmp/xon-ctl-');
+    const controlPath = join(controlDirectory, 'stop.sock');
+    const child = spawn(process.execPath, [entry, 'serve', marker, `--xon-control=${controlPath}`], { cwd: root, env, detached: true, stdio: foreground ? 'inherit' : ['ignore', log.fd, log.fd] });
     let exited = false, exitCode = 1, spawnError;
     const done = new Promise(resolve => {
       child.once('error', error => { spawnError = error; exited = true; resolve(); });
@@ -263,25 +276,41 @@ async function main() {
     });
     await log?.close();
     const stamp = child.pid ? await processIdentity(child.pid) : null;
-    if (!stamp || exited) throw new Error('电脑端服务启动失败，请查看日志。');
+    if (!stamp || exited) {
+      await rm(controlDirectory, { recursive: true, force: true });
+      throw new Error('电脑端服务启动失败，请查看日志。');
+    }
     const current = { pid: child.pid, stamp: stamp.stamp, entry, marker, config: configPath, ...(config.dataDir ? { dataDir: config.dataDir } : {}) };
     const temporary = `${pidPath}.${process.pid}.tmp`;
-    await writeFile(temporary, JSON.stringify(current), { mode: 0o600, flag: 'wx' });
-    await rename(temporary, pidPath);
+    const savePid = async () => {
+      await writeFile(temporary, JSON.stringify(current), { mode: 0o600, flag: 'wx' });
+      await rename(temporary, pidPath);
+    };
     const forward = signal => { if (!exited) child.kill(signal); };
     const onInt = () => forward('SIGINT'), onTerm = () => forward('SIGTERM');
     process.once('SIGINT', onInt); process.once('SIGTERM', onTerm);
     let ready = false;
     try {
+      await savePid();
       console.log(`电脑端服务启动中，PID：${child.pid}${foreground ? '（Ctrl+C 停止）' : `\n日志：${logPath}`}`);
+      let healthyProcess = false;
       for (let count = 0; count < 150 && !exited; count++) {
-        if (await healthy(config)) { ready = !exited; break; }
+        if (await healthy(config)) { healthyProcess = !exited; break; }
         await sleep(200);
       }
-      if (!ready) {
+      if (!healthyProcess) {
         forward('SIGTERM');
         throw new Error(spawnError ? '无法启动 Node 进程。' : `电脑端服务启动失败或健康检查超时。日志：${logPath}`);
       }
+      const control = await stat(controlPath).catch(error => {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+      });
+      if (control?.isSocket()) {
+        current.controlPath = controlPath;
+        await savePid();
+      } else await rm(controlDirectory, { recursive: true, force: true });
+      ready = true;
       console.log(`电脑端服务已启动：https://${config.host}:${config.port}`);
       await unlock();
       if (foreground) { await done; process.exitCode = exitCode; }
@@ -292,6 +321,8 @@ async function main() {
         await Promise.race([done, sleep(5000)]);
         if (!exited) { child.kill('SIGKILL'); await done; }
       }
+      if (!ready) await rm(controlDirectory, { recursive: true, force: true });
+      await rm(temporary, { force: true });
       process.off('SIGINT', onInt); process.off('SIGTERM', onTerm);
       if (exited) {
         const latest = await json(pidPath);

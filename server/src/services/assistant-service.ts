@@ -45,7 +45,7 @@ export class AssistantService {
     submit(task: AssistantTask): Run;
     respond(interaction: Interaction, decision: Decision, save: () => void): void;
     cancel(id: string): void;
-  }, private workspace: (id: string) => { name: string }) {}
+  }, private workspace: (id: string) => { name: string }, private assertAcceptingWork: () => void) {}
 
   available(conversationId: string) {
     const { provider } = this.store.conversation(conversationId);
@@ -99,6 +99,7 @@ export class AssistantService {
       if (previous.text !== text) throw new DomainError('request_id_conflict', 409);
       return previous;
     }
+    this.assertAcceptingWork();
     const callId = roomId ? this.sinks.get(roomId)?.callId : undefined;
     const turn: AssistantTurn = { id, sessionId: session.id, text, status: 'received', createdAt: new Date().toISOString(), ...(callId ? { callId } : {}) };
     this.change(session.deviceId, () => this.store.assistant.saveTurn(turn));
@@ -428,6 +429,7 @@ export class AssistantService {
   adopt(run: Run, deviceId: string) {
     const previous = this.store.assistant.taskForRun(run.id);
     if (previous) return this.ownedTask(previous.id, deviceId);
+    this.assertAcceptingWork();
     const session = this.session(run.conversationId, deviceId);
     const id = randomUUID();
     const task: AssistantTask = {
@@ -469,6 +471,7 @@ export class AssistantService {
   resume(id: string, deviceId: string, requestId: string) {
     const task = this.ownedTask(id, deviceId);
     if (task.resumeRequests?.includes(requestId)) return task;
+    this.assertAcceptingWork();
     const runId = task.runIds.at(-1);
     if (!['waiting', 'interrupted', 'failed'].includes(task.status) || (runId && activeStatuses.includes(this.store.run(runId).status))) {
       throw new DomainError('assistant_task_changed', 409);
@@ -499,7 +502,7 @@ export class AssistantService {
           this.events.emit('change', task.deviceId);
           break;
         } catch (error) {
-          if (error instanceof DomainError && ['host_busy', 'approval_mode_updating', 'history_sync_busy'].includes(error.code)) return;
+          if (error instanceof DomainError && ['host_busy', 'approval_mode_updating', 'history_sync_busy', 'host_stopping'].includes(error.code)) return;
           this.change(task.deviceId, () => this.store.assistant.saveTask({ ...task, status: 'failed', summary: '无法将任务派给当前对话。' }));
           if (task.reportBack) this.offer(task, task.requestId, 'result', '无法将任务派给当前对话。');
         }

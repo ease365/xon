@@ -12,6 +12,7 @@ import { Coordinator } from './domain/coordinator.js';
 import { providers, workspaceProvider, type Provider } from './domain/types.js';
 import { configuredAgents } from './adapters/registry.js';
 import { buildServer } from './api/server.js';
+import { listenForIdleShutdown } from './api/management.js';
 import { checkClaude } from './doctor.js';
 import { showPairing } from './pairing-terminal.js';
 import { WorkspaceRegistry, saveConfig } from './workspaces.js';
@@ -116,8 +117,11 @@ async function main() {
   app.addHook('onClose', () => livekit.stop());
   const connector = relay ? new RelayConnector(relay, { host: ['0.0.0.0', '::'].includes(config.host) ? '127.0.0.1' : config.host, port: config.port }) : undefined;
   app.addHook('preClose', () => { connector?.stop(); });
+  let closeManagement: (() => void) | undefined;
   let shutdownTask: Promise<void> | undefined;
   const shutdown = () => shutdownTask ??= (async () => {
+    coordinator.beginShutdown();
+    closeManagement?.();
     await app.close();
     store.close();
     if (voiceConfig) {
@@ -127,7 +131,14 @@ async function main() {
   })();
   process.once('SIGTERM', () => { void shutdown(); });
   process.once('SIGINT', () => { void shutdown(); });
-  await app.listen({ host: config.host, port: config.port });
+  const managementPath = process.argv.slice(3).find(arg => arg.startsWith('--xon-control='))?.slice('--xon-control='.length);
+  try {
+    if (managementPath) closeManagement = await listenForIdleShutdown(managementPath, coordinator);
+    await app.listen({ host: config.host, port: config.port });
+  } catch (error) {
+    await shutdown();
+    throw error;
+  }
   connector?.start();
   console.log(`Xon Server ready on ${config.host}:${config.port}; Agents: ${agents.agents().filter(agent => agent.available).map(agent => agent.name).join(', ')}`);
 }

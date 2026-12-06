@@ -10,10 +10,27 @@ const unitName = 'xon-server.service';
 const unitFile = () => join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'systemd/user', unitName);
 const marker = '# Managed by Xon installer v1';
 const configMarker = () => `# Xon config: ${JSON.stringify(configFile())}`;
+const ownsUnit = text => text?.startsWith(`${marker}\n${configMarker()}\n`) ?? false;
+const probeOptions = { stdio: 'ignore', timeout: 5000 };
 export function systemdActive() { return spawnSync('systemctl', ['--user', 'is-active', '--quiet', unitName], { stdio: 'ignore' }).status === 0; }
-export async function unitOwned() {
-  try { const text = await readFile(unitFile(), 'utf8'); return text.startsWith(`${marker}\n${configMarker()}\n`); }
-  catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+async function readUnit() {
+  try { return await readFile(unitFile(), 'utf8'); }
+  catch (error) { if (error.code === 'ENOENT') return; throw error; }
+}
+export async function unitOwned() { return ownsUnit(await readUnit()); }
+function unitEnabled() {
+  return spawnSync('systemctl', ['--user', 'is-enabled', '--quiet', unitName], probeOptions).status === 0;
+}
+function readInstallation() {
+  const root = process.env.XON_INSTALL_DIR ?? join(homedir(), '.local/share/xon');
+  return optionalJson(join(root, 'installation.json'));
+}
+export async function canOfferAutostart() {
+  if (process.platform !== 'linux' || (await readInstallation())?.format !== 1) return false;
+  if (spawnSync('systemd-detect-virt', ['--container', '--quiet'], probeOptions).status === 0) return false;
+  const unit = await readUnit();
+  if (unit !== undefined && !ownsUnit(unit)) return false;
+  return spawnSync('systemctl', ['--user', 'show-environment'], probeOptions).status === 0 && !unitEnabled();
 }
 export function systemdQuote(value, expand = false) {
   if (/[\r\n\0]/.test(value)) throw new Error('服务路径不能包含换行。');
@@ -28,24 +45,22 @@ export async function autostart(_root, args) {
   if (process.platform !== 'linux') throw new Error('自启动目前仅支持 Linux systemd 用户服务。');
   if (operation === 'status') {
     const owned = await unitOwned();
-    const enabled = owned && spawnSync('systemctl', ['--user', 'is-enabled', '--quiet', unitName], { stdio: 'ignore' }).status === 0;
+    const enabled = owned && unitEnabled();
     console.log(`Xon 自启动${enabled ? '已启用' : '未启用'}。`); return;
   }
-  let previous;
-  try { previous = await readFile(unitFile(), 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-  if (previous && !await unitOwned()) throw new Error('已有其他 xon-server.service，拒绝覆盖或接管。');
+  const previous = await readUnit();
+  if (previous !== undefined && !ownsUnit(previous)) throw new Error('已有其他 xon-server.service，拒绝覆盖或接管。');
   if (operation === 'disable') {
     if (previous) systemctl(['disable', unitName]);
     console.log('Xon 自启动已取消；当前服务继续运行。'); return;
   }
   if (!await optionalJson(configFile())) throw new Error('请先运行 xon setup。');
-  const installRoot = process.env.XON_INSTALL_DIR ?? join(homedir(), '.local/share/xon');
-  const installation = await optionalJson(join(installRoot, 'installation.json'));
+  const installation = await readInstallation();
   if (!installation || installation.format !== 1) throw new Error('请先通过发布安装器安装，再启用自启动。');
   systemctl(['show-environment']);
   const runtime = serviceRuntime(await realpath(configFile()));
   const extra = ['XON_ENV_FILE', 'XON_SPEECH_ENV_FILE'].filter(name => process.env[name]).map(name => `Environment=${systemdQuote(`${name}=${process.env[name]}`)}\n`).join('');
-  const wasEnabled = spawnSync('systemctl', ['--user', 'is-enabled', '--quiet', unitName], { stdio: 'ignore' }).status === 0;
+  const wasEnabled = unitEnabled();
   const text = `${marker}\n${configMarker()}\n[Unit]\nDescription=Xon local agent server\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=exec\nExecStart=${systemdQuote(join(installation.bin, 'xon'), true)} _supervise\nEnvironment=${systemdQuote(`XON_CONFIG=${configFile()}`)}\nEnvironment=${systemdQuote(`PATH=${installation.bin}:${process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin'}`)}\nEnvironment=${systemdQuote('XON_RUNTIME_DIR=' + runtime)}\n${extra}Restart=on-failure\nRestartSec=5\nTimeoutStopSec=30\nKillMode=control-group\nUMask=0077\n\n[Install]\nWantedBy=default.target\n`;
   await mkdir(dirname(unitFile()), { recursive: true });
   const temporary = `${unitFile()}.${randomUUID()}.tmp`;
