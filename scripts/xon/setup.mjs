@@ -183,23 +183,29 @@ async function configureConnection({ root, ui, settingsPath, interactive, option
   return { config, transport };
 }
 
-async function offerAutostart(root, ui) {
-  if (!await canOfferAutostart().catch(() => false)) return;
+async function chooseAutostart(ui) {
+  if (!await canOfferAutostart().catch(() => false)) return false;
+  ui.line('选择开启后，将在主机配置就绪时启用自启动。');
   const action = await ui.select('开机自动启动 Xon？', [
     { value: 'later', label: '暂不开启' },
     { value: 'enable', label: '开启开机自启动' },
   ]);
-  if (action === 'enable') {
-    try { run(root, 'scripts/xon.mjs', ['autostart', 'enable']); }
-    catch { ui.status('开机自启动设置未完成，可稍后运行 xon autostart enable。', false); }
-  }
+  return action === 'enable';
 }
 
-async function finishConnection(root, ui, interactive, transport) {
+function enableAutostart(root, ui, hasHostConfiguration) {
+  if (!hasHostConfiguration) {
+    ui.status('开机自启动尚未开启，请先完成主机配置。', false);
+    return;
+  }
+  try { run(root, 'scripts/xon.mjs', ['autostart', 'enable']); }
+  catch { ui.status('开机自启动设置未完成，可稍后运行 xon autostart enable。', false); }
+}
+
+function finishConnection(root, ui, interactive, transport) {
   const relay = transport === 'relay';
   const pairArgs = relay ? ['--transport', 'relay'] : [];
   if (interactive) {
-    await offerAutostart(root, ui);
     if (relay) {
       ui.line('→ 启动电脑端服务…');
       run(root, 'scripts/xon.mjs', ['start'], process.env, ['inherit', 'ignore', 'inherit']);
@@ -264,7 +270,7 @@ export async function setup(root, args) {
 
   ui.banner('配置向导', '连接你的开发主机 · 随时可按 Esc / Ctrl+C 退出');
   if (existing) ui.status('发现已有配置，证书、配对、项目和登录状态会保留。');
-  ui.step('1/3', '检测 Agent CLI', '沿用主机上的安装与登录；在手机中选择 Agent 和项目。');
+  ui.step('1/3', '电脑端设置', '检测 Agent CLI，沿用电脑上的安装与登录。在手机中选择 Agent 和项目。');
   const found = await discoverAgents(existing ?? {});
   const available = found.filter(agent => agent.available);
   for (const agent of found) {
@@ -275,6 +281,8 @@ export async function setup(root, args) {
   }
 
   try {
+    const enableAtBoot = interactive && await chooseAutostart(ui);
+
     ui.step('2/3', '语音配置', '普通听写和播报使用云服务；连续语音另需本地运行库，暂限局域网。');
     const voice = await configureVoice(root, ui, directory, interactive && options.voice !== false);
 
@@ -304,7 +312,8 @@ export async function setup(root, args) {
     ui.status(`连接：${transport === 'relay' ? 'Xon 中继' : transport === 'lan' ? '局域网 / VPN 直连' : '暂不配置'}`);
     if (transport === 'lan') ui.status(`配对地址：https://${config.host}:${config.port}`);
     ui.status(`语音：${voice.continuous && !config ? '普通听写 / 播报（连续语音待配置主机）' : voice.label}`);
-    if (transport) await finishConnection(root, ui, interactive, transport);
+    if (enableAtBoot) enableAutostart(root, ui, Boolean(config));
+    if (transport) finishConnection(root, ui, interactive, transport);
     await showConfigurationSummary(ui, settingsPath, envFile, Boolean(config));
   } finally {
     if (interactive) ui.close();

@@ -356,7 +356,7 @@ async function occupyDefaultSetupPort(t) {
   t.after(() => new Promise(resolve => server.close(resolve)));
 }
 
-test('setup offers opt-in autostart on Linux with a user systemd session', { timeout: 20000 }, async t => {
+test('setup asks about autostart in host settings and enables it only when host configuration exists', { timeout: 20000 }, async t => {
   if (process.platform === 'win32' || spawnSync('python3', ['--version'], { stdio: 'ignore' }).status !== 0) {
     t.skip('Python3 PTY support unavailable');
     return;
@@ -387,34 +387,52 @@ test('setup offers opt-in autostart on Linux with a user systemd session', { tim
   const wizard = await pairingWizard(f);
   const command = setupCommand(wizard.root, {}, args.slice(1));
   const chooseLan = ['手机如何连接开发主机', '1\r'];
+  const skipConnection = ['手机如何连接开发主机', '3\r'];
+  const chooseAutostart = ['开机自动启动 Xon', '2\r'];
   const calls = async () => (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+  const enablesAutostart = call => call.includes('enable') || call.includes('enable-linger');
 
+  const missingConfig = await setupTerminal(f, command, [chooseAutostart, skipConnection]);
+  assert.match(missingConfig, /连接：暂不配置[\s\S]*开机自启动尚未开启，请先完成主机配置/);
+  await assert.rejects(readFile(f.env.XON_CONFIG), { code: 'ENOENT' });
+  await assert.rejects(readFile(unit), { code: 'ENOENT' });
+  assert.ok(!(await calls()).some(enablesAutostart));
+  assert.deepEqual(await wizard.actions(), []);
+
+  const enabled = await setupTerminal(f, command, [chooseAutostart, chooseLan]);
+  assert.match(enabled, /\[1\/3\] 电脑端设置[\s\S]*开机自动启动 Xon[\s\S]*\[2\/3\] 语音配置[\s\S]*\[3\/3\] 连接手机/);
+  assert.match(enabled, /服务配置和 TLS 证书已就绪[\s\S]*开机自启动已启用[\s\S]*QR-FIXTURE/);
+  const unitText = await readFile(unit, 'utf8');
+  assert.ok(unitText.includes(`ExecStart="${f.bin}/xon" _supervise`));
+  assert.match(unitText, /\[Install\]\nWantedBy=default\.target/);
+
+  const afterFirstEnable = await calls();
+  assert.ok(afterFirstEnable.some(call => call.includes('enable')));
+  assert.ok(afterFirstEnable.some(call => call.includes('enable-linger')));
   const unattended = await f.run(...args);
   assert.equal(unattended.code, 0, unattended.stderr);
   assert.match(unattended.stdout, /手动启动并配对[\s\S]*xon start[\s\S]*xon pair/);
-  await setupTerminal(f, command, [['手机如何连接开发主机', '3\r']]);
-  await assert.rejects(readFile(log), { code: 'ENOENT' });
-  assert.deepEqual(await wizard.actions(), []);
+  assert.deepEqual(await calls(), afterFirstEnable);
+  await rm(unit);
 
-  const later = await setupTerminal(f, command, [chooseLan, ['开机自动启动 Xon', '\r']]);
+  const later = await setupTerminal(f, command, [['开机自动启动 Xon', '\r'], chooseLan]);
   assert.match(later, /› 1\. 暂不开启[\s\S]*QR-FIXTURE/);
   await assert.rejects(readFile(unit), { code: 'ENOENT' });
-  assert.ok(!(await calls()).some(call => call.includes('enable') || call.includes('enable-linger')));
+  assert.ok(!(await calls()).slice(afterFirstEnable.length).some(enablesAutostart));
 
   f.env.XON_TEST_LINGER_DENIED = '1';
-  const denied = await setupTerminal(f, command, [chooseLan, ['开机自动启动 Xon', '2\r']]);
+  const denied = await setupTerminal(f, command, [chooseAutostart, chooseLan]);
   delete f.env.XON_TEST_LINGER_DENIED;
   assert.match(denied, /开机自启动设置未完成[\s\S]*QR-FIXTURE/);
   await assert.rejects(readFile(unit), { code: 'ENOENT' });
 
-  const enabled = await setupTerminal(f, command, [chooseLan, ['开机自动启动 Xon', '2\r']]);
-  assert.match(enabled, /开机自启动已启用[\s\S]*QR-FIXTURE/);
-  const unitText = await readFile(unit, 'utf8');
-  assert.ok(unitText.includes(`ExecStart="${f.bin}/xon" _supervise`));
-  assert.match(unitText, /\[Install\]\nWantedBy=default\.target/);
+  const beforeSkip = await wizard.actions();
+  const skipped = await setupTerminal(f, command, [chooseAutostart, skipConnection]);
+  assert.match(skipped, /连接：暂不配置[\s\S]*开机自启动已启用/);
+  assert.equal(await readFile(unit, 'utf8'), unitText);
+  assert.deepEqual(await wizard.actions(), beforeSkip);
+
   const recorded = await calls();
-  assert.ok(recorded.some(call => call.includes('enable')));
-  assert.ok(recorded.some(call => call.includes('enable-linger')));
   assert.ok(!recorded.some(call => call.some(arg => ['start', 'restart', '--now'].includes(arg))));
 
   for (const option of ['XON_TEST_ENABLED', 'XON_TEST_CONTAINER', 'XON_TEST_NO_USER_SYSTEMD']) {
@@ -425,7 +443,7 @@ test('setup offers opt-in autostart on Linux with a user systemd session', { tim
     assert.match(output, /QR-FIXTURE/);
     assert.equal(await readFile(unit, 'utf8'), unitText);
   }
-  assert.ok(!(await calls()).slice(recorded.length).some(call => call.includes('enable') || call.includes('enable-linger')));
+  assert.ok(!(await calls()).slice(recorded.length).some(enablesAutostart));
   assert.deepEqual(await wizard.actions(), Array.from({ length: 6 }, () => [['start'], ['pair']]).flat());
 });
 
@@ -487,7 +505,7 @@ test('setup asks for a LAN interface and shows an editable default when the port
   const banner = [
     '', rule, '', '  \x1b[38;5;75mXON\x1b[0m  配置向导',
     '  连接你的开发主机 · 随时可按 Esc / Ctrl+C 退出', '', rule, '',
-    '\x1b[38;5;75m[1/3]\x1b[0m 检测 Agent CLI',
+    '\x1b[38;5;75m[1/3]\x1b[0m 电脑端设置',
   ].join('\r\n');
   assert.ok(output.startsWith(banner));
   assert.ok(output.includes('  \x1b[38;5;114m✓\x1b[0m Claude Code：已找到'));
