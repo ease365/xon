@@ -150,20 +150,54 @@ test('setup menus complete in a narrow terminal, preserve identity on cancel and
     return;
   }
   const f=await fixture(t);
+  const wizard = await pairingWizard(f);
+  const command = setupCommand(wizard.root, {}, ['--host', '127.0.0.1', '--port', '18765']);
   async function terminal(steps,term='xterm-256color') {
-    const command=[process.execPath,join(source,'scripts/xon.mjs'),'setup','--host','127.0.0.1','--port','18765'];
     const child=spawn('python3',[join(source,'scripts/test-support/terminal.py'),JSON.stringify({command,columns:32,steps})],{env:{...f.env,TERM:term,NO_COLOR:'1'},stdio:['ignore','pipe','pipe']});
     let stdout='',stderr='';child.stdout.on('data',s=>stdout+=s);child.stderr.on('data',s=>stderr+=s);const [code]=await once(child,'close');assert.equal(code,0,stderr);return JSON.parse(stdout);
   }
-  const steps=[['选择语音能力','\r'],['手机如何连接开发主机','\r'],['手机扫码配对','\r']];
+  const steps=[['选择语音能力','\r'],['手机如何连接开发主机','\r']];
   const first=await terminal(steps);assert.equal(first.code,0);assert.match(first.output,/配置完成/);assert.doesNotMatch(first.output,/\x1b\[[0-9;]*m/);
+  assert.match(first.output, /QR-FIXTURE/);
+  assert.doesNotMatch(first.output, /现在启动并显示手机配对码/);
   const config=await readFile(f.env.XON_CONFIG),certificate=await readFile(JSON.parse(config).tls.cert);
   const cancelled=await terminal([['选择语音能力','\r'],['手机如何连接开发主机','\x1b']]);assert.equal(cancelled.code,1);assert.match(cancelled.output,/配置已取消/);
+  assert.deepEqual(await wizard.actions(), [['start'], ['pair']]);
   assert.deepEqual(await readFile(f.env.XON_CONFIG),config);assert.deepEqual(await readFile(JSON.parse(config).tls.cert),certificate);
   const plain=await terminal(steps,'dumb');assert.equal(plain.code,0);assert.doesNotMatch(plain.output,/\x1b\[/);
 });
 
 const interfaceAddress = address => [{ address, family: 'IPv4', internal: false }];
+async function pairingWizard(f) {
+  const root = join(f.root, 'wizard');
+  await mkdir(join(root, 'scripts'), { recursive: true });
+  await symlink(join(source, 'server'), join(root, 'server'));
+  await symlink(join(source, 'scripts/export-runtime-env.mjs'), join(root, 'scripts/export-runtime-env.mjs'));
+  const log = join(root, 'actions.jsonl');
+  await writeFile(join(root, 'scripts/xon.mjs'), `
+    import { appendFileSync } from 'node:fs';
+    const args = process.argv.slice(2);
+    if (args[0] === 'autostart') {
+      await import(${JSON.stringify(new URL('./xon.mjs', import.meta.url).href)});
+    } else {
+      appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');
+      if (args[0] === 'start') console.log('本机地址：https://127.0.0.1:8765');
+      else if (args[0] === 'pair') console.log('QR-FIXTURE');
+      else process.exitCode = 1;
+    }
+  `);
+  return {
+    root,
+    async actions() {
+      const text = await readFile(log, 'utf8').catch(error => {
+        if (error.code === 'ENOENT') return '';
+        throw error;
+      });
+      return text.split('\n').filter(Boolean).map(line => JSON.parse(line));
+    },
+  };
+}
+
 function setupCommand(root, interfaces, args = []) {
   const module = new URL('./xon/setup.mjs', import.meta.url).href;
   return [process.execPath, '--input-type=module', '-e', `
@@ -350,29 +384,31 @@ test('setup offers opt-in autostart on Linux with a user systemd session', { tim
     `, { mode: 0o700 });
   }
   const args = ['setup', '--host', '127.0.0.1', '--port', '18765', '--no-voice'];
-  const command = [process.execPath, join(source, 'scripts/xon.mjs'), ...args];
+  const wizard = await pairingWizard(f);
+  const command = setupCommand(wizard.root, {}, args.slice(1));
   const chooseLan = ['手机如何连接开发主机', '1\r'];
-  const pairLater = ['手机扫码配对', '\r'];
   const calls = async () => (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
 
   const unattended = await f.run(...args);
   assert.equal(unattended.code, 0, unattended.stderr);
+  assert.match(unattended.stdout, /手动启动并配对[\s\S]*xon start[\s\S]*xon pair/);
   await setupTerminal(f, command, [['手机如何连接开发主机', '3\r']]);
   await assert.rejects(readFile(log), { code: 'ENOENT' });
+  assert.deepEqual(await wizard.actions(), []);
 
-  const later = await setupTerminal(f, command, [chooseLan, ['开机自动启动 Xon', '\r'], pairLater]);
-  assert.match(later, /› 1\. 暂不开启/);
+  const later = await setupTerminal(f, command, [chooseLan, ['开机自动启动 Xon', '\r']]);
+  assert.match(later, /› 1\. 暂不开启[\s\S]*QR-FIXTURE/);
   await assert.rejects(readFile(unit), { code: 'ENOENT' });
   assert.ok(!(await calls()).some(call => call.includes('enable') || call.includes('enable-linger')));
 
   f.env.XON_TEST_LINGER_DENIED = '1';
-  const denied = await setupTerminal(f, command, [chooseLan, ['开机自动启动 Xon', '2\r'], pairLater]);
+  const denied = await setupTerminal(f, command, [chooseLan, ['开机自动启动 Xon', '2\r']]);
   delete f.env.XON_TEST_LINGER_DENIED;
-  assert.match(denied, /开机自启动设置未完成[\s\S]*手机扫码配对/);
+  assert.match(denied, /开机自启动设置未完成[\s\S]*QR-FIXTURE/);
   await assert.rejects(readFile(unit), { code: 'ENOENT' });
 
-  const enabled = await setupTerminal(f, command, [chooseLan, ['开机自动启动 Xon', '2\r'], pairLater]);
-  assert.match(enabled, /开机自启动已启用[\s\S]*手机扫码配对/);
+  const enabled = await setupTerminal(f, command, [chooseLan, ['开机自动启动 Xon', '2\r']]);
+  assert.match(enabled, /开机自启动已启用[\s\S]*QR-FIXTURE/);
   const unitText = await readFile(unit, 'utf8');
   assert.ok(unitText.includes(`ExecStart="${f.bin}/xon" _supervise`));
   assert.match(unitText, /\[Install\]\nWantedBy=default\.target/);
@@ -383,12 +419,14 @@ test('setup offers opt-in autostart on Linux with a user systemd session', { tim
 
   for (const option of ['XON_TEST_ENABLED', 'XON_TEST_CONTAINER', 'XON_TEST_NO_USER_SYSTEMD']) {
     f.env[option] = '1';
-    const output = await setupTerminal(f, command, [chooseLan, pairLater]);
+    const output = await setupTerminal(f, command, [chooseLan]);
     delete f.env[option];
     assert.doesNotMatch(output, /开机自动启动 Xon/);
+    assert.match(output, /QR-FIXTURE/);
     assert.equal(await readFile(unit, 'utf8'), unitText);
   }
   assert.ok(!(await calls()).slice(recorded.length).some(call => call.includes('enable') || call.includes('enable-linger')));
+  assert.deepEqual(await wizard.actions(), Array.from({ length: 6 }, () => [['start'], ['pair']]).flat());
 });
 
 test('setup can skip phone configuration before creating host settings', { timeout: 20000 }, async t => {
@@ -418,10 +456,13 @@ test('setup goes straight to LAN pairing with one address and the default port',
     return;
   }
   const f = await fixture(t);
-  const command = setupCommand(source, { lan0: interfaceAddress('127.0.0.1') }, ['--no-voice']);
-  const output = await setupTerminal(f, command, [['手机如何连接开发主机', '\r'], ['手机扫码配对', '\r']]);
-  assert.doesNotMatch(output, /多个 IPv4 地址|服务端口|按 Enter 使用默认/);
+  const wizard = await pairingWizard(f);
+  const command = setupCommand(wizard.root, { lan0: interfaceAddress('127.0.0.1') }, ['--no-voice']);
+  const output = await setupTerminal(f, command, [['手机如何连接开发主机', '\r']]);
+  assert.doesNotMatch(output, /多个 IPv4 地址|服务端口|按 Enter 使用默认|现在启动并显示手机配对码/);
   assert.match(output, /配对地址：https:\/\/127\.0\.0\.1:8765/);
+  assert.match(output, /选择「局域网」并扫描下方二维码。\r?\nQR-FIXTURE/);
+  assert.deepEqual(await wizard.actions(), [['start'], ['pair']]);
   const config = JSON.parse(await readFile(f.env.XON_CONFIG, 'utf8'));
   assert.equal(config.host, '127.0.0.1');
   assert.equal(config.port, 8765);
@@ -433,14 +474,14 @@ test('setup asks for a LAN interface and shows an editable default when the port
     return;
   }
   const f = await fixture(t);
+  const wizard = await pairingWizard(f);
   await occupyDefaultSetupPort(t);
   const port = await probeServicePort('127.0.0.1', 0);
-  const command = setupCommand(source, { lan0: interfaceAddress('192.0.2.10'), vpn0: interfaceAddress('127.0.0.1') }, ['--no-voice']);
+  const command = setupCommand(wizard.root, { lan0: interfaceAddress('192.0.2.10'), vpn0: interfaceAddress('127.0.0.1') }, ['--no-voice']);
   const output = await setupTerminal(f, command, [
     ['手机如何连接开发主机', '\r'],
     ['127.0.0.1（vpn0）', '2\r'],
     ['按 Enter 使用默认 ', `${port}\r`],
-    ['手机扫码配对', '\r'],
   ], true);
   const rule = `\x1b[38;5;75m${'─'.repeat(72)}\x1b[0m`;
   const banner = [
@@ -456,6 +497,7 @@ test('setup asks for a LAN interface and shows an editable default when the port
   const config = JSON.parse(await readFile(f.env.XON_CONFIG, 'utf8'));
   assert.equal(config.host, '127.0.0.1');
   assert.equal(config.port, port);
+  assert.deepEqual(await wizard.actions(), [['start'], ['pair']]);
 });
 
 test('setup pairs using the selected connection mode and preserves an existing relay', { timeout: 20000 }, async t => {
@@ -464,42 +506,31 @@ test('setup pairs using the selected connection mode and preserves an existing r
     return;
   }
   const f = await fixture(t);
+  const wizard = await pairingWizard(f);
   await occupyDefaultSetupPort(t);
-  const wizard = join(f.root, 'wizard');
-  await mkdir(join(wizard, 'scripts'), { recursive: true });
-  await symlink(join(source, 'server'), join(wizard, 'server'));
-  await symlink(join(source, 'scripts/export-runtime-env.mjs'), join(wizard, 'scripts/export-runtime-env.mjs'));
-  const actions = join(wizard, 'actions.jsonl');
-  await writeFile(join(wizard, 'scripts/xon.mjs'), `
-    import { appendFileSync } from 'node:fs';
-    const args = process.argv.slice(2);
-    appendFileSync(${JSON.stringify(actions)}, JSON.stringify(args) + '\\n');
-    if (args[0] === 'start') console.log('本机地址：https://127.0.0.1:8765');
-    if (args[0] === 'pair') console.log('QR-FIXTURE');
-  `);
-  const command = setupCommand(wizard, { lan0: interfaceAddress('127.0.0.1'), vpn0: interfaceAddress('192.0.2.10') });
-  async function terminal(action, mode = '2\r') {
+  const command = setupCommand(wizard.root, { lan0: interfaceAddress('127.0.0.1'), vpn0: interfaceAddress('192.0.2.10') });
+  async function terminal(mode) {
     const steps = [
       ['选择语音能力', '\r'], ['手机如何连接开发主机', mode],
-      ['手机扫码配对', action],
     ];
     const output = await setupTerminal(f, command, steps);
     return output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
   }
   const config = async () => JSON.parse(await readFile(f.env.XON_CONFIG, 'utf8'));
   const defaultAddress = 'https://relay.xon.ease365.me';
-  const first = await terminal('\r');
-  assert.match(first, /\[2\/3\] 语音配置[\s\S]*\[3\/3\] 连接手机[\s\S]*手机扫码配对/);
+  const first = await terminal('2\r');
+  assert.match(first, /\[2\/3\] 语音配置[\s\S]*\[3\/3\] 连接手机[\s\S]*QR-FIXTURE/);
   assert.ok(first.includes('1. 暂不配置（后续可执行xon setup重新配置）'));
   assert.ok(first.includes('2. 听写&播报（语音转文字+文字转语音，需要配置火山/小米 TTS&ASR apikey）'));
   assert.ok(first.includes('3. 听写&播报&实时通话（完整语音能力，需要配置火山/小米 TTS&ASR apikey）'));
-  assert.doesNotMatch(first, /IPv4 地址|服务端口|配对地址|中继 HTTPS 地址/);
+  assert.doesNotMatch(first, /IPv4 地址|服务端口|配对地址|中继 HTTPS 地址|现在启动并显示手机配对码/);
   assert.ok(!first.includes(defaultAddress));
   const initial = await config();
   assert.equal(initial.relay.url, defaultAddress);
   assert.equal(initial.host, '127.0.0.1');
   assert.notEqual(initial.port, 8765);
-  await assert.rejects(readFile(actions), { code: 'ENOENT' });
+  const firstPair = [['start'], ['pair', '--transport', 'relay']];
+  assert.deepEqual(await wizard.actions(), firstPair);
   const custom = 'https://relay.example.test';
   assert.equal((await f.run('relay', 'enable', custom)).code, 0);
   const existingConfig = await readFile(f.env.XON_CONFIG);
@@ -509,25 +540,22 @@ test('setup pairs using the selected connection mode and preserves an existing r
   assert.match(skipped, /连接：暂不配置[\s\S]*配置存放位置[\s\S]*主机配置/);
   assert.doesNotMatch(skipped, /手机扫码配对|中继配置已保存|QR-FIXTURE/);
   assert.deepEqual(await readFile(f.env.XON_CONFIG), existingConfig);
-  await assert.rejects(readFile(actions), { code: 'ENOENT' });
-  const reopened = await terminal('2\r', '\r');
+  assert.deepEqual(await wizard.actions(), firstPair);
+  const reopened = await terminal('\r');
   const updated = await config();
   assert.equal(updated.relay.url, custom);
   assert.equal(updated.host, initial.host);
   assert.equal(updated.port, initial.port);
-  assert.match(reopened, /1\. 局域网 \/ VPN 直连[\s\S]*2\. 跨网络连接（Xon 中继）/);
+  assert.match(reopened, /1\. 局域网 \/ VPN 直连并配对[\s\S]*2\. 跨网络连接（Xon 中继）并配对/);
   assert.doesNotMatch(reopened, /本机地址|配对地址|中继 HTTPS 地址|中继配置已保存/);
   assert.ok(!reopened.includes(custom));
   assert.match(reopened, /选择「Xon 中继」并扫描下方二维码。\r?\nQR-FIXTURE/);
   assert.match(reopened, /QR-FIXTURE[\s\S]*配置存放位置[\s\S]*下次修改配置/);
 
-  const direct = await setupTerminal(f, command, [
-    ['选择语音能力', '\r'], ['手机如何连接开发主机', '1\r'], ['手机扫码配对', '2\r'],
-  ]);
+  const direct = await terminal('1\r');
   assert.doesNotMatch(direct, /保留现有连接配置|中继 HTTPS 地址/);
   assert.match(direct, /连接：局域网 \/ VPN 直连/);
   assert.match(direct, /选择「局域网」并扫描下方二维码。\r?\nQR-FIXTURE/);
   assert.deepEqual(await config(), updated);
-  assert.deepEqual((await readFile(actions, 'utf8')).trim().split('\n').map(line => JSON.parse(line)),
-    [['start'], ['pair', '--transport', 'relay'], ['start'], ['pair']]);
+  assert.deepEqual(await wizard.actions(), [...firstPair, ...firstPair, ['start'], ['pair']]);
 });

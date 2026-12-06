@@ -168,8 +168,8 @@ async function configureConnection({ root, ui, settingsPath, interactive, option
   const defaultTransport = relayConfigured ? 'relay' : 'lan';
   const transport = interactive
     ? await ui.select('手机如何连接开发主机？', [
-      { value: 'lan', label: '局域网 / VPN 直连' },
-      { value: 'relay', label: '跨网络连接（Xon 中继）' },
+      { value: 'lan', label: '局域网 / VPN 直连并配对' },
+      { value: 'relay', label: '跨网络连接（Xon 中继）并配对' },
       { value: 'later', label: '暂不配置' },
     ], defaultTransport === 'relay' ? 1 : 0)
     : defaultTransport;
@@ -195,25 +195,21 @@ async function offerAutostart(root, ui) {
   }
 }
 
-async function offerPairing(root, ui, interactive, transport) {
-  const pairArgs = transport === 'relay' ? ['--transport', 'relay'] : [];
+async function finishConnection(root, ui, interactive, transport) {
+  const relay = transport === 'relay';
+  const pairArgs = relay ? ['--transport', 'relay'] : [];
   if (interactive) {
-    const action = await ui.select('手机扫码配对', [
-      { value: 'later', label: '稍后启动，保留当前服务状态' },
-      { value: 'start', label: '现在启动并显示手机配对码' },
-    ]);
-    if (action === 'start') {
-      if (transport === 'relay') {
-        ui.line('→ 启动电脑端服务…');
-        run(root, 'scripts/xon.mjs', ['start'], process.env, ['inherit', 'ignore', 'inherit']);
-        ui.status('电脑端服务已启动。');
-      } else {
-        run(root, 'scripts/xon.mjs', ['start']);
-      }
-      ui.line(`在手机 Xon 中打开「连接开发主机」或「添加开发主机」，选择「${transport === 'relay' ? 'Xon 中继' : '局域网'}」并扫描下方二维码。`);
-      run(root, 'scripts/xon.mjs', ['pair', ...pairArgs]);
-      return;
+    await offerAutostart(root, ui);
+    if (relay) {
+      ui.line('→ 启动电脑端服务…');
+      run(root, 'scripts/xon.mjs', ['start'], process.env, ['inherit', 'ignore', 'inherit']);
+      ui.status('电脑端服务已启动。');
+    } else {
+      run(root, 'scripts/xon.mjs', ['start']);
     }
+    ui.line(`在手机 Xon 中打开「连接开发主机」或「添加开发主机」，选择「${relay ? 'Xon 中继' : '局域网'}」并扫描下方二维码。`);
+    run(root, 'scripts/xon.mjs', ['pair', ...pairArgs]);
+    return;
   }
   ui.line();
   ui.line('随时可用：');
@@ -282,7 +278,9 @@ export async function setup(root, args) {
     ui.step('2/3', '语音配置', '普通听写和播报使用云服务；连续语音另需本地运行库，暂限局域网。');
     const voice = await configureVoice(root, ui, directory, interactive && options.voice !== false);
 
-    ui.step('3/3', '连接手机', '选择连接方式，或稍后配置。');
+    ui.step('3/3', '连接手机', interactive
+      ? '选择直连或中继后会启动服务并显示配对码。已有服务继续运行。'
+      : '保存连接配置后，可按提示手动启动并配对。');
     const connection = await configureConnection({ root, ui, settingsPath, interactive, options, existing, found });
     const config = connection?.config ?? existing;
     const envFile = process.env.XON_ENV_FILE ?? join(directory, 'runtime.env');
@@ -306,11 +304,7 @@ export async function setup(root, args) {
     ui.status(`连接：${transport === 'relay' ? 'Xon 中继' : transport === 'lan' ? '局域网 / VPN 直连' : '暂不配置'}`);
     if (transport === 'lan') ui.status(`配对地址：https://${config.host}:${config.port}`);
     ui.status(`语音：${voice.continuous && !config ? '普通听写 / 播报（连续语音待配置主机）' : voice.label}`);
-    if (transport) {
-      ui.line('项目和模型在手机中管理。已有服务不会被自动重启。');
-      if (interactive) await offerAutostart(root, ui);
-      await offerPairing(root, ui, interactive, transport);
-    }
+    if (transport) await finishConnection(root, ui, interactive, transport);
     await showConfigurationSummary(ui, settingsPath, envFile, Boolean(config));
   } finally {
     if (interactive) ui.close();
