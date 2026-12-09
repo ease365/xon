@@ -41,7 +41,7 @@
 
 ## 验证与启用
 
-- 公网连接器留在 src/relay/ 模块，只将 TLS 字节接到当前服务固定入口，不接收手机指定的目标地址。中继身份与现有 TLS 私钥独立，缺失已配置身份时失败，不自动重建。relay enable/disable 只保存配置，不重启服务；公网节点独立部署。设备业务与中继授权仍由本机存储决定，节点不保存聊天或 Agent 凭据。
+- 公网连接器留在 src/relay/ 模块，只将 TLS 字节接到当前服务固定入口，不接收手机指定的目标地址。P2P 信令经过设备认证并留在原 TLS 隧道内，数据通道只接电脑固定 TLS 入口，逐设备限制会话并定时核对设备撤销。中继身份与现有 TLS 私钥独立，缺失已配置身份时失败，不自动重建。relay enable/disable 只保存配置，不重启服务；公网节点独立部署。设备业务与中继授权仍由本机存储决定，节点不保存聊天或 Agent 凭据。
 
 - npm run check:server；普通回归使用临时数据库和假适配器。真实 CLI 本机假 API 用 npm run verify:claude-local，不调用真实模型。不能运行 paid probe 代替普通测试。
 - 发布包只含服务代码、管理与安装脚本和按源码锁文件生成的依赖清单。Node.js 从官网下载或复用，生产依赖按锁定地址和完整性值从 npm 官方仓库获取，Claude SDK 跳过平台可执行包。启用连续语音或升级已有语音配置时才准备 LiveKit 的 npm 依赖树（含 ONNX、OpenTelemetry、Sharp、OpenAI SDK 和 FFmpeg 封装）。LiveKit 服务二进制来自其官方 Release，FFmpeg 命令来自系统。隔离验证覆盖新安装、缓存复用、已配置语音的升级及旧 format 1/2/3 安装兼容。

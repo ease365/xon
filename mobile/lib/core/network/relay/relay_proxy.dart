@@ -5,22 +5,29 @@ import 'dart:typed_data';
 
 import '../server_identity.dart';
 
+typedef TlsTunnel = Future<void> Function(Socket, StreamIterator<Uint8List>);
+
 /// CONNECT carries the original TLS stream; the bridge never decrypts it.
 class RelayProxy {
   final ServerIdentity identity;
   final ServerSocket _server;
+  final TlsTunnel? _tunnel;
   final _sockets = <Socket>{};
   final _webSockets = <WebSocket>{};
   final _outerClients = <HttpClient>{};
   bool _closed = false;
-  RelayProxy._(this.identity, this._server) {
+  RelayProxy._(this.identity, this._server, this._tunnel) {
     _server.listen((socket) => unawaited(_handle(socket)));
   }
-  static Future<RelayProxy> start(ServerIdentity identity) async {
+  static Future<RelayProxy> start(
+    ServerIdentity identity, {
+    TlsTunnel? tunnel,
+  }) async {
     if (identity.relay == null) throw const FormatException('缺少中继连接信息');
     return RelayProxy._(
       identity,
       await ServerSocket.bind(InternetAddress.loopbackIPv4, 0),
+      tunnel,
     );
   }
 
@@ -59,9 +66,17 @@ class RelayProxy {
           text = candidate;
         }
       }
-      if (text.split('\r\n').first !=
-          'CONNECT ${identity.url.host}:${identity.url.port} HTTP/1.1') {
+      final host = identity.url.host;
+      final authority = host.contains(':') ? '[$host]' : host;
+      final connect = text.split('\r\n').first;
+      if (connect != 'CONNECT $authority:${identity.url.port} HTTP/1.1' &&
+          connect != 'CONNECT $host:${identity.url.port} HTTP/1.1') {
         throw const FormatException('proxy_target_refused');
+      }
+      final tunnel = _tunnel;
+      if (tunnel != null) {
+        await tunnel(local, outgoing);
+        return;
       }
       final relay = identity.relay!;
       final url = relay.url.replace(
@@ -91,8 +106,7 @@ class RelayProxy {
         throw const SocketException('relay_rejected');
       }
       if (_closed) throw const SocketException('relay_closed');
-      local.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-      await local.flush();
+      await accept(local);
       final webSocket = ws, iterator = incoming;
       final outbound = webSocket.addStream(_chunks(outgoing));
       final inbound = () async {
@@ -128,6 +142,11 @@ class RelayProxy {
       _outerClients.remove(outerClient);
       outerClient.close(force: true);
     }
+  }
+
+  static Future<void> accept(Socket socket) async {
+    socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+    await socket.flush();
   }
 
   Stream<Uint8List> _chunks(StreamIterator<Uint8List> iterator) async* {

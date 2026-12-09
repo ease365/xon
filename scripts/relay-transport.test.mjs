@@ -76,6 +76,19 @@ test('relay pairing returns a separate device credential and existing pairing ca
   assert.match(await request(f, '/v1/relay'), /200 OK/);
 });
 
+test('a relay can disable P2P independently of its authenticated TLS tunnels', { timeout: 20000 }, async t => {
+  const disabled = await relayFixture({ enabled: false });
+  t.after(() => disabled.close());
+  assert.deepEqual(disabled.connector.p2pPolicy, { enabled: false });
+  assert.ok((await request(disabled, '/v1/host')).endsWith('{"name":"Xon fixture","protocolVersion":1}'));
+  assert.match(await request(disabled, '/v1/echo', { ok: true }), /200 OK/);
+
+  const enabled = await relayFixture({ enabled: true, stun: 'stun:stun.example.test:3478' });
+  t.after(() => enabled.close());
+  const response = await request(enabled, '/v1/host');
+  assert.deepEqual(JSON.parse(response.split('\r\n\r\n')[1]).p2p, { v: 1, stun: 'stun:stun.example.test:3478' });
+});
+
 test('WSS binary streams traverse the tunnel and revocation closes existing relay sockets', { timeout: 20000 }, async t => {
   const f = await relayFixture(); t.after(() => f.close());
   const socket = await tunnel(f);

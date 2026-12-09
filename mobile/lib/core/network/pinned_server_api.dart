@@ -15,10 +15,13 @@ import 'relay/relay_proxy.dart';
 class PinnedServerApi implements ServerApi {
   final ServerIdentity identity;
   final ConnectionDiagnostics? diagnostics;
+  final TlsTunnel? tunnel;
+  PinnedServerApi? _alternate;
+  void Function()? onAlternateFailure;
   late final HttpClient client;
   Future<RelayProxy>? _proxy;
   bool _closed = false;
-  PinnedServerApi(this.identity, {this.diagnostics}) {
+  PinnedServerApi(this.identity, {this.diagnostics, this.tunnel}) {
     // Empty trust roots force every peer through the fingerprint check, even for
     // a publicly trusted certificate. Secrets are sent only after TLS succeeds.
     client = HttpClient(context: SecurityContext(withTrustedRoots: false))
@@ -38,7 +41,7 @@ class PinnedServerApi implements ServerApi {
   Future<void> _prepare() async {
     if (_closed) throw const SocketException('connection_closed');
     if (!identity.usingRelay) return;
-    final proxy = await (_proxy ??= RelayProxy.start(identity));
+    final proxy = await (_proxy ??= RelayProxy.start(identity, tunnel: tunnel));
     if (_closed) {
       proxy.close();
       throw const SocketException('connection_closed');
@@ -46,8 +49,35 @@ class PinnedServerApi implements ServerApi {
     client.findProxy = (_) => proxy.address;
   }
 
+  void useAlternate(PinnedServerApi? api) => _alternate = api;
+
+  PinnedServerApi forkActivePath() {
+    final path = _alternate ?? this;
+    return PinnedServerApi(path.identity, tunnel: path.tunnel);
+  }
+
   @override
   Future<Json> request(String method, String path, [Json? body]) async {
+    final alternate = _alternate;
+    try {
+      return await (alternate ?? this)._fixedRequest(method, path, body);
+    } on Exception catch (error) {
+      if (error is! SocketException &&
+          error is! TimeoutException &&
+          error is! TlsException &&
+          error is! HttpException) {
+        rethrow;
+      }
+      if (alternate != null) {
+        if (identical(alternate, _alternate)) onAlternateFailure?.call();
+      } else if (_alternate == null) {
+        rethrow;
+      }
+      throw RoutedRequestFailure(error);
+    }
+  }
+
+  Future<Json> _fixedRequest(String method, String path, Json? body) async {
     final watch = Stopwatch()..start();
     final operation = connectionOperation(path);
     final requestId = diagnostics?.record(
@@ -121,6 +151,8 @@ class PinnedServerApi implements ServerApi {
 
   @override
   Stream<Json> events(String conversationId, int afterSeq) {
+    final alternate = _alternate;
+    if (alternate != null) return alternate.events(conversationId, afterSeq);
     // An async* generator can forward a pending connection error through
     // subscription.cancel(). Handle the handshake independently so navigation
     // can cancel immediately and a late socket is always closed or consumed.
@@ -224,8 +256,8 @@ class PinnedServerApi implements ServerApi {
 
   Future<WebSocket> connectSocket(String path) => _connectSocket(path);
 
-  Future<WebSocket> connectAssistantSocket(int cursor) =>
-      _connectSocket('/v1/assistant/events', query: {'after': '$cursor'});
+  Future<WebSocket> connectAssistantSocket(int cursor) => (_alternate ?? this)
+      ._connectSocket('/v1/assistant/events', query: {'after': '$cursor'});
 
   Future<WebSocket> _connectSocket(
     String path, {
@@ -271,4 +303,13 @@ class PinnedServerApi implements ServerApi {
     client.close(force: true);
     unawaited(_proxy?.then((proxy) => proxy.close()).catchError((Object _) {}));
   }
+}
+
+/// The request may have reached the host. The caller keeps its original ID.
+class RoutedRequestFailure implements Exception {
+  final Object cause;
+  RoutedRequestFailure(this.cause);
+
+  @override
+  String toString() => cause.toString();
 }

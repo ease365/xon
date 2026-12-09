@@ -128,7 +128,7 @@ class ComputerConnectionSheet extends StatelessWidget {
     final status = c.changingComputer
         ? '正在切换连接'
         : connected
-        ? (usingRelay ? 'Xon 中继已连接' : '已直连')
+        ? c.connectedPathLabel
         : failed
         ? (usingRelay ? 'Xon 中继连接失败' : '直连失败')
         : c.connectionStatus;
@@ -202,11 +202,13 @@ class ComputerConnectionSheet extends StatelessWidget {
                   c.connectionFailureSummary,
                   style: const TextStyle(fontSize: 13, color: muted),
                 ),
-              const SizedBox(height: 4),
-              Text(
-                _connectionAddress(active).origin,
-                style: const TextStyle(fontSize: 12, color: muted),
-              ),
+              if (c.currentConnectionAddress case final address?) ...[
+                const SizedBox(height: 4),
+                Text(
+                  address.origin,
+                  style: const TextStyle(fontSize: 12, color: muted),
+                ),
+              ],
               const SizedBox(height: 8),
             ],
             Wrap(

@@ -102,4 +102,74 @@ void main() {
     expect(failures, 0);
     s.dispose();
   });
+
+  test('handoff keeps the old stream until the candidate catches up', () async {
+    final relay = Api(), direct = Api();
+    final sync = ConversationSync()..conversationId = 'c1';
+    final applied = <int>[];
+    var commits = 0;
+    void accept(Map<String, dynamic> event) {
+      if (sync.accept(event) == SyncEventAction.apply) {
+        applied.add(event['seq'] as int);
+      }
+    }
+
+    Map<String, dynamic> event(String type, int seq) => {
+      'type': type,
+      'conversationId': 'c1',
+      'seq': seq,
+    };
+    sync.subscribe(
+      relay,
+      'c1',
+      sync.generation,
+      onEvent: accept,
+      onFailure: (error) => fail('$error'),
+      foreground: () => true,
+    );
+    relay.stream.add(event('subscribed', 0));
+    await Future<void>.delayed(Duration.zero);
+
+    final switched = sync.handoff(
+      direct,
+      commit: () {
+        commits++;
+        return true;
+      },
+      onEvent: accept,
+      onFailure: (error) => fail('$error'),
+    );
+    relay.stream.add(event('message.delta', 1));
+    relay.stream.add(event('message.delta', 2));
+    await Future<void>.delayed(Duration.zero);
+    direct.stream.add(event('message.delta', 1));
+    direct.stream.add(event('subscribed', 1));
+    await Future<void>.delayed(Duration.zero);
+    expect(commits, 0);
+    expect(applied, [1, 2]);
+    direct.stream.add(event('message.delta', 2));
+    expect(await switched, isTrue);
+    relay.stream.add(event('message.delta', 3));
+    direct.stream.add(event('message.delta', 3));
+    await Future<void>.delayed(Duration.zero);
+    expect(commits, 1);
+    expect(applied, [1, 2, 3]);
+
+    final stale = sync.handoff(
+      relay,
+      commit: () {
+        commits++;
+        return true;
+      },
+      onEvent: accept,
+      onFailure: (error) => fail('$error'),
+    );
+    sync.invalidate();
+    relay.stream.add(event('subscribed', 3));
+    expect(await stale, isFalse);
+    expect(commits, 1);
+    sync.dispose();
+    relay.close();
+    direct.close();
+  });
 }

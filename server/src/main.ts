@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile, realpath, stat, chmod } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
+import { isIP } from 'node:net';
 import { spawnSync } from 'node:child_process';
 import { LiveKitProcess } from './speech/livekit-process.js';
 import { liveKitConfig } from './speech/livekit-config.js';
@@ -18,6 +19,7 @@ import { showPairing } from './pairing-terminal.js';
 import { WorkspaceRegistry, saveConfig } from './workspaces.js';
 import { loadRelayKey, RelayAccess, relayOrigin } from './relay/identity.js';
 import { RelayConnector } from './relay/connector.js';
+import { P2pService } from './relay/p2p.js';
 
 async function main() {
   const command = process.argv[2] ?? 'serve';
@@ -112,10 +114,15 @@ async function main() {
   const livekit = new LiveKitProcess();
   const voiceConfig = liveKitConfig();
   await livekit.start(voiceConfig);
-  const app = await buildServer(coordinator, { key: await readFile(config.tls.key), cert: await readFile(config.tls.cert) }, undefined, registry, relay)
+  const target = { host: config.host === '::' ? '::1' : (config.host === '0.0.0.0' ? '127.0.0.1' : config.host), port: config.port };
+  const connector = relay ? new RelayConnector(relay, target) : undefined;
+  const hostIp = isIP(config.host);
+  const directOrigin = hostIp && !['0.0.0.0', '::'].includes(config.host) && !config.host.includes('%')
+    ? new URL('https://' + (hostIp === 6 ? '[' + config.host + ']' : config.host) + ':' + config.port).origin : undefined;
+  const p2p = connector ? new P2pService(target, () => connector.online ? connector.p2pPolicy : { enabled: false }, directOrigin) : undefined;
+  const app = await buildServer(coordinator, { key: await readFile(config.tls.key), cert: await readFile(config.tls.cert) }, undefined, registry, relay, p2p)
     .catch(async error => { await livekit.stop(); store.close(); throw error; });
   app.addHook('onClose', () => livekit.stop());
-  const connector = relay ? new RelayConnector(relay, { host: ['0.0.0.0', '::'].includes(config.host) ? '127.0.0.1' : config.host, port: config.port }) : undefined;
   app.addHook('preClose', () => { connector?.stop(); });
   let closeManagement: (() => void) | undefined;
   let shutdownTask: Promise<void> | undefined;

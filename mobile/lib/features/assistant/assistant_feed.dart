@@ -22,6 +22,17 @@ class AssistantFeed extends ChangeNotifier {
     unawaited(_open(api, _generation));
   }
 
+  void pathChanged() {
+    final api = _api;
+    if (api == null) return;
+    _retry?.cancel();
+    _attempt = 0;
+    final previous = _socket;
+    _socket = null;
+    unawaited(_open(api, ++_generation));
+    unawaited(previous?.close());
+  }
+
   Future<void> _open(PinnedServerApi api, int generation) async {
     try {
       final socket = await api.connectAssistantSocket(_cursor);

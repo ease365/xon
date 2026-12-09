@@ -9,6 +9,7 @@ export class RelayConnector {
   private attempts = 0;
   private registered = false;
   get online() { return this.registered; }
+  p2pPolicy: { enabled: boolean; stun?: string } = { enabled: true };
   private tunnels = new Set<() => void>();
   constructor(private readonly access: RelayAccess, private readonly target: { host: string; port: number }) {}
   start() { if (!this.stopped) return; this.stopped = false; this.open(); }
@@ -41,6 +42,11 @@ export class RelayConnector {
           const signature = this.access.proof(value.nonce, value.expiresAt);
           phase = 'registered'; ws.send(JSON.stringify({ type: 'proof', signature }));
         } else if (phase === 'registered' && value.type === 'registered' && value.hostId === this.access.hostId) {
+          const stun = value.p2p?.stun;
+          this.p2pPolicy = {
+            enabled: value.p2p === undefined || value.p2p?.enabled === true,
+            ...(typeof stun === 'string' && stun.length <= 512 && /^stun:(?:[a-z0-9.-]+|\[[a-f0-9:]+\]):([1-9][0-9]{0,4})$/i.test(stun) && URL.canParse('http://' + stun.slice(5)) ? { stun } : {}),
+          };
           clearTimeout(deadline); this.attempts = 0; this.registered = true; phase = 'active';
         } else if (phase === 'active' && value.type === 'connect' && typeof value.id === 'string' && typeof value.ticket === 'string' && typeof value.credentialHash === 'string') {
           const credential = this.tunnels.size < 16 ? this.access.credentialSubject(value.credentialHash) : undefined;

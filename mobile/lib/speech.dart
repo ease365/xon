@@ -23,10 +23,13 @@ abstract class SpeechTransport {
 }
 
 class PinnedSpeechTransport implements SpeechTransport {
+  final PinnedServerApi Function(ServerIdentity) makeApi;
   PinnedServerApi? _synthesis;
+
+  PinnedSpeechTransport({this.makeApi = PinnedServerApi.new});
   @override
   Future<RecognitionChannel> recognize(ServerIdentity identity) async {
-    final api = PinnedServerApi(identity);
+    final api = makeApi(identity);
     try {
       return _SocketRecognition(
         await api.connectSocket('/v1/speech/recognize'),
@@ -40,7 +43,7 @@ class PinnedSpeechTransport implements SpeechTransport {
 
   @override
   Future<Uint8List> synthesize(ServerIdentity identity, String text) async {
-    final api = PinnedServerApi(identity);
+    final api = makeApi(identity);
     _synthesis = api;
     try {
       final value = await api.request('POST', '/v1/speech/synthesize', {

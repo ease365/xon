@@ -12,6 +12,7 @@ import 'speech.dart';
 import 'core/storage/conversation_cache.dart';
 import 'features/connection/connection_controller.dart';
 import 'features/connection/connection_messages.dart';
+import 'features/connection/automatic_host_path.dart';
 import 'features/chat/conversation_sync.dart';
 import 'features/chat/composer_controller.dart';
 import 'features/projects/project_conversation_catalog.dart';
@@ -29,7 +30,7 @@ class ChatController extends ChangeNotifier {
   late final ConversationCache conversationCache;
   late final ServerApi Function(ServerIdentity) apiFactory;
   final ConnectionDiagnostics diagnostics;
-  final SpeechController voice;
+  late final SpeechController voice;
   late final ComposerController composer;
   late final ProjectConversationCatalog catalog;
   late final HistorySyncController historySync;
@@ -41,8 +42,19 @@ class ChatController extends ChangeNotifier {
     SpeechController? voice,
     LiveKitSpeech? livekitVoice,
     ConnectionDiagnostics? diagnostics,
-  }) : diagnostics = diagnostics ?? ConnectionDiagnostics(),
-       voice = voice ?? SpeechController() {
+  }) : diagnostics = diagnostics ?? ConnectionDiagnostics() {
+    this.voice =
+        voice ??
+        SpeechController(
+          transport: PinnedSpeechTransport(
+            makeApi: (identity) {
+              final api = _api;
+              return api is PinnedServerApi && identical(api.identity, identity)
+                  ? api.forkActivePath()
+                  : PinnedServerApi(identity);
+            },
+          ),
+        );
     this.apiFactory =
         apiFactory ??
         (identity) => PinnedServerApi(identity, diagnostics: this.diagnostics);
@@ -273,6 +285,55 @@ class ChatController extends ChangeNotifier {
   }
 
   ServerApi? _api;
+  late final _hostPath = AutomaticHostPath(_directTransportLost);
+  Object? _p2pPolicy;
+  StreamSubscription<Object?>? _networkChanges;
+  Timer? _networkDebounce;
+
+  String get connectedPathLabel => identity?.usingRelay != true
+      ? '已直连'
+      : switch (_hostPath.path) {
+          HostPath.relay => 'Xon 中继已连接',
+          HostPath.direct => '已直连',
+          HostPath.p2p => 'P2P 已连接',
+        };
+
+  Uri? get currentConnectionAddress {
+    final target = identity;
+    if (target?.usingRelay != true) return target?.url;
+    return switch (_hostPath.path) {
+      HostPath.relay => target?.relay?.url,
+      HostPath.direct => _hostPath.directOrigin,
+      HostPath.p2p => null,
+    };
+  }
+
+  void watchDefaultNetwork(Stream<Object?> changes) {
+    unawaited(_networkChanges?.cancel());
+    _networkChanges = changes.listen((_) {
+      if (_disposed ||
+          !_foreground ||
+          changingComputer ||
+          identity?.usingRelay != true) {
+        return;
+      }
+      _networkDebounce?.cancel();
+      final api = _api;
+      _networkDebounce = Timer(const Duration(milliseconds: 500), () {
+        if (_disposed ||
+            !_foreground ||
+            changingComputer ||
+            !identical(api, _api)) {
+          return;
+        }
+        _invalidateConnection();
+        connection.goOffline();
+        connection.resetCycle();
+        unawaited(_connect());
+      });
+    }, onError: (Object _) {});
+  }
+
   bool get sending => composer.sending;
   set sending(bool value) => composer.sending = value;
   bool get online => connection.online;
@@ -1106,6 +1167,7 @@ class ChatController extends ChangeNotifier {
     }
     _connectionLog('connect_cycle');
     _cacheNotice = null;
+    _hostPath.reset();
     connection.resetCycle();
     await _connect();
   }
@@ -1133,8 +1195,10 @@ class ChatController extends ChangeNotifier {
       await conversationSync.cancel();
       if (!current()) return;
       _connectionStage = 'host';
-      final server = ServerInfo.fromJson(await api.request('GET', '/v1/host'));
+      final host = await api.request('GET', '/v1/host');
+      final server = ServerInfo.fromJson(host);
       if (!current()) return;
+      _p2pPolicy = host['p2p'];
       agentSelectionAvailable = server.agentSelection;
       agents = server.agents;
       agentWorkspacesAvailable = server.capabilities.agentWorkspaces;
@@ -1292,6 +1356,9 @@ class ChatController extends ChangeNotifier {
   }
 
   void _invalidateConnection() {
+    _networkDebounce?.cancel();
+    _hostPath.reset();
+    _p2pPolicy = null;
     assistantFeed.stop();
     _historyConnectionEpoch = Object();
     _eventsReady = false;
@@ -1305,6 +1372,62 @@ class ChatController extends ChangeNotifier {
     _connectionLog('connected');
     connection.ready();
     if (hasAssistant && _foreground) assistantFeed.connect(_api);
+    final api = _api;
+    if (_foreground && api is PinnedServerApi && api.identity.usingRelay) {
+      unawaited(
+        _hostPath.probe(api, _p2pPolicy, (candidate, commit) async {
+          bool current() =>
+              !_disposed &&
+              _foreground &&
+              !changingComputer &&
+              !changingAgent &&
+              identical(api, _api) &&
+              online;
+          if (!current()) return false;
+          final switched = conversationId == null
+              ? commit()
+              : await conversationSync.handoff(
+                  candidate,
+                  commit: () => current() && commit(),
+                  onEvent: _event,
+                  onFailure: _failed,
+                );
+          if (switched && current() && _hostPath.path != HostPath.relay) {
+            diagnostics.record(
+              'direct_path_connected',
+              stage: _hostPath.path.name,
+            );
+            assistantFeed.pathChanged();
+            _notify();
+          }
+          return switched;
+        }),
+      );
+    }
+  }
+
+  void _directTransportLost() {
+    if (!_hostPath.drop() || _disposed || !_foreground || changingComputer) {
+      return;
+    }
+    diagnostics.record('direct_path_fallback');
+    assistantFeed.pathChanged();
+    final api = _api, id = conversationId;
+    if (api != null && id != null && _eventsReady && online && !connecting) {
+      _eventsReady = false;
+      conversationSync.subscribe(
+        api,
+        id,
+        _generation,
+        onEvent: _event,
+        onFailure: _failed,
+        foreground: () => _foreground,
+      );
+      _notify();
+    } else {
+      connection.invalidate();
+      unawaited(_connect());
+    }
   }
 
   void _stopRetrying() {
@@ -1316,6 +1439,27 @@ class ChatController extends ChangeNotifier {
   }
 
   void _failed(Object failure) {
+    if (failure is RoutedRequestFailure) {
+      final api = _api, id = conversationId, generation = _generation;
+      if (id != null && sending && pending != null) {
+        scheduleMicrotask(() {
+          if (!_disposed &&
+              identical(api, _api) &&
+              generation == _generation &&
+              online &&
+              !connecting &&
+              !sending &&
+              pending != null) {
+            unawaited(select(id, preserveDialogue: true));
+          }
+        });
+      }
+      return;
+    }
+    if (_hostPath.path != HostPath.relay && isReachabilityFailure(failure)) {
+      _directTransportLost();
+      return;
+    }
     if (failure is StorageFailure) {
       _cacheFailure(failure);
       return;
@@ -2407,6 +2551,7 @@ class ChatController extends ChangeNotifier {
   void dispose() {
     _connectionLog('dispose');
     _disposed = true;
+    unawaited(_networkChanges?.cancel());
     historySync.dispose();
     _invalidateConnection();
     assistantFeed.dispose();

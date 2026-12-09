@@ -3,8 +3,10 @@ package dev.xon.xon
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.EventChannel
 import android.view.WindowManager
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.PowerManager
@@ -19,6 +21,7 @@ import androidx.core.content.ContextCompat
 class MainActivity : FlutterActivity() {
     private var standbyPermission: Pair<Intent, MethodChannel.Result>? = null
     private var standbyChannel: MethodChannel? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val notificationRequest = 6123
 
     private val attachmentPicker by lazy { AttachmentPicker(this) }
@@ -117,12 +120,50 @@ class MainActivity : FlutterActivity() {
         standbyPermission?.second?.success(false)
         standbyPermission = null
         standbyChannel?.setMethodCallHandler(null)
+        stopNetworkWatch()
         super.onDestroy()
+    }
+
+    private fun stopNetworkWatch() {
+        val callback = networkCallback ?: return
+        networkCallback = null
+        val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        manager.unregisterNetworkCallback(callback)
+    }
+
+    private fun configureNetworkWatch(engine: FlutterEngine) {
+        EventChannel(engine.dartExecutor.binaryMessenger, "xon/default-network")
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                    stopNetworkWatch()
+                    val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+                    var current = manager.activeNetwork
+                    val callback = object : ConnectivityManager.NetworkCallback() {
+                        private fun update() = runOnUiThread {
+                            if (networkCallback !== this) return@runOnUiThread
+                            val next = manager.activeNetwork
+                            if (next == current) return@runOnUiThread
+                            current = next
+                            events.success(null)
+                        }
+                        override fun onAvailable(network: Network) = update()
+                        override fun onLost(network: Network) = update()
+                    }
+                    try {
+                        manager.registerDefaultNetworkCallback(callback)
+                        networkCallback = callback
+                    } catch (_: RuntimeException) {
+                        events.error("network_watch_unavailable", null, null)
+                    }
+                }
+                override fun onCancel(arguments: Any?) = stopNetworkWatch()
+            })
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         configureStandby(flutterEngine)
+        configureNetworkWatch(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "xon/device").setMethodCallHandler { call, result ->
             if (call.method == "pickAttachment") {
                 attachmentPicker.pick(call.arguments as? String ?: "", result)

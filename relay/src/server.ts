@@ -7,7 +7,7 @@ import { digest, hostIdentity, limits, message, origin, proofText } from './prot
 type Budget = { bytes: number; at: number };
 type Host = { socket: WebSocket; tunnels: Set<string>; budget: Budget };
 type Tunnel = { id: string; host: Host; phone: WebSocket; data?: WebSocket; ticket: string; timer: NodeJS.Timeout; waiting: Set<NodeJS.Timeout>; ended: Set<WebSocket> };
-export function createRelay(publicOrigin: string | (() => string), trustedProxies: readonly string[] = []) {
+export function createRelay(publicOrigin: string | (() => string), trustedProxies: readonly string[] = [], p2p: { enabled: boolean; stun?: string } = { enabled: true }) {
   if (typeof publicOrigin === 'string') origin(publicOrigin);
   if (trustedProxies.some(ip => !isIP(ip))) throw new Error('invalid_trusted_proxy');
   const hosts = new Map<string, Host>(), tunnels = new Map<string, Tunnel>();
@@ -118,7 +118,7 @@ export function createRelay(publicOrigin: string | (() => string), trustedProxie
             if (tunnels.get(command.id)?.host === current) closeTunnel(command.id);
           } catch { ws.close(4400, 'invalid_control'); }
         });
-        send(ws, { type: 'registered', hostId: identity.id });
+        send(ws, { type: 'registered', hostId: identity.id, p2p });
       });
     });
   }

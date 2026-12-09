@@ -21,6 +21,8 @@ XON_RELAY_PUBLIC_URL=https://relay.example.com npm start --workspace @xon/relay
 | `XON_RELAY_PUBLIC_URL` | 必填 | 手机与电脑使用的 HTTPS origin，无路径、查询或用户信息 |
 | `XON_RELAY_BIND` | `127.0.0.1` | 内部监听地址 |
 | `XON_RELAY_PORT` | `8787` | 内部 HTTP/WS 端口 |
+| `XON_RELAY_P2P_ENABLED` | `true` | 设为 `false` 后，配对手机使用中继并跳过自动直连与打洞。重启节点应用，手机下次重连采用新设置 |
+| `XON_RELAY_P2P_STUN` | 空 | 运营方提供的单个 STUN 地址，格式为 `stun:stun.example.com:3478` |
 | `XON_RELAY_TRUST_PROXY` | 空 | 可信反向代理的精确 IP 列表，以逗号分隔；默认不信任转发头 |
 
 公网由可信 CA 证书提供 HTTPS/WSS。同机 Nginx 的 location 示例，放在已配置证书的 HTTPS server 内：
@@ -56,6 +58,8 @@ xon pair https://LAN_IP:8765 --transport relay
 在手机的「连接开发主机」或「添加开发主机」面板点击「扫描配对二维码」。App 读取中继码后通过 Xon 中继连接。首次二维码仍为五分钟一次性 Xon 配对，其中的中继接入凭据只允许建立隧道。配对成功后使用独立设备中继凭据。
 
 已有局域网配对无需重配：电脑启用中继后，在“电脑连接”选择“Xon 中继”，经原认证连接获取中继信息；局域网已不可达时，也可扫描同一电脑的中继二维码，使用原设备 token 取得中继凭据。同一电脑沿用证书指纹、缓存、草稿和设备身份。未知发送结果未对账时禁止切换。
+
+启用 P2P 时，Android 首先使用中继，然后尝试通过配对地址或主机监听地址直连。直连不可达时，双方通过原 TLS 隧道协商 WebRTC DataChannel 和 ICE。成功后原 TLS 改走直连。直连中断时手机通过中继恢复会话。STUN 仅发现 UDP 地址，不转发应用数据。需要跨 NAT 打洞的节点可单独部署 STUN 服务并允许客户端访问其 UDP 端口。旧节点或未配置 STUN 的节点仍可尝试已有地址与本地候选，UDP 不通时继续使用 Xon 中继。
 
 `xon relay disable` 保存关闭配置，服务下次启动生效；不删除原身份或重启服务。`xon revoke DEVICE_ID` 撤销手机业务与中继权限，电脑每秒检查已有隧道的授权。公网不支持连续语音及语音接听，普通听写与手动播报仍由电脑调用原语音服务。
 

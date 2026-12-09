@@ -43,6 +43,11 @@ Future<void> main() async {
     identities: SecureIdentityStore(),
     diagnostics: diagnostics,
   );
+  if (Platform.isAndroid) {
+    controller.watchDefaultNetwork(
+      const EventChannel('xon/default-network').receiveBroadcastStream(),
+    );
+  }
   runApp(XonApp(controller: controller));
   await controller.restore();
 }
