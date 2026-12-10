@@ -153,12 +153,15 @@ async function initializeService({ root, ui, settingsPath, interactive, options,
 
   ui.line('→ 准备本机证书与服务配置…');
   run(root, 'server/dist/src/main.js', ['init'], { ...process.env, XON_CONFIG: settingsPath, XON_BIND_ADDRESS: host }, 'ignore');
-  const config = await optionalJson(settingsPath);
-  config.port = port;
-  for (const agent of found) {
-    if (agent.available || agent.id === 'claude') config[agent.option] = agent.binary;
-  }
-  await writePrivate(settingsPath, JSON.stringify(config, null, 2) + '\n');
+  const { withConfigTransaction } = await import('../../server/dist/src/config.js');
+  const config = await withConfigTransaction(settingsPath, async (current, save) => {
+    current.port = port;
+    for (const agent of found) {
+      if (agent.available || agent.id === 'claude') current[agent.option] = agent.binary;
+    }
+    await save();
+    return current;
+  });
   ui.status('服务配置和 TLS 证书已就绪。');
   return config;
 }

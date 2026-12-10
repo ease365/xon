@@ -549,9 +549,6 @@ class _ChatComposerState extends State<ChatComposer> {
 
   Future<void> chooseAttachment(String source) async {
     FocusScope.of(context).unfocus();
-    final conversation = c.conversationId,
-        workspace = c.workspaceId,
-        identity = c.identity;
     setState(() {
       pickingAttachment = true;
       attachmentPanelOpen = false;
@@ -560,14 +557,7 @@ class _ChatComposerState extends State<ChatComposer> {
       if (c.draftAttachments.length >= attachmentCount) {
         throw ApiFailure('attachment_count_limit');
       }
-      final attachment = await pickAttachment(source);
-      if (!mounted || attachment == null) return;
-      if (conversation != c.conversationId ||
-          workspace != c.workspaceId ||
-          !identical(identity, c.identity)) {
-        return;
-      }
-      await c.addAttachment(attachment);
+      await c.chooseAttachment(source, () => mounted);
     } catch (failure) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

@@ -10,6 +10,8 @@ import '../protocol/json_decoding.dart';
 import 'local_cache.dart';
 import 'transactional_cache.dart';
 
+part 'execution_cache.dart';
+
 class CachedConversation {
   final Json? snapshot;
   final Map<String, Json> summaries;
@@ -37,11 +39,7 @@ class ConversationCache {
   (int, int) _version(String scope) =>
       (_epoch, _computerEpochs[scope.split(':').first] ?? 0);
   static String snapshotKey(String scope) => scope;
-  static String _indexKey(String scope) => '$scope:execution:index:v1';
-  static String _runKey(String scope, String run) =>
-      '$scope:execution:run:$run';
-  static String _eventKey(String scope, String run, String digest) =>
-      '$scope:execution:event:$run:$digest';
+  final _execution = _ExecutionCache();
 
   Future<T> _serial<T>(Future<T> Function() action) {
     final previous = _pending;
@@ -64,20 +62,6 @@ class ConversationCache {
       ? (cache as TransactionalCache).transaction(action)
       : action(cache);
   Json _object(dynamic value) => Map<String, dynamic>.from(value as Map);
-  Future<Json> _index(LocalCache rows, String scope) async {
-    final saved = await rows.read(_indexKey(scope));
-    if (saved == null) return {'version': 1, 'runs': <String, dynamic>{}};
-    final index = _object(saved);
-    if (index['version'] != 1 || index['runs'] is! Map) {
-      throw const StorageFailure(FailureSource.cache, StorageOperation.read);
-    }
-    return {...index, 'runs': _object(index['runs'])};
-  }
-
-  Map<String, Json> _summaries(Json index) => {
-    for (final entry in (index['runs'] as Map).entries)
-      entry.key as String: _object(entry.value),
-  };
   Future<Json?> _prepare(LocalCache rows, String scope) async {
     final value = await rows.read(snapshotKey(scope));
     if (value == null) return null;
@@ -89,7 +73,7 @@ class ConversationCache {
     if (snapshot['executionEvents'] case final Map legacy) {
       for (final entry in legacy.entries) {
         // Legacy full traces may have an empty array; retain their loaded flag.
-        await _save(
+        await _execution.save(
           rows,
           scope,
           entry.key as String,
@@ -112,7 +96,7 @@ class ConversationCache {
       final snapshot = await _prepare(rows, scope);
       return CachedConversation(
         snapshot,
-        _summaries(await _index(rows, scope)),
+        await _execution.summaries(rows, scope),
       );
     });
     _prepared.add(scope);
@@ -135,7 +119,7 @@ class ConversationCache {
         }
         if (snapshot['executionEvents'] case final Map legacy) {
           for (final entry in legacy.entries) {
-            await _save(
+            await _execution.save(
               rows,
               scope,
               entry.key as String,
@@ -154,73 +138,6 @@ class ConversationCache {
     });
   }
 
-  Future<Json> _save(
-    LocalCache rows,
-    String scope,
-    String run,
-    List<Json> events, {
-    required bool complete,
-    bool verify = false,
-  }) async {
-    final index = await _index(rows, scope);
-    final saved = await rows.read(_runKey(scope, run));
-    final manifest = saved == null ? <String, dynamic>{} : _object(saved);
-    final entries = _object(manifest['entries'] ?? {});
-    final steps = _object(manifest['steps'] ?? {});
-    for (var i = 0; i < events.length; i++) {
-      final event = events[i];
-      final seq = event['seq'];
-      final slot = seq is int ? 'seq:$seq' : 'legacy:$i';
-      final encoded = jsonEncode(event);
-      final digest = sha256.convert(utf8.encode(encoded)).toString();
-      final previous = entries[slot] as Map?;
-      final key = _eventKey(scope, run, digest);
-      if (previous?['digest'] != digest) {
-        await rows.write(key, event);
-        if (previous?['digest'] case final String old) {
-          if (!entries.entries.any(
-            (e) => e.key != slot && (e.value as Map)['digest'] == old,
-          )) {
-            await rows.write(_eventKey(scope, run, old), null);
-          }
-        }
-      }
-      if (verify && jsonEncode(await rows.read(key)) != encoded) {
-        throw const StorageFailure(FailureSource.cache, StorageOperation.write);
-      }
-      entries[slot] = {
-        'digest': digest,
-        'seq': seq,
-        'order': previous?['order'] ?? entries.length,
-      };
-      final step = executionStepIdentity(event);
-      if (step != null) steps.putIfAbsent(step.key, () => step.kind);
-    }
-    final loaded = complete || manifest['complete'] == true;
-    final summary = <String, dynamic>{
-      'models': steps.values.where((kind) => kind == 'model').length,
-      'tools': steps.values.where((kind) => kind == 'tool').length,
-      'steps': steps.length,
-      'complete': loaded,
-    };
-    final nextManifest = {
-      'entries': entries,
-      'steps': steps,
-      'complete': loaded,
-    };
-    await rows.write(_runKey(scope, run), nextManifest);
-    (index['runs'] as Json)[run] = summary;
-    await rows.write(_indexKey(scope), index);
-    if (verify &&
-        (jsonEncode(await rows.read(_runKey(scope, run))) !=
-                jsonEncode(nextManifest) ||
-            jsonEncode(await rows.read(_indexKey(scope))) !=
-                jsonEncode(index))) {
-      throw const StorageFailure(FailureSource.cache, StorageOperation.write);
-    }
-    return summary;
-  }
-
   Future<Json> saveExecution(
     String scope,
     String run,
@@ -232,7 +149,7 @@ class ConversationCache {
     return _serial(() async {
       if (version != _version(scope) || _deleted.contains(scope)) return {};
       return _atomic(
-        (rows) => _save(rows, scope, run, events, complete: complete),
+        (rows) => _execution.save(rows, scope, run, events, complete: complete),
       );
     });
   }
@@ -240,34 +157,7 @@ class ConversationCache {
   Future<CachedExecution?> readExecution(String scope, String run) =>
       _serial(() async {
         if (_deleted.contains(scope)) return null;
-        return _atomic((rows) async {
-          final saved = await rows.read(_runKey(scope, run));
-          if (saved == null) return null;
-          final manifest = _object(saved);
-          final entries = (manifest['entries'] as Map).values
-              .map(_object)
-              .toList();
-          final sequenced = entries.every((e) => e['seq'] is int);
-          entries.sort(
-            (a, b) => ((a[sequenced ? 'seq' : 'order']) as int).compareTo(
-              b[sequenced ? 'seq' : 'order'] as int,
-            ),
-          );
-          final events = <Json>[];
-          for (final entry in entries) {
-            final value = await rows.read(
-              _eventKey(scope, run, entry['digest'] as String),
-            );
-            if (value == null) {
-              throw const StorageFailure(
-                FailureSource.cache,
-                StorageOperation.read,
-              );
-            }
-            events.add(_object(value));
-          }
-          return CachedExecution(events, manifest['complete'] == true);
-        });
+        return _atomic((rows) => _execution.read(rows, scope, run));
       });
   void append(String scope, String run, Json event) {
     if (_deleted.contains(scope)) return;
@@ -300,7 +190,13 @@ class ConversationCache {
             continue;
           }
           for (final run in scope.value.entries) {
-            await _save(rows, scope.key, run.key, run.value, complete: false);
+            await _execution.save(
+              rows,
+              scope.key,
+              run.key,
+              run.value,
+              complete: false,
+            );
           }
         }
       }),
@@ -327,20 +223,7 @@ class ConversationCache {
     _prepared.remove(scope);
     return _serial(
       () => _atomic((rows) async {
-        final index = await _index(rows, scope);
-        for (final run in (index['runs'] as Map).keys) {
-          final value = await rows.read(_runKey(scope, run as String));
-          if (value is Map) {
-            for (final entry in (value['entries'] as Map).values) {
-              await rows.write(
-                _eventKey(scope, run, (entry as Map)['digest'] as String),
-                null,
-              );
-            }
-          }
-          await rows.write(_runKey(scope, run), null);
-        }
-        await rows.write(_indexKey(scope), null);
+        await _execution.remove(rows, scope);
         await rows.write(snapshotKey(scope), null);
         for (final entry in related.entries) {
           await rows.write(entry.key, entry.value);

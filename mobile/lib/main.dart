@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'controller.dart';
+import 'core/attachments/attachment_files.dart';
 import 'connection_diagnostics.dart';
 import 'data.dart';
 import 'features/chat/presentation/chat_palette.dart';
@@ -42,6 +43,10 @@ Future<void> main() async {
     cache: cache,
     identities: SecureIdentityStore(),
     diagnostics: diagnostics,
+    attachmentFiles: AttachmentFiles(
+      readSavedPaths: cache.attachmentPaths,
+      onCleanupFailure: () => diagnostics.record('attachment_cleanup_failed'),
+    ),
   );
   if (Platform.isAndroid) {
     controller.watchDefaultNetwork(

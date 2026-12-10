@@ -5,6 +5,11 @@ class MemoryCache implements LocalCache {
   @override
   Future<dynamic> read(String key) async => values[key];
   @override
+  Future<List<String>> keysWithPrefix(String prefix) async => [
+    for (final key in values.keys)
+      if (key.startsWith(prefix)) key,
+  ];
+  @override
   Future<void> write(String key, dynamic value) async {
     values[key] = value;
   }

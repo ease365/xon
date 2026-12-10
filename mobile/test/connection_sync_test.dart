@@ -1,10 +1,65 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:xon/controller.dart';
+import 'package:xon/data.dart';
 import 'package:xon/features/connection/connection_controller.dart';
 import 'package:xon/features/chat/conversation_sync.dart';
+
+import 'support/memory.dart';
 
 import 'support/server_api.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'default network change resumes current events while a send waits',
+    () async {
+      final api = _HeldSendApi();
+      final network = StreamController<void>();
+      final identity = ServerIdentity(
+        Uri.https('host.example.test'),
+        'A' * 64,
+        relay: RelayIdentity(
+          Uri.https('relay.example.test'),
+          'a' * 64,
+          'r' * 43,
+        ),
+        transport: 'relay',
+      );
+      final controller = ChatController(
+        cache: MemoryCache(),
+        identities: MemoryIdentity()..value = identity,
+        apiFactory: (_) => api,
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await network.close();
+      });
+      controller.watchDefaultNetwork(network.stream);
+      await controller.restore();
+      api.stream.add({'type': 'subscribed', 'conversationId': 'c1'});
+      api.stream.add({
+        'type': 'fixture',
+        'conversationId': 'c1',
+        'seq': 1,
+        'payload': <String, dynamic>{},
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.taskStateConfirmed, isTrue);
+      controller.setDraft('Original draft');
+      final sent = controller.send();
+      final id = await api.started.future;
+      network.add(null);
+      expect(await api.resumed.future.timeout(const Duration(seconds: 3)), 1);
+      api.stream.add({'type': 'subscribed', 'conversationId': 'c1'});
+      api.response.completeError(ApiFailure('run_busy'));
+      expect(await sent, isFalse);
+      expect(controller.taskStateConfirmed, isTrue);
+      expect(controller.pending?['clientRequestId'], id);
+      expect(controller.draft, 'Original draft');
+    },
+  );
   testWidgets('retry budget survives background and ignores stale completion', (
     tester,
   ) async {
@@ -172,4 +227,24 @@ void main() {
     relay.close();
     direct.close();
   });
+}
+
+class _HeldSendApi extends DelayedServerApi {
+  final started = Completer<String>();
+  final response = Completer<Json>();
+  final resumed = Completer<int>();
+  @override
+  Future<Json> request(String method, String path, [Json? body]) {
+    if (path.endsWith('/runs')) {
+      started.complete(body!['clientRequestId'] as String);
+      return response.future;
+    }
+    return super.request(method, path, body);
+  }
+
+  @override
+  Stream<Json> events(String id, int seq) {
+    if (eventSubscriptions == 1 && !resumed.isCompleted) resumed.complete(seq);
+    return super.events(id, seq);
+  }
 }

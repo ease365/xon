@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
+
 import 'package:xon/controller.dart';
 import 'package:xon/main.dart';
 import 'package:xon/execution_process.dart';
@@ -68,6 +70,73 @@ void main() {
     ]);
     expect(await cache.read('unrelated:draft'), '保留');
   });
+  test(
+    'previous split traces migrate on demand and roll back atomically',
+    () async {
+      final cache = AtomicMemoryCache();
+      final first = event(1, 'model.request');
+      final digest = sha256.convert(utf8.encode(jsonEncode(first))).toString();
+      final legacyBody = '$scope:execution:event:r1:$digest';
+      const legacyRun = '$scope:execution:run:r1';
+      final summary = {'models': 1, 'tools': 0, 'steps': 1, 'complete': true};
+      await cache.write('$scope:execution:index:v1', {
+        'version': 1,
+        'runs': {'r1': summary},
+      });
+      await cache.write(legacyBody, first);
+      await cache.write(legacyRun, {
+        'complete': true,
+        'entries': {
+          'seq:1': {'seq': 1, 'digest': digest, 'order': 0},
+        },
+        'steps': {'model:call-r1': 'model'},
+      });
+      final original = Map.of(cache.values);
+      cache.reset(failAt: 2);
+      final repo = ConversationCache(cache);
+      expect((await repo.read(scope)).summaries['r1'], summary);
+      await expectLater(
+        repo.readExecution(scope, 'r1'),
+        throwsA(isA<StorageFailure>()),
+      );
+      expect(cache.values, original);
+      cache.reset();
+      expect((await repo.readExecution(scope, 'r1'))!.events, [first]);
+      expect(await cache.read(legacyBody), isNull);
+      await repo.saveExecution(scope, 'r1', [
+        first,
+        event(2, 'model.response'),
+      ], complete: true);
+      expect((await repo.read(scope)).summaries['r1'], summary);
+      expect(
+        (await repo.readExecution(scope, 'r1'))!.events.map((e) => e['seq']),
+        [1, 2],
+      );
+    },
+  );
+
+  test(
+    'appending a new event does not read or rewrite older slot indexes',
+    () async {
+      final cache = AtomicMemoryCache(), repo = ConversationCache(cache);
+      await repo.saveExecution(scope, 'r1', [
+        for (var i = 1; i <= 200; i++) event(i, 'model.request'),
+      ], complete: true);
+      cache.reset();
+      repo.append(scope, 'r1', event(201, 'model.response'));
+      await repo.flush();
+      expect(cache.reads.where((key) => key.contains(':execution:slot:')), [
+        '$scope:execution:slot:r1:seq:201',
+      ]);
+      expect(cache.writes.where((key) => key.contains(':execution:slot:')), [
+        '$scope:execution:slot:r1:seq:201',
+      ]);
+      expect(
+        jsonEncode(cache.values['$scope:execution:run:r1']).length,
+        lessThan(140),
+      );
+    },
+  );
   test('failure at every migration write rolls back; retry keeps exact old content', () async {
     final legacy = snapshot(
       traces: {

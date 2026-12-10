@@ -1,22 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import 'data.dart';
 
 const attachmentLimit = 10 * 1024 * 1024;
 const attachmentCount = 5;
-
-Future<Json?> pickAttachment(String source) async {
-  try {
-    final result = await const MethodChannel('xon/device')
-        .invokeMapMethod<String, dynamic>('pickAttachment', source);
-    return result == null ? null : Map<String, dynamic>.from(result);
-  } on PlatformException catch (error) {
-    throw ApiFailure(error.code);
-  } on MissingPluginException {
-    throw ApiFailure('attachment_picker_unavailable');
-  }
-}
 
 class AttachmentSources extends StatelessWidget {
   final ValueChanged<String> onSelected;

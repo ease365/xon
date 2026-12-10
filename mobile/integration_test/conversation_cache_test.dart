@@ -15,6 +15,8 @@ class InterruptedCache implements TransactionalCache {
   @override
   Future<dynamic> read(String key) => delegate.read(key);
   @override
+  Future<List<String>> keysWithPrefix(String prefix) => delegate.keysWithPrefix(prefix);
+  @override
   Future<void> write(String key, dynamic value) => delegate.write(key,value);
   @override
   Future<bool> hasPendingSends(String computer) => delegate.hasPendingSends(computer);
@@ -27,6 +29,8 @@ class InterruptedRows implements LocalCache {
   InterruptedRows(this.delegate,this.stopAt);
   @override
   Future<dynamic> read(String key) => delegate.read(key);
+  @override
+  Future<List<String>> keysWithPrefix(String prefix) => delegate.keysWithPrefix(prefix);
   @override
   Future<void> write(String key,dynamic value) async {
     if (key == stopAt) throw const StorageFailure(FailureSource.cache,StorageOperation.write);

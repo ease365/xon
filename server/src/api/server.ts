@@ -1,11 +1,12 @@
 import { computerInfo } from './computer-info.js';
+import { hostInfo } from './host-info.js';
 import Fastify from 'fastify';
 import websocket from '@fastify/websocket';
 import { DomainError, approvalModes, providers, workspaceProvider } from '../domain/types.js';
 import type { Decision, ServerEvent, InputSource, ApprovalMode, CreateConversationInput, Provider } from '../domain/types.js';
 import type { Coordinator } from '../domain/coordinator.js';
 import { registerSpeech } from '../speech/routes.js';
-import { recordingSeconds, type SpeechProvider } from '../speech/provider.js';
+import type { SpeechProvider } from '../speech/provider.js';
 import { createSpeech } from '../speech/factory.js';
 import type { WorkspaceRegistry, WorkspaceInput } from '../workspaces.js';
 import { modelPattern } from '../domain/types.js';
@@ -80,7 +81,9 @@ export async function buildServer(coordinator: Coordinator, tls?: { key: Buffer;
     app.addHook('preClose', async () => p2p.close());
   }
   const computer = await computerInfo();
-  app.get('/v1/host', async () => ({ name: 'Xon', computer, protocolVersion: 1, p2p: p2p?.info(), provider: 'claude', agents: coordinator.agents(), capabilities: { agentSelection: true, agentWorkspaces: true, text: true, streaming: true, resume: true, approvals: true, questions: true, cancel: true, workspaceManagement: !!registry, workspacePathPlanning: !!registry, directoryCreation: !!registry, workspaceDeletion: !!registry, workspaceRenaming: !!registry, tracing: true, executionProcess: true, permissionRules: true, approvalModes: true, thinkingSummary: true, conversationDeletion: true, conversationTitles: true, titleSuggestions: true, fileChanges: true, modelSelection: true, attachments: true }, speech: { provider: speech.id ?? 'volcengine', configured: speech.configured, maxRecordingSeconds: recordingSeconds, livekit: { configured: livekit.configured, available: await livekit.available(), ...(livekit.configured ? { assistant: coordinator.agents().filter(agent => coordinator.narration.available(agent.id)).map(agent => agent.id) } : {}), xonNarration:livekit.configured && !!speech.streamSynthesize && coordinator.agents().some(agent => coordinator.narration.available(agent.id)) } }, configuration: 'isolated-settings-and-mcp' }));
+  app.get('/v1/host', async () => hostInfo({
+    coordinator, computer, speech, livekit, workspaceManagement: !!registry, p2p: p2p?.info(),
+  }));
   app.get<{ Querystring: { provider?: Provider } }>('/v1/models', { schema: { querystring: object({ provider: { enum: providers } }, []) } }, async request => coordinator.models(request.query.provider));
   registerSpeech(app, coordinator, speech);
   registerLiveKit(app, livekit);

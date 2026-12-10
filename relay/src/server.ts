@@ -4,14 +4,14 @@ import { isIP } from 'node:net';
 import { WebSocket, WebSocketServer } from 'ws';
 import { digest, hostIdentity, limits, message, origin, proofText } from './protocol.js';
 
-type Budget = { bytes: number; at: number };
+import { UpgradeAdmission, type Budget } from './admission.js';
 type Host = { socket: WebSocket; tunnels: Set<string>; budget: Budget };
 type Tunnel = { id: string; host: Host; phone: WebSocket; data?: WebSocket; ticket: string; timer: NodeJS.Timeout; waiting: Set<NodeJS.Timeout>; ended: Set<WebSocket> };
 export function createRelay(publicOrigin: string | (() => string), trustedProxies: readonly string[] = [], p2p: { enabled: boolean; stun?: string } = { enabled: true }) {
   if (typeof publicOrigin === 'string') origin(publicOrigin);
   if (trustedProxies.some(ip => !isIP(ip))) throw new Error('invalid_trusted_proxy');
   const hosts = new Map<string, Host>(), tunnels = new Map<string, Tunnel>();
-  const ips = new Map<string, { active: number; attempts: number; since: number; budget: Budget }>();
+  const admission = new UpgradeAdmission();
   const sockets = new Set<WebSocket>();
   const bandwidth = new WeakMap<WebSocket, Budget>();
   const globalBudget: Budget = { bytes: 64 * 1048576, at: Date.now() };
@@ -153,16 +153,11 @@ export function createRelay(publicOrigin: string | (() => string), trustedProxie
     const peer = (request.socket.remoteAddress ?? 'unknown').replace(/^::ffff:/, '');
     const forwarded = request.headers['x-forwarded-for'];
     const ip = trustedProxies.includes(peer) && typeof forwarded === 'string' && isIP(forwarded) ? forwarded : peer;
-    const now = Date.now();
-    for (const [address, record] of ips) if (!record.active && now - record.since >= 60000) ips.delete(address);
-    let record = ips.get(ip);
-    if (!record) { record = { active: 0, attempts: 0, since: now, budget: { bytes: 16 * 1048576, at: now } }; ips.set(ip, record); }
-    if (now - record.since >= 60000) { record.since = now; record.attempts = 0; }
-    record.attempts++;
-    if (request.headers.origin || !['/v1/host', '/v1/connect', '/v1/data'].includes(path ?? '') || sockets.size >= limits.connections || record.active >= limits.connectionsPerIp || record.attempts > limits.registrationsPerMinute || ips.size > 4096) {
+    const allowed = !request.headers.origin && ['/v1/host', '/v1/connect', '/v1/data'].includes(path ?? '') && sockets.size < limits.connections;
+    const activeRecord = allowed ? admission.admit(ip) : undefined;
+    if (!activeRecord) {
       socket.end('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n'); return;
     }
-    const activeRecord = record;
     wss.handleUpgrade(request, socket, head, ws => {
       sockets.add(ws); activeRecord.active++; bandwidth.set(ws, activeRecord.budget);
       let alive = true;

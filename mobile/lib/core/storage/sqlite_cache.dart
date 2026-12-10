@@ -43,6 +43,17 @@ class SqliteCache implements TransactionalCache {
   Future<void> write(String key, dynamic value) =>
       _SqliteRows(database).write(key, value);
   @override
+  Future<List<String>> keysWithPrefix(String prefix) =>
+      _SqliteRows(database).keysWithPrefix(prefix);
+  Future<Set<String>> attachmentPaths() => guardStorage(
+    FailureSource.cache,
+    StorageOperation.read,
+    () => database.transaction(
+      (txn) => _SqliteRows(txn).attachmentPaths(),
+      exclusive: false,
+    ),
+  );
+  @override
   Future<bool> hasPendingSends(String computer) =>
       _SqliteRows(database).hasPendingSends(computer);
 
@@ -54,6 +65,26 @@ class SqliteCache implements TransactionalCache {
 class _SqliteRows implements LocalCache {
   final DatabaseExecutor database;
   _SqliteRows(this.database);
+  Future<Set<String>> attachmentPaths() async {
+    final keys = await database.query(
+      'cache',
+      columns: ['key'],
+      where: "(key >= 'attachments:' AND key < 'attachments;') OR key GLOB '*:pending:*'",
+    );
+    final paths = <String>{};
+    for (final row in keys) {
+      final key = row['key'] as String;
+      final value = await read(key);
+      final attachments = key.startsWith('attachments:')
+          ? value as List
+          : (value as Map)['attachments'] as List? ?? const [];
+      for (final attachment in attachments) {
+        paths.add((attachment as Map)['path'] as String);
+      }
+    }
+    return paths;
+  }
+
   @override
   Future<dynamic> read(String key) => guardStorage(
     FailureSource.cache,
@@ -77,6 +108,25 @@ class _SqliteRows implements LocalCache {
         text.write(next.single['chunk'] as String);
       }
       return jsonDecode(text.toString());
+    },
+  );
+
+  @override
+  Future<List<String>> keysWithPrefix(String prefix) => guardStorage(
+    FailureSource.cache,
+    StorageOperation.read,
+    () async {
+      // The managed key prefixes end in a colon. This range uses the key index
+      // and avoids treating characters in a conversation ID as a pattern.
+      if (!prefix.endsWith(':')) throw ArgumentError.value(prefix, 'prefix');
+      final end = '${prefix.substring(0, prefix.length - 1)};';
+      final rows = await database.query(
+        'cache',
+        columns: ['key'],
+        where: 'key >= ? AND key < ?',
+        whereArgs: [prefix, end],
+      );
+      return [for (final row in rows) row['key'] as String];
     },
   );
 

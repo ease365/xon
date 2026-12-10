@@ -167,6 +167,8 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "xon/device").setMethodCallHandler { call, result ->
             if (call.method == "pickAttachment") {
                 attachmentPicker.pick(call.arguments as? String ?: "", result)
+            } else if (call.method == "pruneAttachments") {
+                attachmentPicker.prune(call.arguments as? List<*>, result)
             } else if (call.method == "appVersion") {
                 try {
                     result.success(installedAppVersion())

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:xon/data.dart';
+import 'package:xon/core/attachments/attachment_files.dart';
 import 'package:xon/main.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
@@ -48,6 +49,38 @@ Future<Json> localAttachment() async {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test('attachment pruning waits for the picker and keeps durable and live references', () async {
+    const channel = MethodChannel('xon/test-attachment-files');
+    final broker =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final picked = Completer<Json>();
+    final pruned = <Set<String>>[];
+    broker.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'pickAttachment') return picked.future;
+      expect(call.method, 'pruneAttachments');
+      pruned.add((call.arguments as List).cast<String>().toSet());
+      return null;
+    });
+    addTearDown(() => broker.setMockMethodCallHandler(channel, null));
+    final live = <String>{}, saved = {'saved-draft', 'unknown-send'};
+    final files = AttachmentFiles(
+      channel: channel,
+      readSavedPaths: () async => saved,
+    );
+    final selection = files.choose('file', (value) async {
+      live.add(value['path'] as String);
+    }, () => live);
+    final cleanup = files.prune(() => live);
+    await Future<void>.delayed(Duration.zero);
+    expect(pruned, isEmpty);
+    picked.complete({'path': 'picked'});
+    await Future.wait([selection, cleanup]);
+    expect(pruned, List.filled(2, {...saved, 'picked'}));
+    live.clear();
+    await files.prune(() => live);
+    expect(pruned.last, saved);
+  });
   test('attachment-only message uploads before submission; lost task response retries without reuploading a local file', () async {
     final api = AttachmentApi();
     final controller = create(api);

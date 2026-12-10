@@ -18,6 +18,33 @@ class AttachmentPicker(private val activity: MainActivity) {
     private var pending: MethodChannel.Result? = null
     private var cameraFile: File? = null
     private val limit = 10 * 1024 * 1024
+    private val directory get() = File(activity.cacheDir, "attachments")
+
+    fun prune(paths: List<*>?, result: MethodChannel.Result) {
+        if (paths == null || paths.any { it !is String } || pending != null) {
+            result.error("attachment_cleanup_unavailable", null, null)
+            return
+        }
+        val retained = paths.toSet()
+        Thread {
+            try {
+                val managed = directory.canonicalFile
+                for (file in directory.listFiles().orEmpty()) {
+                    val name = file.name
+                    val attachment = (name.startsWith("photo-") && name.endsWith(".jpg")) ||
+                        (name.startsWith("selected-") && name.endsWith(".bin"))
+                    if (!attachment || !file.isFile) continue
+                    val canonical = file.canonicalFile
+                    if (canonical.parentFile != managed || canonical.name != name) continue
+                    if (file.absolutePath in retained || canonical.path in retained) continue
+                    if (!file.delete() && file.exists()) throw IllegalStateException()
+                }
+                activity.runOnUiThread { result.success(null) }
+            } catch (_: Exception) {
+                activity.runOnUiThread { result.error("attachment_cleanup_unavailable", null, null) }
+            }
+        }.start()
+    }
     fun pick(source: String, result: MethodChannel.Result) {
         if (pending != null) { result.error("attachment_picker_busy", "Picker already open", null); return }
         if (source !in listOf("camera", "gallery", "file")) { result.error("invalid_attachment", "Invalid source", null); return }
@@ -31,7 +58,7 @@ class AttachmentPicker(private val activity: MainActivity) {
     private fun launch(source: String) {
         try {
             val intent = if (source == "camera") {
-                val directory = File(activity.cacheDir, "attachments").apply { mkdirs() }
+                val directory = directory.apply { mkdirs() }
                 val file = File.createTempFile("photo-", ".jpg", directory)
                 cameraFile = file
                 val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.attachments", file)
@@ -93,7 +120,7 @@ class AttachmentPicker(private val activity: MainActivity) {
                     }
                 }
                 mediaType = activity.contentResolver.getType(uri) ?: "application/octet-stream"
-                val directory = File(activity.cacheDir, "attachments").apply { mkdirs() }
+                val directory = directory.apply { mkdirs() }
                 selected = File.createTempFile("selected-", ".bin", directory)
                 val output = selected
                 activity.contentResolver.openInputStream(uri)?.use { input ->
@@ -115,13 +142,20 @@ class AttachmentPicker(private val activity: MainActivity) {
             name = name.replace(Regex("[\\x00-\\x1f/\\\\]"), "_").take(160).ifBlank { "attachment" }
             if (name == "." || name == "..") name = "attachment"
             val value = mapOf("id" to UUID.randomUUID().toString(), "name" to name, "mediaType" to mediaType, "path" to file.absolutePath, "size" to file.length())
-            activity.runOnUiThread { result.success(value) }
+            finishSelection { result.success(value) }
         } catch (error: Exception) {
             selected?.delete()
             cameraFile?.delete()
             val code = if (error is IllegalArgumentException) error.message ?: "attachment_unavailable" else "attachment_unavailable"
-            activity.runOnUiThread { result.error(code, "Unable to read selected attachment", null) }
-        } finally { activity.runOnUiThread { pending = null; cameraFile = null } }
+            finishSelection { result.error(code, "Unable to read selected attachment", null) }
+        }
+    }
+    private fun finishSelection(deliver: () -> Unit) {
+        activity.runOnUiThread {
+            pending = null
+            cameraFile = null
+            deliver()
+        }
     }
     private fun finishError(code: String) {
         cameraFile?.delete()

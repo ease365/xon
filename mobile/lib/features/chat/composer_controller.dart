@@ -58,6 +58,7 @@ class ComposerController {
   final Future<void> Function() refreshAfterSubmit;
   final void Function(Object) onFailure;
   final void Function() notify, clearError;
+  final void Function()? onAttachmentsReleased;
   ComposerController({
     required this.cache,
     required this.readContext,
@@ -68,6 +69,7 @@ class ComposerController {
     required this.onFailure,
     required this.notify,
     required this.clearError,
+    this.onAttachmentsReleased,
   });
   ComposerContext get context => readContext();
   String draft = '', source = 'text';
@@ -114,8 +116,11 @@ class ComposerController {
 
   Future<void> removeAttachment(String id) async {
     if (sending || pending != null) return;
-    draftAttachments = draftAttachments.where((a) => a['id'] != id).toList();
+    final remaining = draftAttachments.where((a) => a['id'] != id).toList();
+    if (remaining.length == draftAttachments.length) return;
+    draftAttachments = remaining;
     await saveLocal('attachments:${context.draftKey}', draftAttachments);
+    onAttachmentsReleased?.call();
     notify();
   }
 
@@ -266,6 +271,7 @@ class ComposerController {
     await saveLocal('attachments:${context.draftKey}', null);
     _draftTimer?.cancel();
     await saveLocal(context.draftKey, '');
+    if (attachments.isNotEmpty) onAttachmentsReleased?.call();
     await refreshAfterSubmit();
     return true;
   }

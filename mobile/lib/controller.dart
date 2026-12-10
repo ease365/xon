@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'connection_diagnostics.dart';
 import 'data.dart';
 import 'speech.dart';
+import 'core/attachments/attachment_files.dart';
 import 'core/storage/conversation_cache.dart';
 import 'features/connection/connection_controller.dart';
 import 'features/connection/connection_messages.dart';
@@ -35,6 +36,7 @@ class ChatController extends ChangeNotifier {
   late final ProjectConversationCatalog catalog;
   late final HistorySyncController historySync;
   late final VoiceConversationController voiceConversation;
+  late final AttachmentFiles _attachmentFiles;
   ChatController({
     required this.cache,
     required this.identities,
@@ -42,7 +44,9 @@ class ChatController extends ChangeNotifier {
     SpeechController? voice,
     LiveKitSpeech? livekitVoice,
     ConnectionDiagnostics? diagnostics,
+    AttachmentFiles? attachmentFiles,
   }) : diagnostics = diagnostics ?? ConnectionDiagnostics() {
+    _attachmentFiles = attachmentFiles ?? AttachmentFiles();
     this.voice =
         voice ??
         SpeechController(
@@ -169,6 +173,7 @@ class ChatController extends ChangeNotifier {
         }
       },
       refreshAfterSubmit: () => select(conversationId!, afterSubmit: true),
+      onAttachmentsReleased: _pruneAttachments,
     );
     voiceConversation = VoiceConversationController(
       voice: this.voice,
@@ -882,6 +887,7 @@ class ChatController extends ChangeNotifier {
       _notify();
     }
     if (identity != null) await reconnect();
+    _pruneAttachments();
   }
 
   Future<void> _restoreComputer() async {
@@ -1322,7 +1328,14 @@ class ChatController extends ChangeNotifier {
       connection.hostReachable();
       _connectionStage = 'snapshot_or_events';
       if (conversationId != null) {
-        await select(conversationId!);
+        final id = conversationId!;
+        if (sending) {
+          _subscribeConversation(api, id, _generation);
+        } else if (localRecoveryBlocked) {
+          await select(id);
+        } else {
+          await _syncSelectedConversation(id, _generation);
+        }
       } else if (conversations.isNotEmpty && !_stayInNewConversation) {
         await select(conversations.first['id'] as String);
       } else {
@@ -1415,14 +1428,7 @@ class ChatController extends ChangeNotifier {
     final api = _api, id = conversationId;
     if (api != null && id != null && _eventsReady && online && !connecting) {
       _eventsReady = false;
-      conversationSync.subscribe(
-        api,
-        id,
-        _generation,
-        onEvent: _event,
-        onFailure: _failed,
-        foreground: () => _foreground,
-      );
+      _subscribeConversation(api, id, _generation);
       _notify();
     } else {
       connection.invalidate();
@@ -1450,7 +1456,7 @@ class ChatController extends ChangeNotifier {
               !connecting &&
               !sending &&
               pending != null) {
-            unawaited(select(id, preserveDialogue: true));
+            unawaited(_resyncSelectedConversation(id));
           }
         });
       }
@@ -1637,9 +1643,36 @@ class ChatController extends ChangeNotifier {
     if (identity != null) await _saveLocal('$_prefix:lastView', _computerView);
     if (!conversationSync.current(generation)) return;
     _notify();
-    if (!online || _api == null) return;
+    await _syncSelectedConversation(id, generation);
+  }
+
+  void _subscribeConversation(ServerApi api, String id, int generation) {
+    conversationSync.subscribe(
+      api,
+      id,
+      generation,
+      onEvent: _event,
+      onFailure: _failed,
+      foreground: () => _foreground,
+    );
+  }
+
+  Future<void> _resyncSelectedConversation(String id) async {
+    if (_disposed || !_foreground || changingComputer || conversationId != id) {
+      return;
+    }
+    final generation = conversationSync.invalidate();
+    _eventsReady = false;
+    await conversationSync.cancel();
+    await _syncSelectedConversation(id, generation);
+  }
+
+  Future<void> _syncSelectedConversation(String id, int generation) async {
+    final api = _api;
+    if (!online || api == null || !conversationSync.current(generation)) return;
+    final scope = '$_prefix:snapshot:$id';
     try {
-      final snapshot = await _api!.request(
+      final snapshot = await api.request(
         'GET',
         '/v1/conversations/$id/snapshot',
       );
@@ -1654,11 +1687,16 @@ class ChatController extends ChangeNotifier {
       }
       await _cacheSnapshot(scope, snapshot);
       if (!conversationSync.current(generation)) return;
-      if (pending != null &&
+      if (!sending &&
+          pending != null &&
           decoded.runs.any(
             (run) => run.requestId == pending!['clientRequestId'],
           )) {
         final oldDraftKey = pending!['draftKey'] as String?;
+        final pendingKey = '$_prefix:pending:$id', draftKey = _draftKey;
+        final hadAttachments =
+            draftAttachments.isNotEmpty ||
+            _list(pending?['attachments']).isNotEmpty;
         pending = null;
         draft = '';
         draftAttachments = [];
@@ -1669,16 +1707,10 @@ class ChatController extends ChangeNotifier {
           await _saveLocal(oldDraftKey, '');
           await _saveLocal('attachments:$oldDraftKey', null);
         }
+        if (hadAttachments) _pruneAttachments();
       }
       if (!conversationSync.current(generation)) return;
-      conversationSync.subscribe(
-        _api!,
-        id,
-        generation,
-        onEvent: _event,
-        onFailure: _failed,
-        foreground: () => _foreground,
-      );
+      _subscribeConversation(api, id, generation);
       for (final run in executionEvents.keys.toList()) {
         unawaited(loadExecution(run));
       }
@@ -1763,7 +1795,8 @@ class ChatController extends ChangeNotifier {
         _notify();
         return;
       case SyncEventAction.resync:
-        unawaited(select(conversationId!, preserveDialogue: dialogueActive));
+        final id = conversationId;
+        if (id != null) unawaited(_resyncSelectedConversation(id));
         return;
       case SyncEventAction.ignore:
         return;
@@ -2059,6 +2092,7 @@ class ChatController extends ChangeNotifier {
       error = null;
       unawaited(endVoiceConversation());
     }
+    _pruneAttachments();
     _notify();
   }
 
@@ -2216,6 +2250,33 @@ class ChatController extends ChangeNotifier {
     if (changingComputer) throw ApiFailure('computer_switch_busy');
     await composer.addAttachment(value);
   }
+
+  Future<void> chooseAttachment(String source, bool Function() visible) async {
+    final target = identity, id = conversationId, workspace = workspaceId;
+    final prefix = _prefix;
+    await _attachmentFiles.choose(source, (attachment) async {
+      if (_disposed ||
+          !visible() ||
+          !identical(target, identity) ||
+          id != conversationId ||
+          workspace != workspaceId ||
+          prefix != _prefix) {
+        return;
+      }
+      await addAttachment(attachment);
+    }, _liveAttachmentPaths);
+  }
+
+  Set<String> _liveAttachmentPaths() => {
+    for (final value in [
+      ...draftAttachments,
+      ..._list(pending?['attachments']),
+    ])
+      if (value['path'] case final String path) path,
+  };
+
+  void _pruneAttachments() =>
+      unawaited(_attachmentFiles.prune(_liveAttachmentPaths));
 
   Future<void> removeAttachment(String id) async {
     if (!changingComputer) await composer.removeAttachment(id);
@@ -2470,6 +2531,7 @@ class ChatController extends ChangeNotifier {
     try {
       // Keep the saved pairing available for a retry if cache clearing fails.
       await conversationCache.clear(computer: fingerprint);
+      _pruneAttachments();
       await identities.write(next);
       _pairings = next;
       _computerLabels.remove(fingerprint);

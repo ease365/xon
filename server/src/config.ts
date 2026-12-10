@@ -1,8 +1,10 @@
 import { homedir } from 'node:os';
 import { join, isAbsolute } from 'node:path';
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { readFile, realpath, stat, writeFile, rename, unlink } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { providers, workspaceProvider, type Workspace, type WorkspaceAgentMove } from './domain/types.js';
 import { relayOrigin } from './relay/identity.js';
+import { withFileLock } from './storage/file-lock.mjs';
 
 export interface Config {
   host: string;
@@ -21,6 +23,21 @@ export interface Config {
   deletedWorkspaceIds?: string[];
 }
 export const configPath = () => process.env.XON_CONFIG ?? join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'xon', 'config.json');
+
+export async function withConfigTransaction<T>(path: string, update: (config: Config, save: () => Promise<void>) => T | Promise<T>, { validateDirectories = true } = {}) {
+  const canonical = await realpath(path);
+  return withFileLock(canonical + '.lock.sqlite', async () => {
+    const config = await loadConfig(canonical, validateDirectories);
+    const save = async () => {
+      const temporary = canonical + '.' + randomUUID() + '.tmp';
+      try {
+        await writeFile(temporary, JSON.stringify(config, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+        await rename(temporary, canonical);
+      } finally { await unlink(temporary).catch(() => {}); }
+    };
+    return update(config, save);
+  }, { waitMs: 10000 });
+}
 export async function loadConfig(path = configPath(), validateDirectories = true): Promise<Config> {
   const value = JSON.parse(await readFile(path, 'utf8')) as Config;
   if (!value || typeof value.host !== 'string' || !Number.isInteger(value.port) || value.port < 1 || value.port > 65535 || typeof value.claudeBinary !== 'string' || !isAbsolute(value.claudeBinary) || typeof value.dataDir !== 'string' || !isAbsolute(value.dataDir) || !value.tls || !isAbsolute(value.tls.key) || !isAbsolute(value.tls.cert) || !Array.isArray(value.workspaces)) throw new Error('Invalid Xon configuration');

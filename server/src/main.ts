@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { LiveKitProcess } from './speech/livekit-process.js';
 import { liveKitConfig } from './speech/livekit-config.js';
 import { X509Certificate } from 'node:crypto';
-import { configPath, loadConfig } from './config.js';
+import { configPath, loadConfig, withConfigTransaction } from './config.js';
 import type { Config } from './config.js';
 import { Store } from './storage/store.js';
 import { Coordinator } from './domain/coordinator.js';
@@ -16,7 +16,7 @@ import { buildServer } from './api/server.js';
 import { listenForIdleShutdown } from './api/management.js';
 import { checkClaude } from './doctor.js';
 import { showPairing } from './pairing-terminal.js';
-import { WorkspaceRegistry, saveConfig } from './workspaces.js';
+import { WorkspaceRegistry } from './workspaces.js';
 import { loadRelayKey, RelayAccess, relayOrigin } from './relay/identity.js';
 import { RelayConnector } from './relay/connector.js';
 import { P2pService } from './relay/p2p.js';
@@ -46,22 +46,28 @@ async function main() {
     console.log(`Initialized ${path}. Register a trusted workspace and set host to the desired LAN interface before starting.`);
     return;
   }
-  const config = await loadConfig(path);
   const relayKeyPath = join(dirname(path), 'relay-identity.pem');
   if (command === 'relay') {
     const [action, url, ...extra] = process.argv.slice(3);
     if (extra.length) throw new Error('Usage: relay enable HTTPS_ORIGIN | disable | status');
     if (action === 'enable' && url) {
       relayOrigin(url);
-      await loadRelayKey(relayKeyPath, !config.relay);
-      config.relay = { url };
-      await saveConfig(path, config);
+      await withConfigTransaction(path, async (config, save) => {
+        await loadRelayKey(relayKeyPath, !config.relay);
+        config.relay = { url };
+        await save();
+      });
       console.log('中继配置已保存。服务下次启动生效；未重启当前服务。');
     } else if (action === 'disable' && !url) {
-      delete config.relay;
-      await saveConfig(path, config);
+      await withConfigTransaction(path, async (config, save) => {
+        delete config.relay;
+        await save();
+      });
       console.log('中继已配置为关闭，服务下次启动生效；原身份和配对保留。');
-    } else if (action === 'status' && !url) console.log(config.relay ? `已配置中继：${config.relay.url}（运行状态需检查服务）` : '未配置中继');
+    } else if (action === 'status' && !url) {
+      const { relay } = await loadConfig(path);
+      console.log(relay ? `已配置中继：${relay.url}（运行状态需检查服务）` : '未配置中继');
+    }
     else throw new Error('Usage: relay enable HTTPS_ORIGIN | disable | status');
     return;
   }
@@ -72,12 +78,15 @@ async function main() {
     const provider = (agent ?? 'claude') as Provider;
     const canonicalPath = await realpath(directory);
     if (!(await stat(canonicalPath)).isDirectory()) throw new Error('Workspace is not a directory');
-    if (config.workspaces.some(w => w.id === id || (w.path === canonicalPath && workspaceProvider(w) === provider))) throw new Error('Workspace is already registered');
-    if (config.deletedWorkspaceIds?.includes(id)) throw new Error('Workspace ID was deleted; use a new registration ID');
-    config.workspaces.push({ id, name: id, path: canonicalPath, provider });
-    await saveConfig(path, config);
+    await withConfigTransaction(path, async (config, save) => {
+      if (config.workspaces.some(w => w.id === id || (w.path === canonicalPath && workspaceProvider(w) === provider))) throw new Error('Workspace is already registered');
+      if (config.deletedWorkspaceIds?.includes(id)) throw new Error('Workspace ID was deleted; use a new registration ID');
+      config.workspaces.push({ id, name: id, path: canonicalPath, provider });
+      await save();
+    });
     console.log('Workspace registered. Restart Server to load the new configuration.'); return;
   }
+  const config = await loadConfig(path);
   await mkdir(config.dataDir, { recursive: true, mode: 0o700 });
   const store = new Store(join(config.dataDir, 'xon.sqlite'));
   const relay = config.relay && command !== 'revoke' ? new RelayAccess(config.relay.url, await loadRelayKey(relayKeyPath), store) : undefined;
