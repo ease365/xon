@@ -102,10 +102,11 @@ class ConversationCache {
     _prepared.add(scope);
     return result;
   });
-  Future<void> writeSnapshot(String scope, Json snapshot) async {
+  Future<void> writeSnapshot(String scope, Json snapshot) {
     final version = _version(scope);
-    await flush();
+    final traces = flush();
     return _serial(() async {
+      await traces;
       if (version != _version(scope) || _deleted.contains(scope)) return;
       await _atomic((rows) async {
         if (!_prepared.contains(scope)) await _prepare(rows, scope);

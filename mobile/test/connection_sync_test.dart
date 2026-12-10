@@ -12,6 +12,58 @@ import 'support/server_api.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  for (final changeConversation in [false, true]) {
+    testWidgets(
+      'snapshot flushes during continuous events and before '
+      '${changeConversation ? 'opening a new conversation' : 'backgrounding'}',
+      (tester) async {
+        final api = Api();
+        final cache = MemoryCache();
+        final identity = ServerIdentity(
+          Uri.https('host.example.test'),
+          'A' * 64,
+        );
+        final controller = ChatController(
+          cache: cache,
+          identities: MemoryIdentity()..value = identity,
+          apiFactory: (_) => api,
+        );
+        addTearDown(controller.dispose);
+        await controller.restore();
+        expect(controller.conversationId, 'c1');
+        final scope = '${identity.fingerprint}:snapshot:c1';
+        Json snapshot() => cache.values[scope] as Json;
+        api.stream.add({'type': 'subscribed', 'conversationId': 'c1'});
+        for (var seq = 1; seq <= 3; seq++) {
+          api.stream.add({
+            'type': 'future.event',
+            'conversationId': 'c1',
+            'seq': seq,
+            'payload': <String, dynamic>{},
+          });
+          await pumpConnection(tester);
+          if (seq < 3) {
+            await pumpConnection(tester, const Duration(milliseconds: 100));
+          }
+        }
+        expect(controller.conversationSync.seq, 3);
+        expect(snapshot()['seq'], 2);
+
+        final transition = changeConversation
+            ? controller.newConversation('another-project')
+            : controller.foreground(false);
+        await pumpConnection(tester);
+        await transition;
+        expect(snapshot()['seq'], 3);
+        expect(
+          snapshot()['conversation'],
+          containsPair('workspaceId', 'project'),
+        );
+      },
+    );
+  }
+
   test(
     'default network change resumes current events while a send waits',
     () async {

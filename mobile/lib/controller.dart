@@ -262,8 +262,6 @@ class ChatController extends ChangeNotifier {
     try {
       await endVoiceConversation();
       check();
-      await conversationCache.flush();
-      check();
       await cache.write(_draftKey, draft);
       check();
       composer.cancelDraft();
@@ -274,6 +272,7 @@ class ChatController extends ChangeNotifier {
       check();
       await cache.write('$_serverPrefix:agent', provider);
       check();
+      unawaited(_flushCachedSnapshot().catchError(_cacheFailure));
       selectedAgent = provider;
       conversations = [];
       models = [];
@@ -812,7 +811,9 @@ class ChatController extends ChangeNotifier {
   bool get _foreground => connection.foreground;
   bool _disposed = false;
   Timer? _cacheTimer;
-  (String, Json)? _queuedSnapshot;
+  String? _dirtySnapshot;
+  String? get _snapshotScope =>
+      conversationId == null ? null : '$_prefix:snapshot:$conversationId';
   String get _serverPrefix => identity?.fingerprint ?? 'unpaired';
   String get _prefix => selectedAgent == null || selectedAgent == 'claude'
       ? _serverPrefix
@@ -1156,8 +1157,7 @@ class ChatController extends ChangeNotifier {
     await cancellation;
     composer.cancelDraft();
     if (removing) {
-      _cacheTimer?.cancel();
-      _queuedSnapshot = null;
+      _discardCachedSnapshot();
     } else {
       await _flushCachedSnapshot().catchError(_cacheFailure);
     }
@@ -1199,6 +1199,8 @@ class ChatController extends ChangeNotifier {
       // A failed socket from the previous network must not affect this attempt.
       conversationSync.invalidate();
       await conversationSync.cancel();
+      if (!current()) return;
+      await _flushCachedSnapshot().catchError(_cacheFailure);
       if (!current()) return;
       _connectionStage = 'host';
       final host = await api.request('GET', '/v1/host');
@@ -1562,6 +1564,7 @@ class ChatController extends ChangeNotifier {
     _eventsReady = false;
     await conversationSync.cancel();
     if (!conversationSync.current(generation)) return;
+    final flushing = _flushCachedSnapshot().catchError(_cacheFailure);
     final changed = conversationId != id;
     if (changed) {
       pending = null;
@@ -1585,6 +1588,8 @@ class ChatController extends ChangeNotifier {
     conversationId = id;
     _stayInNewConversation = false;
     final scope = '$_prefix:snapshot:$id';
+    await flushing;
+    if (!conversationSync.current(generation)) return;
     final local = await _readLocal(scope, () async {
       final saved = await conversationCache.read(scope);
       if (saved.snapshot != null) {
@@ -1931,11 +1936,18 @@ class ChatController extends ChangeNotifier {
   }
 
   void _cacheCurrent() {
-    if (conversationId == null) return;
-    _cacheTimer?.cancel();
-    final key = '$_prefix:snapshot:$conversationId';
-    final historyRevision = conversationSync.historyRevision(key);
-    final snapshot = {
+    final scope = _snapshotScope;
+    if (scope == null) return;
+    _dirtySnapshot = scope;
+    _cacheTimer ??= Timer(
+      const Duration(milliseconds: 200),
+      () => unawaited(_flushCachedSnapshot().catchError(_cacheFailure)),
+    );
+  }
+
+  Json _currentSnapshot(String scope) {
+    final historyRevision = conversationSync.historyRevision(scope);
+    return {
       'conversation': {
         ...?conversations.where((c) => c['id'] == conversationId).firstOrNull,
         'id': conversationId,
@@ -1960,32 +1972,26 @@ class ChatController extends ChangeNotifier {
       'interactions': interactions.toList(),
       'toolEvents': tools.toList(),
     };
-    _queuedSnapshot = (key, snapshot);
-    _cacheTimer = Timer(
-      const Duration(milliseconds: 200),
-      () => unawaited(_flushCachedSnapshot().catchError(_cacheFailure)),
-    );
   }
 
   Future<void> _flushCachedSnapshot() async {
-    final queued = _queuedSnapshot;
-    _cacheTimer?.cancel();
-    _queuedSnapshot = null;
-    if (queued != null) {
-      await conversationCache.writeSnapshot(queued.$1, queued.$2);
+    final scope = _dirtySnapshot;
+    _discardCachedSnapshot();
+    if (scope != null && scope == _snapshotScope) {
+      return conversationCache.writeSnapshot(scope, _currentSnapshot(scope));
     }
-    await conversationCache.flush();
+    return conversationCache.flush();
   }
 
-  void _cancelCachedSnapshot(String scope) {
-    if (_queuedSnapshot?.$1 != scope) return;
+  void _discardCachedSnapshot() {
     _cacheTimer?.cancel();
-    _queuedSnapshot = null;
+    _cacheTimer = null;
+    _dirtySnapshot = null;
   }
 
   bool _mergeConversationTitle(Json value) => catalog.mergeTitle(value);
   Future<void> _cacheSnapshot(String scope, Json snapshot) {
-    _cancelCachedSnapshot(scope);
+    if (_dirtySnapshot == scope) _discardCachedSnapshot();
     return conversationCache
         .writeSnapshot(scope, snapshot)
         .catchError(_cacheFailure);
@@ -2052,10 +2058,11 @@ class ChatController extends ChangeNotifier {
   Future<void> _removeConversationLocally(String id) async {
     final prefix = _prefix;
     final remaining = conversations.where((c) => c['id'] != id).toList();
-    _cancelCachedSnapshot('$prefix:snapshot:$id');
+    final scope = '$prefix:snapshot:$id';
+    if (_dirtySnapshot == scope) _discardCachedSnapshot();
     composer.cancelDraftForKey('$prefix:draft:$id');
     await conversationCache.remove(
-      '$prefix:snapshot:$id',
+      scope,
       related: {
         '$prefix:conversations': remaining,
         '$prefix:pending:$id': null,
@@ -2068,6 +2075,7 @@ class ChatController extends ChangeNotifier {
     if (conversationId == id) {
       conversationSync.invalidate();
       unawaited(conversationSync.cancel());
+      if (_dirtySnapshot == scope) _discardCachedSnapshot();
       conversationId = null;
       selectedModel = 'default';
       messages = [];
@@ -2111,6 +2119,7 @@ class ChatController extends ChangeNotifier {
     final generation = conversationSync.invalidate();
     await conversationSync.cancel();
     if (!conversationSync.current(generation)) return;
+    unawaited(_flushCachedSnapshot().catchError(_cacheFailure));
     workspaceId = workspace ?? workspaceId;
     conversationId = null;
     _stayInNewConversation = true;
@@ -2365,9 +2374,10 @@ class ChatController extends ChangeNotifier {
       conversationSync.invalidate();
       final cancellation = conversationSync.cancel();
       connection.goOffline();
+      final flushing = _flushCachedSnapshot().catchError(_cacheFailure);
       await endVoiceConversation('App 已进入后台，语音对话已停止。');
       await cancellation;
-      await conversationCache.flush().catchError(_cacheFailure);
+      await flushing;
       if (_disposed || !identical(target, identity) || changingComputer) return;
       await _saveLocal(_draftKey, draft);
       _notify();
@@ -2620,8 +2630,7 @@ class ChatController extends ChangeNotifier {
     voiceConversation.dispose();
     conversationSync.invalidate();
     composer.dispose();
-    _cacheTimer?.cancel();
-    conversationCache.dispose();
+    unawaited(_flushCachedSnapshot().catchError(_cacheFailure));
     conversationSync.dispose();
     connection.dispose();
     _api?.close();
