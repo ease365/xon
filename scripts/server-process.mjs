@@ -6,9 +6,10 @@ import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { get } from 'node:https';
-import { parseEnvironment as environment } from './xon/environment.mjs';
+import { parseEnvironment as environment, withBundledNodePath } from './xon/environment.mjs';
 import { requireIdle, reserveLegacyShutdown, serviceBusy } from './xon/service-state.mjs';
 import { processIdentity, ownsProcess, probeServicePort, reserveManagedShutdown, serviceRuntime } from './xon/service-instance.mjs';
+import { acquireServiceLock, FileLockBusyError } from './xon/service-lock.mjs';
 import { systemdActive, unitOwned } from './xon/autostart.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -98,39 +99,14 @@ async function main() {
   const pidPath = join(runtime, 'server.pid.json');
   const legacyPidPath = join(runtime, 'host.pid.json');
   logPath = join(runtime, 'server.log');
-  const lockPath = join(runtime, 'control.lock');
-  let locked = false;
-  if (!['status', 'inspect'].includes(action)) {
-    const deadline = Date.now() + 35000;
-    while (true) {
-      try {
-        await mkdir(lockPath, { mode: 0o700 }); locked = true;
-        await writeFile(join(lockPath, 'owner.json'), JSON.stringify({ pid: process.pid, ...(await processIdentity(process.pid)) }), { mode: 0o600 });
-        break;
-      } catch (error) {
-        if (error.code !== 'EEXIST') throw error;
-        const owner = await json(join(lockPath, 'owner.json'));
-        const live = owner ? await processIdentity(owner.pid) : null;
-        const lock = await stat(lockPath).catch(error => {
-          if (error.code === 'ENOENT') return null;
-          throw error;
-        });
-        if (!lock) continue;
-        const fresh = Date.now() - lock.mtimeMs < 30000;
-        if ((live && live.stamp === owner.stamp) || (!owner && fresh)) {
-          // systemctl start/restart returns when the launcher has executed.
-          // Its supervisor waits for the controller to finish the operation.
-          if (supervised && Date.now() < deadline) {
-            await sleep(100);
-            continue;
-          }
-          throw new Error('另一个启动/停止操作正在执行，请稍后重试。');
-        }
-        await rm(lockPath, { recursive: true, force: true });
-      }
-    }
-  }
-  const unlock = async () => { if (locked) { await rm(lockPath, { recursive: true, force: true }); locked = false; } };
+  // The systemd supervisor waits for its controller to release the lock.
+  let release = ['status', 'inspect'].includes(action) ? null :
+    await acquireServiceLock(runtime, { waitMs: supervised ? 35000 : 0 });
+  const unlock = async () => {
+    const acquired = release;
+    release = null;
+    await acquired?.();
+  };
   try {
     // Read the former record without mutating status; restart writes the new name.
     const currentRecord = await json(pidPath);
@@ -223,9 +199,8 @@ async function main() {
       if (Object.keys(livekit).length !== 5) throw new Error('livekit.env 配置不完整。');
       await stat(livekit.XON_LIVEKIT_BINARY); await stat(livekit.XON_LIVEKIT_CONFIG);
     }
-    const env = { ...process.env, ...saved, ...speech, ...livekit, XON_CONFIG: configPath };
+    const env = withBundledNodePath(root, { ...process.env, ...saved, ...speech, ...livekit, XON_CONFIG: configPath });
     if (!['volcengine', 'mimo'].includes(env.XON_SPEECH_PROVIDER?.trim() || 'volcengine')) throw new Error('speech.env 语音服务商无效。');
-    if (process.execPath === join(root, 'runtime/bin/node')) env.PATH = `${dirname(process.execPath)}:${env.PATH ?? '/usr/local/bin:/usr/bin:/bin'}`;
     const entry = join(root, 'server/dist/src/main.js');
     try { await stat(entry); }
     catch (error) {
@@ -325,8 +300,14 @@ async function main() {
       await rm(temporary, { force: true });
       process.off('SIGINT', onInt); process.off('SIGTERM', onTerm);
       if (exited) {
-        const latest = await json(pidPath);
-        if (latest?.marker === marker) await rm(pidPath, { force: true });
+        release ??= await acquireServiceLock(runtime).catch(error => {
+          if (error instanceof FileLockBusyError) return null;
+          throw error;
+        });
+        if (release) {
+          const latest = await json(pidPath);
+          if (latest?.marker === marker) await rm(pidPath, { force: true });
+        }
       }
     }
   } finally { await unlock(); }

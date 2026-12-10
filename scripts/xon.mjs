@@ -2,7 +2,7 @@ import { spawnSync, spawn } from 'node:child_process';
 import { readFile, access } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { configFile, optionalJson, runtimeEnvironment } from './xon/environment.mjs';
+import { configFile, optionalJson, runtimeEnvironment, withBundledNodePath } from './xon/environment.mjs';
 import { compatibleNode } from './xon/runtime.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -65,10 +65,17 @@ async function main() {
     process.exitCode = await execute(process.execPath, [join(root, 'server/dist/src/main.js'), 'relay', ...args], { env: { ...process.env, XON_CONFIG: configFile() } }); return;
   }
   if (command === 'doctor') {
-    const { discoverAgents } = await import('./xon/setup.mjs');
-    const env = { ...process.env, ...await runtimeEnvironment() };
-    const agents = await discoverAgents(config, env);
-    for (const agent of agents) console.log(`${agent.name}：${agent.available ? '可运行' : '未找到或不能运行'}`);
+    const { discoverAgents } = await import('../server/dist/src/adapters/discovery.mjs');
+    const env = withBundledNodePath(root, { ...process.env, ...await runtimeEnvironment() });
+    const agents = discoverAgents(config, env);
+    for (const agent of agents) {
+      let status = agent.id === 'claude' ? '可运行，已登录' : '可运行，登录状态需在 CLI 中确认';
+      if (!agent.found) status = '未找到';
+      else if (!agent.runnable) status = agent.id === 'trae' ? '已找到，但 ACP 命令不可用' : '已找到，但 CLI 无法运行';
+      else if (!agent.supported) status = 'CLI 版本不受支持，需要 2.1.295 或更新版本';
+      else if (agent.authenticated === false) status = 'CLI 可运行，未确认 Claude Code 登录';
+      console.log(`${agent.name}：${status}`);
+    }
     console.log(`配置：${configFile()}\n地址：https://${config.host}:${config.port}`);
     if (!agents.some(a => a.available)) process.exitCode = 1;
     return;

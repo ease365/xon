@@ -8,7 +8,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { setTimeout as wait } from 'node:timers/promises';
-import { parseEnvironment, encodeEnvironment } from './xon/environment.mjs';
+import { parseEnvironment, encodeEnvironment, runtimeEnvironment } from './xon/environment.mjs';
 import { systemdQuote } from './xon/autostart.mjs';
 import { configureShellPath } from './xon/shell-path.mjs';
 import { probeServicePort } from './xon/service-instance.mjs';
@@ -57,6 +57,36 @@ test('setup initializes with detected CLI and preserves certificates, project co
 test('bad setup input and unknown commands do not initialize data',async t=>{
   const f=await fixture(t);assert.equal((await f.run('setup','--host','0.0.0.0','--no-voice')).code,1);assert.equal((await f.run('nonsense')).code,1);
   await assert.rejects(readFile(f.env.XON_CONFIG),{code:'ENOENT'});
+});
+
+test('doctor and the service share saved PATH, explicit overrides, and Agent capability checks', async t => {
+  const f = await fixture(t);
+  const setup = await f.run('setup', '--host', '127.0.0.1', '--no-voice');
+  assert.equal(setup.code, 0, setup.stderr);
+  const config = JSON.parse(await readFile(f.env.XON_CONFIG, 'utf8'));
+  const codex = join(f.bin, 'codex');
+  await writeFile(codex, '#!/bin/sh\n[ "$1" = --version ]\n', { mode: 0o700 });
+  const trae = join(f.bin, 'trae');
+  await writeFile(trae, '#!/bin/sh\n[ "$1" = --version ]\n', { mode: 0o700 });
+  const envPath = join(dirname(f.env.XON_CONFIG), 'runtime.env');
+  await writeFile(envPath, encodeEnvironment({ PATH: f.bin, XON_TRAE_BIN: trae }));
+  delete f.env.XON_CODEX_BIN;
+  const doctor = await f.run('doctor');
+  assert.equal(doctor.code, 0, doctor.stderr);
+  assert.match(doctor.stdout, /Codex：可运行，登录状态需在 CLI 中确认/);
+  assert.match(doctor.stdout, /Claude Code：CLI 可运行，未确认 Claude Code 登录/);
+  assert.match(doctor.stdout, /TRAE：已找到，但 ACP 命令不可用/);
+
+  const { configuredAgents } = await import('../server/dist/src/adapters/registry.js');
+  const saved = { ...f.env, ...await runtimeEnvironment(f.env.XON_CONFIG) };
+  const availableNames = (config, env) => configuredAgents(config, env).agents().filter(agent => agent.available).map(agent => agent.id);
+  assert.deepEqual(availableNames(config, saved), ['codex']);
+  assert.deepEqual(availableNames({ ...config, codexBinary: join(f.root, 'missing') }, saved), []);
+  assert.deepEqual(availableNames({ ...config, codexBinary: join(f.root, 'missing') }, { ...saved, XON_CODEX_BIN: codex }), ['codex']);
+
+  await writeFile(config.claudeBinary, '#!/bin/sh\ncase "$*" in\n  --version) echo "2.1.295 (Claude Code)" ;;\n  "auth status") echo \'{"loggedIn":true}\' ;;\n  *) exit 5 ;;\nesac\n');
+  assert.match((await f.run('doctor')).stdout, /Claude Code：可运行，已登录/);
+  assert.deepEqual(availableNames(config, saved), ['claude', 'codex']);
 });
 test('relay setup preserves TLS identity and database version, and never recreates a missing configured relay key',async t=>{
   const f=await fixture(t);assert.equal((await f.run('setup','--host','127.0.0.1','--no-voice')).code,0);

@@ -4,7 +4,7 @@ import WebSocket from 'ws';
 import { DomainError } from '../domain/types.js';
 import { streamVolcengine } from './volcengine-stream.js';
 
-import { recordingSeconds, pcmBytesPerSecond, speechFailure, type Recognition, type SpeechProvider } from './provider.js';
+import { speechFailure, type Recognition, type SpeechProvider } from './provider.js';
 export { recordingSeconds, pcmBytesPerSecond, speechFailure, type Recognition, type SpeechProvider } from './provider.js';
 
 export interface SpeechConfig { apiKey: string; asrResource: string; ttsResource: string; speaker: string }

@@ -1,10 +1,10 @@
 import { mkdir, writeFile, rename, access } from 'node:fs/promises';
-import { join, dirname, isAbsolute, resolve } from 'node:path';
+import { join, dirname, resolve } from 'node:path';
 import { homedir, networkInterfaces } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { isIPv4 } from 'node:net';
 import { randomUUID } from 'node:crypto';
-import { configFile, optionalJson, encodeEnvironment } from './environment.mjs';
+import { configFile, optionalJson, encodeEnvironment, runtimeEnvironment, withBundledNodePath } from './environment.mjs';
 import { terminalUI } from './terminal-ui.mjs';
 import { ensureVoiceComponent } from './components.mjs';
 import { probeServicePort } from './service-instance.mjs';
@@ -12,33 +12,6 @@ import { canOfferAutostart } from './autostart.mjs';
 
 const defaultRelayUrl = 'https://relay.xon.ease365.me';
 const defaultPort = 8765;
-const agents = [
-  { id: 'claude', name: 'Claude Code', command: 'claude', option: 'claudeBinary', variable: 'XON_CLAUDE_BIN', fallback: '.local/bin/claude' },
-  { id: 'codex', name: 'Codex', command: 'codex', option: 'codexBinary', variable: 'XON_CODEX_BIN', fallback: '.local/bin/codex' },
-  { id: 'opencode', name: 'OpenCode', command: 'opencode', option: 'opencodeBinary', variable: 'XON_OPENCODE_BIN', fallback: '.opencode/bin/opencode' },
-  { id: 'pi', name: 'Pi', command: 'pi', option: 'piBinary', variable: 'XON_PI_BIN', fallback: '.local/bin/pi' },
-  { id: 'trae', name: 'TRAE', command: 'traecli', alternate: 'traex', option: 'traeBinary', variable: 'XON_TRAE_BIN', fallback: '.local/bin/traecli', probe: ['acp', 'serve', '--help'] },
-];
-export async function discoverAgents(config = {}, env = process.env) {
-  const result = [];
-  for (const agent of agents) {
-    const fixed = env[agent.variable] ?? config[agent.option];
-    const paths = (env.PATH ?? '').split(':').filter(Boolean);
-    const candidates = fixed !== undefined ? [fixed] : [
-      ...paths.map(path => join(path, agent.command)),
-      join(homedir(), agent.fallback),
-      ...(agent.alternate ? [...paths, join(homedir(), '.local/bin')].map(path => join(path, agent.alternate)) : []),
-    ];
-    let binary = fixed ?? join(homedir(), agent.fallback), available = false;
-    for (const path of [...new Set(candidates)]) {
-      if (!isAbsolute(path)) continue;
-      try { await access(path); } catch { continue; }
-      if (spawnSync(path, agent.probe ?? ['--version'], { env, stdio: 'ignore', timeout: 10000 }).status === 0) { binary = path; available = true; break; }
-    }
-    result.push({ ...agent, binary, available });
-  }
-  return result;
-}
 function run(root, script, args = [], env = process.env, stdio = 'inherit') {
   if (spawnSync(process.execPath, [join(root, script), ...args], { env, stdio }).status !== 0) throw new Error('当前步骤未完成；已保存的数据会保留，可修正后重新运行 xon setup。');
 }
@@ -157,7 +130,7 @@ async function initializeService({ root, ui, settingsPath, interactive, options,
   const config = await withConfigTransaction(settingsPath, async (current, save) => {
     current.port = port;
     for (const agent of found) {
-      if (agent.available || agent.id === 'claude') current[agent.option] = agent.binary;
+      if (agent.runnable || agent.id === 'claude') current[agent.option] = agent.binary;
     }
     await save();
     return current;
@@ -274,12 +247,15 @@ export async function setup(root, args) {
   ui.banner('配置向导', '连接你的开发主机 · 随时可按 Esc / Ctrl+C 退出');
   if (existing) ui.status('发现已有配置，证书、配对、项目和登录状态会保留。');
   ui.step('1/3', '电脑端设置', '检测 Agent CLI，沿用电脑上的安装与登录。在手机中选择 Agent 和项目。');
-  const found = await discoverAgents(existing ?? {});
-  const available = found.filter(agent => agent.available);
+  const { discoverAgents } = await import('../../server/dist/src/adapters/discovery.mjs');
+  const env = withBundledNodePath(root, { ...process.env, ...await runtimeEnvironment(settingsPath) });
+  const found = discoverAgents(existing ?? {}, env, { checkAuth: false });
+  const runnable = found.filter(agent => agent.runnable);
   for (const agent of found) {
-    ui.status(`${agent.name}：${agent.available ? '已找到' : '未找到，可稍后安装'}`, agent.available);
+    const status = agent.runnable ? '已找到' : agent.found ? '已找到，但 CLI 无法运行' : '未找到，可稍后安装';
+    ui.status(`${agent.name}：${status}`, agent.runnable);
   }
-  if (available.length === 0) {
+  if (runnable.length === 0) {
     throw new Error('未找到可用 Agent CLI。请先安装并登录 Claude Code、Codex、OpenCode、Pi 或 TRAE，再运行 xon setup。');
   }
 
@@ -310,7 +286,7 @@ export async function setup(root, args) {
 
     ui.line();
     ui.status(connection ? '配置完成' : '本次设置结束');
-    ui.status(`Agent：${available.map(agent => agent.name).join('、')}`);
+    ui.status(`Agent：${runnable.map(agent => agent.name).join('、')}`);
     const transport = connection?.transport;
     ui.status(`连接：${transport === 'relay' ? 'Xon 中继' : transport === 'lan' ? '局域网 / VPN 直连' : '暂不配置'}`);
     if (transport === 'lan') ui.status(`配对地址：https://${config.host}:${config.port}`);

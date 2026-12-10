@@ -22,6 +22,10 @@ export async function runtimeEnvironment(path = configFile()) {
   try { return parseEnvironment(await readFile(process.env.XON_ENV_FILE ?? join(dirname(path), 'runtime.env'), 'utf8')); }
   catch (error) { if (error.code === 'ENOENT') return {}; throw error; }
 }
+export function withBundledNodePath(root, env) {
+  if (process.execPath !== join(root, 'runtime/bin/node')) return env;
+  return { ...env, PATH: `${dirname(process.execPath)}:${env.PATH ?? '/usr/local/bin:/usr/bin:/bin'}` };
+}
 export async function hasVoiceConfiguration() {
   const runtime = await runtimeEnvironment();
   if (runtime.XON_LIVEKIT_URL || process.env.XON_LIVEKIT_URL) return true;

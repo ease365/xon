@@ -12,9 +12,9 @@ import { Store } from './storage/store.js';
 import { Coordinator } from './domain/coordinator.js';
 import { providers, workspaceProvider, type Provider } from './domain/types.js';
 import { configuredAgents } from './adapters/registry.js';
+import { probeAgent } from './adapters/discovery.mjs';
 import { buildServer } from './api/server.js';
 import { listenForIdleShutdown } from './api/management.js';
-import { checkClaude } from './doctor.js';
 import { showPairing } from './pairing-terminal.js';
 import { WorkspaceRegistry } from './workspaces.js';
 import { loadRelayKey, RelayAccess, relayOrigin } from './relay/identity.js';
@@ -40,7 +40,7 @@ async function main() {
     const generated = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:3072', '-nodes', '-keyout', tls.key, '-out', tls.cert, '-days', '3650', '-subj', '/CN=Xon Server', '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1'], { stdio: 'ignore' });
     if (generated.status !== 0) throw new Error('TLS generation failed; openssl is required');
     await chmod(tls.key, 0o600);
-    const binary = process.env.XON_CLAUDE_BIN ?? join(homedir(), '.local/bin/claude');
+    const { binary } = probeAgent('claude', {}, process.env, { checkAuth: false });
     const config: Config = { host: process.env.XON_BIND_ADDRESS ?? '127.0.0.1', port: 8765, claudeBinary: binary, dataDir, tls, workspaces: [] };
     await writeFile(path, JSON.stringify(config, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
     console.log(`Initialized ${path}. Register a trusted workspace and set host to the desired LAN interface before starting.`);
@@ -113,8 +113,7 @@ async function main() {
     return;
   }
   if (command !== 'serve') { store.close(); throw new Error('Unknown command'); }
-  const doctor = checkClaude(config.claudeBinary);
-  const agents = configuredAgents(config, doctor.ok);
+  const agents = configuredAgents(config);
   if (!agents.agents().some(agent => agent.available)) { store.close(); throw new Error('No available agent CLI. Run doctor in the Server environment.'); }
   const registry = new WorkspaceRegistry(path, config.workspaces);
   await registry.finishPendingDeletions(id => store.deleteWorkspaceConversations(id));

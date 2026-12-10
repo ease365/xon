@@ -2,7 +2,7 @@ import { realpath } from 'node:fs/promises';
 import { setImmediate } from 'node:timers/promises';
 import type { Store } from '../storage/store.js';
 import { DomainError, workspaceProvider, type AgentAdapter, type Run, type Workspace } from '../domain/types.js';
-import type { HistoryJob, HistoryReader, HistorySnapshot } from '../domain/history.js';
+import type { HistoryJob, HistoryReader } from '../domain/history.js';
 
 const safeReasons = new Set(['history_conflict', 'history_link_pending', 'history_changed', 'history_invalid', 'history_missing', 'history_busy', 'history_project_mismatch', 'history_unavailable', 'history_too_large', 'conversation_busy']);
 export class HistorySyncService {

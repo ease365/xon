@@ -1,6 +1,3 @@
-import { spawnSync } from 'node:child_process';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import type { Config } from '../config.js';
 import { DomainError, providers } from '../domain/types.js';
 import type { AgentAdapter, AgentInfo, Provider, RunRequest, TitleRequest } from '../domain/types.js';
@@ -9,9 +6,14 @@ import { CodexAdapter } from './codex/adapter.js';
 import { OpenCodeAdapter } from './opencode/adapter.js';
 import { PiAdapter } from './pi/adapter.js';
 import { TraeAdapter } from './trae/adapter.js';
+import { agentName, discoverAgents } from './discovery.mjs';
 
-const agentNames: Record<Provider, string> = {
-  claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi', trae: 'TRAE',
+const createAdapter: Record<Provider, (binary: string) => AgentAdapter> = {
+  claude: binary => new ClaudeAdapter({ binary }),
+  codex: binary => new CodexAdapter(binary),
+  opencode: binary => new OpenCodeAdapter(binary),
+  pi: binary => new PiAdapter(binary),
+  trae: binary => new TraeAdapter(binary),
 };
 
 export class AgentRegistry implements AgentAdapter {
@@ -21,7 +23,7 @@ export class AgentRegistry implements AgentAdapter {
     for (const { id, adapter, available } of entries) {
       this.catalog.set(id, {
         adapter,
-        info: { id, name: agentNames[id], available, capabilities: {
+        info: { id, name: agentName(id), available, capabilities: {
           titleSuggestions: !!adapter.generateTitle,
           conversationTitles: true,
           approvalModes: id === 'claude' || id === 'codex',
@@ -76,22 +78,8 @@ export class AgentRegistry implements AgentAdapter {
   }
   async shutdown() { await Promise.all([...this.catalog.values()].map(entry => entry.adapter.shutdown?.())); }
 }
-export function configuredAgents(config: Config, claudeAvailable: boolean) {
-  const codex = process.env.XON_CODEX_BIN ?? config.codexBinary ?? join(homedir(), '.local/bin/codex');
-  const opencode = process.env.XON_OPENCODE_BIN ?? config.opencodeBinary ?? join(homedir(), '.opencode/bin/opencode');
-  const pi = process.env.XON_PI_BIN ?? config.piBinary ?? join(homedir(), '.local/bin/pi');
-  const available = (binary: string) => spawnSync(binary, ['--version'], { stdio: 'ignore', timeout: 10000 }).status === 0;
-  const configuredTrae = process.env.XON_TRAE_BIN ?? config.traeBinary;
-  const traeCandidates = configuredTrae !== undefined ? [configuredTrae] : [
-    'traecli', join(homedir(), '.local/bin/traecli'), 'traex', join(homedir(), '.local/bin/traex'),
-  ];
-  const trae = [...new Set(traeCandidates)].find(binary =>
-    spawnSync(binary, ['acp', 'serve', '--help'], { stdio: 'ignore', timeout: 10000 }).status === 0);
-  return new AgentRegistry([
-    { id: 'claude', adapter: new ClaudeAdapter({ binary: config.claudeBinary }), available: claudeAvailable },
-    { id: 'codex', adapter: new CodexAdapter(codex), available: available(codex) },
-    { id: 'opencode', adapter: new OpenCodeAdapter(opencode), available: available(opencode) },
-    { id: 'pi', adapter: new PiAdapter(pi), available: available(pi) },
-    { id: 'trae', adapter: new TraeAdapter(trae ?? traeCandidates[0]!), available: !!trae },
-  ]);
+export function configuredAgents(config: Config, env = process.env) {
+  return new AgentRegistry(discoverAgents(config, env).map(({ id, binary, available }) => ({
+    id, adapter: createAdapter[id](binary), available,
+  })));
 }

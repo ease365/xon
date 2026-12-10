@@ -40,7 +40,7 @@ npm run build
 
 所用 CLI 显示“已找到”、`status` 显示服务运行中后，执行 `./bin/xon pair --transport relay` 生成公网配对码，或执行 `./bin/xon pair` 生成局域网配对码，再按[使用步骤](../README.md#3-使用)在手机扫码。已有服务修改中继配置后，需先完成在途任务，再运行 `./bin/xon restart` 生效；`start` 重复执行不会重启现有服务。
 
-配置默认位于 `~/.config/xon/config.json`，可用 `XON_CONFIG` 指定其他路径。按需要设置 `claudeBinary`、`codexBinary`、`opencodeBinary`、`piBinary` 的绝对路径。Pi 默认使用 `~/.local/bin/pi`，可用 `XON_PI_BIN` 覆盖。若需手动初始化，可在依赖安装和构建后执行 `node server/dist/src/main.js init`，再将 `host` 设为主机网卡上的具体地址。已有配置、证书和数据库沿用，不重复初始化。
+配置默认位于 `~/.config/xon/config.json`，可用 `XON_CONFIG` 指定其他路径。配置向导、`xon doctor` 和服务启动使用同一套 Agent 查找顺序。以 Codex 为例，优先使用 `XON_CODEX_BIN` 指定的绝对路径，其次使用配置中的 `codexBinary`，两个都未设置时按 `PATH` 查找，最后检查 `~/.local/bin/codex`。`xon doctor` 区分找不到命令、命令无法运行和 Claude Code 的版本或登录检查。TRAE 会额外检查 ACP 命令。若需手动初始化，可在依赖安装和构建后执行 `node server/dist/src/main.js init`，再将 `host` 设为主机网卡上的具体地址。已有配置、证书和数据库沿用。
 
 ### 文件变化
 
@@ -73,7 +73,7 @@ Pi 使用原生 RPC，复用电脑上的登录和模型配置，支持精确续�
 
 源码更新后先编译，确认没有前台或后台任务，再运行 `start.sh`；已有编译产物时它不会自动重建。Git 推送不会自动启用服务，手机断线也不会停止电脑任务。
 
-源码目录也可用 `./bin/xon setup|start|status|stop|restart|pair|doctor`；需要本机 Node 和已编译服务。`scripts/start.sh` 保持“运行中则重启”，新 `xon start` 则只确保启动；两种入口共用进程所有权核对和活动任务保护。
+源码目录也可用 `./bin/xon setup|start|status|stop|restart|pair|doctor`，需要本机 Node 和已编译服务。`scripts/start.sh` 保持“运行中则重启”，`xon start` 确保服务已运行。两种入口共用 SQLite 管理锁、进程所有权核对和活动任务保护。管理进程异常退出时，操作系统会释放锁。
 
 停止和重启时，管理脚本通过本机用户私有的 Unix socket 询问运行中的服务。服务端在同一次检查中核对活动任务并暂停接收新任务。若管理进程提前退出，服务会继续接单。遇到尚未支持该通道的旧进程，管理脚本会核对原进程的数据目录，并在旧进程退出前保留 SQLite 写锁。状态查询与升级前的例行检查仍为只读。
 

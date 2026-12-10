@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { activeStatuses, DomainError } from '../domain/types.js';
-import type { AgentEvent, Conversation, Decision, ServerEvent, Interaction, Run, RunStatus, InputSource, PermissionOption, ApprovalMode, ApprovalPreference, Provider, WorkspaceAgentMove } from '../domain/types.js';
+import type { AgentEvent, Conversation, ServerEvent, Interaction, Run, RunStatus, InputSource, PermissionOption, ApprovalMode, ApprovalPreference, Provider, WorkspaceAgentMove } from '../domain/types.js';
 import { Attachments, type Attachment } from './attachments.js';
 import { readConversationSnapshot } from './conversation-snapshot.js';
 import { hasBlockingWork } from './task-activity.mjs';

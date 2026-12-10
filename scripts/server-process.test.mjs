@@ -15,6 +15,7 @@ async function fixture(t) {
   for (const path of ['scripts/start.sh', 'scripts/stop.sh', 'scripts/status.sh', 'scripts/server-process.mjs', 'scripts/xon.mjs']) await cp(join(repo, path), join(root, path));
   await cp(join(repo, 'scripts/xon'), join(root, 'scripts/xon'), { recursive: true });
   await cp(join(repo, 'server/src/storage/task-activity.mjs'), join(root, 'server/dist/src/storage/task-activity.mjs'));
+  await cp(join(repo, 'server/src/storage/file-lock.mjs'), join(root, 'server/dist/src/storage/file-lock.mjs'));
   const key = join(root, 'key.pem'), cert = join(root, 'cert.pem');
   assert.equal(spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=localhost'], { stdio: 'ignore' }).status, 0);
   const net = createServer(); net.listen(0, '127.0.0.1'); await once(net, 'listening');
@@ -90,6 +91,23 @@ test('start restarts an existing Server and reloads the environment from another
   assert.equal((await f.run('stop')).code, 0);
   assert.equal((await f.run('status')).code, 3);
   assert.equal((await f.run('stop')).code, 0);
+});
+
+test('concurrent managers serialize stale lock recovery and retain the running PID record', { timeout: 60000 }, async t => {
+  const f = await fixture(t);
+  const marker = join(f.root, 'runtime/control.lock');
+  await mkdir(marker);
+  // This PID is live, with a creation stamp that cannot match its real identity.
+  await writeFile(join(marker, 'owner.json'), JSON.stringify({ pid: process.pid, stamp: 'stale' }));
+  const results = await Promise.all(Array.from({ length: 4 }, () => f.run('ensure')));
+  assert.equal(results.filter(result => result.stdout.includes('电脑端服务启动中')).length, 1);
+  for (const result of results) {
+    if (result.code !== 0) assert.match(result.stderr, /另一个启动\/停止操作正在执行/);
+  }
+  const current = JSON.parse(await readFile(f.pidPath, 'utf8'));
+  assert.equal((await f.run('ensure')).code, 0);
+  assert.equal(JSON.parse(await readFile(f.pidPath, 'utf8')).pid, current.pid);
+  await assert.rejects(access(marker), { code: 'ENOENT' });
 });
 
 test('a legacy service cannot commit a late run after the manager starts stopping it', { timeout: 60000 }, async t => {
